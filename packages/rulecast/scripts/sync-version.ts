@@ -61,7 +61,8 @@ export async function generateSkillFiles(): Promise<{ target: string; source: st
   )
 }
 
-const PRE_COMMIT_REV = /(- repo: https:\/\/github\.com\/syv-ai\/rulecast\n\s+rev: )v\d+\.\d+\.\d+/g
+const PRE_COMMIT_REV = /(- repo: https:\/\/github\.com\/syv-ai\/rulecast-pre-commit\n\s+rev: )v\d+\.\d+\.\d+/g
+const RULECAST_REPO_REV = /(- repo: https:\/\/github\.com\/syv-ai\/rulecast\n\s+rev: )v\d+\.\d+\.\d+/g
 const README_STATUS = /^\d+\.\d+\.( Before 1\.0 )/gm
 
 /** Throws unless `pattern` matches `source` exactly once, rather than go stale quietly. */
@@ -78,13 +79,14 @@ export function withReadmeVersion(source: string, version: string): string {
 
 /** The Git hooks guide's pre-commit snippet pins this repository by tag: it said v0.4.0 at 0.7.0. */
 export function withPreCommitRev(source: string, version: string): string {
-  return withRepoRev(source, version, GIT_HOOKS_GUIDE, "the pre-commit snippet's rev")
+  once(source, PRE_COMMIT_REV, GIT_HOOKS_GUIDE, "the pre-commit snippet's rev")
+  return source.replace(PRE_COMMIT_REV, `$1v${version}`)
 }
 
 /** A `repo:` entry for this repository and the `rev:` under it, pinned to this version's tag. */
 export function withRepoRev(source: string, version: string, file: string, name = "the rulecast repo's rev"): string {
-  once(source, PRE_COMMIT_REV, file, name)
-  return source.replace(PRE_COMMIT_REV, `$1v${version}`)
+  once(source, RULECAST_REPO_REV, file, name)
+  return source.replace(RULECAST_REPO_REV, `$1v${version}`)
 }
 
 /** The rule format's example config pins the catalog by tag: it said v0.2.0 at 0.12.0. */
