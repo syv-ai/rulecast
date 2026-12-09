@@ -8,7 +8,7 @@ The same rule reports the same line the same way in an agent hook, a git hook an
 | pre-push and CI | `rulecast run --from-ref A --to-ref B` | Files changed between the merge base with `A` and `B`, read at `B` (the working tree without `--to-ref`). Runs `llm` rules on changed files |
 | a scheduled sweep or agent loop | `rulecast run --all-files` | Everything, against a [committed baseline](adopting-rules.md#a-committed-baseline); exits 0 unless something got worse. Recipes: [`agents/reference/loops.md`](../agents/reference/loops.md) |
 
-rulecast doesn't install git hooks. Add it to the hook manager you already use. The entries below look for rulecast in the same order as the agent hooks ([What gets written](https://syv-ai.github.io/rulecast/how-it-works/#what-gets-written)).
+rulecast doesn't install git hooks. Add it to the hook manager you already use. The system hook entries below look for rulecast in the same order as the agent hooks ([What gets written](https://syv-ai.github.io/rulecast/how-it-works/#what-gets-written)).
 
 ## pre-commit
 
@@ -28,7 +28,7 @@ repos:
 
 The mirror installs its own pinned Node runtime and Rulecast version; your project does not need a `package.json`, a global Rulecast installation, or system Node for these hooks. Its version follows the mirror's release, independently of any Rulecast version installed for agent hooks. The entries are `verbose`, so pre-commit shows what rulecast says even when the hook passes. Every hook entry runs `rulecast run --quiet`, so a clean commit prints nothing, and findings print in full. After changing `default_install_hook_types`, run `pre-commit install` again.
 
-For hooks that must use the same local runtime as agent hooks, use a system hook manager instead: lefthook and hk prefer the project's local installation, then a global installation, as described below.
+For hooks that must use the same local runtime as agent hooks, the original pre-commit entries at `repo: https://github.com/syv-ai/rulecast` remain supported with the same hook IDs. Those system hooks, like lefthook and hk below, prefer the project's local installation, then a global installation.
 
 ## lefthook
 
