@@ -166,7 +166,7 @@ export interface ResolvedReference {
   content: string
 }
 
-export const LLM_PROVIDERS = ["claude-code", "opencode", "anthropic", "openai-compatible"] as const
+export const LLM_PROVIDERS = ["claude-code", "opencode", "pi", "anthropic", "openai-compatible"] as const
 export type LlmProviderName = (typeof LLM_PROVIDERS)[number]
 
 /** Project-level `llm` settings from .rulecast-config.yaml (spec §6, §12). */
