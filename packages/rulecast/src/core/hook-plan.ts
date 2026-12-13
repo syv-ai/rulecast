@@ -1,9 +1,61 @@
+import { realpathSync, statSync } from "node:fs"
+import { homedir } from "node:os"
+import path from "node:path"
 import { errorMessage } from "./errors"
+import { checkoutOf } from "./git"
 import { planOwnedFiles } from "./owned-files"
 import type { Adapter, AdapterInstall, InstallScope } from "./types"
 
 /** The adapter has no settings file for the scope asked for: a usage error in `install`. */
 export class ScopeError extends Error {}
+
+export function resolveInstallTarget(
+  dir: string,
+  adapter: Adapter,
+  scope: InstallScope,
+  env: NodeJS.ProcessEnv = process.env,
+): { root: string; adapter: Adapter } {
+  const install = installOf(adapter)
+  const entry = install.scopes.find((each) => each.scope === scope)
+  if (!entry) throw new ScopeError(`${adapter.name} has no ${scope} settings`)
+  let root =
+    entry.at === "user" && entry.userDir
+      ? path.resolve(
+          dir,
+          (env[entry.userDir.env] || path.join(env.HOME || homedir(), entry.userDir.fallback)).replace(
+            /^~(?=$|[/\\])/,
+            env.HOME || homedir(),
+          ),
+        )
+      : dir
+  if (entry.at === "checkout") {
+    const checkout = checkoutOf(dir)
+    if (checkout !== null) {
+      const linked = statSync(path.join(checkout.top, ".git"), { throwIfNoEntry: false })?.isFile() === true
+      const main = linked && path.basename(checkout.commonDir) === ".git" ? path.dirname(checkout.commonDir) : null
+      let real = path.resolve(dir)
+      try {
+        real = realpathSync(dir)
+      } catch {}
+      root = main ?? (checkout.top === real ? dir : checkout.top)
+    }
+  }
+  if (!entry.filesPrefix) return { root, adapter }
+  const relative = (file: string) =>
+    entry.filesPrefix && file.startsWith(entry.filesPrefix) ? file.slice(entry.filesPrefix.length) : file
+  return {
+    root,
+    adapter: {
+      ...adapter,
+      install: {
+        ...install,
+        scopes: [{ ...entry, file: relative(entry.file), at: "launch", filesPrefix: undefined, userDir: undefined }],
+        files: install.files.map((file) => ({ ...file, file: relative(file.file) })),
+        ...(install.ownershipFile ? { ownershipFile: relative(install.ownershipFile) } : {}),
+      },
+    },
+  }
+}
 
 export function installOf(adapter: Adapter): AdapterInstall {
   if (!adapter.install) throw new Error(`${adapter.name} has no hooks to install`)
@@ -122,7 +174,7 @@ export async function planHooks(
   verifyMs: number,
   options: PlanOptions = {},
 ): Promise<HookPlan> {
-  const install = installOf(adapter)
+  const install = installOf(resolveInstallTarget(options.dir ?? ".", adapter, scope).adapter)
   if (!install.scopes.some((entry) => entry.scope === scope)) {
     throw new ScopeError(`${adapter.name} has no ${scope} settings`)
   }

@@ -792,7 +792,7 @@ describe("rulecast init", () => {
   })
 })
 
-test.each(["pi", "codex"])("init rejects %s personal scope before writing config or hooks", async (agent) => {
+test.each(["codex"])("init rejects %s personal scope before writing config or hooks", async (agent) => {
   const root = await createRepo({ "AGENTS.md": "# Shared instructions" })
   const result = await init(
     root,
@@ -811,12 +811,12 @@ test.each(["pi", "codex"])("init rejects %s personal scope before writing config
 })
 
 test("detected native agents with default personal scope do not partially initialize Claude", async () => {
-  const root = await createRepo({ "CLAUDE.md": "# Claude", ".pi/settings.json": '{"extensions":["./foreign.ts"]}' })
+  const root = await createRepo({ "CLAUDE.md": "# Claude", ".codex/hooks.json": '{"hooks":{}}' })
   const result = await init(root, "--scope", "personal")
   expect(result.code).toBe(2)
   expect(existsSync(path.join(root, CONFIG_FILE))).toBe(false)
   expect(existsSync(path.join(root, ".claude"))).toBe(false)
-  expect(JSON.parse(await read(root, ".pi/settings.json"))).toEqual({ extensions: ["./foreign.ts"] })
+  expect(JSON.parse(await read(root, ".codex/hooks.json"))).toEqual({ hooks: {} })
 })
 
 test.each(["pi", "codex"])("init %s stays in the project despite ambient Claude state", async (agent) => {

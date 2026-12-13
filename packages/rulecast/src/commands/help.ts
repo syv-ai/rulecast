@@ -48,7 +48,7 @@ export const COMMANDS: CommandHelp[] = [
       ["--generated path,path", "Cover these generated paths with generated-code (--dry-run lists them)"],
       ["--vendored path,path", "Cover these vendored paths with vendored-code (--dry-run lists them)"],
       ["--llm-model <name>", "Allow llm rules, and run those that name no model on this one (e.g. haiku)"],
-      ["--llm-provider <name>", "claude-code (default), opencode, anthropic or openai-compatible"],
+      ["--llm-provider <name>", "claude-code (default), pi, opencode, anthropic or openai-compatible"],
       ["--conventions <path>", "The file or folder where new conventions are written"],
       ["--weekly-summary", "Keep 26 weeks of per-week counts for rulecast stats beside this config's findings log"],
       [
@@ -227,16 +227,21 @@ export const COMMANDS: CommandHelp[] = [
     name: "replay",
     tier: "advanced",
     synopsis:
-      "rulecast replay <claude-code|codex> [--sessions N] [--rule ID]... [--llm [--yes]] [--format terminal|json]",
+      "rulecast replay <claude-code|codex|pi> [--sessions N] [--session-dir DIR] [--rule ID]... [--llm [--yes]] [--format terminal|json]",
     summary: "What your rules would have told the agent in its recent sessions, from their transcripts",
     flags: [
       ["--sessions N", "The newest N sessions in this project (default 20)"],
+      [
+        "--session-dir DIR",
+        "Pi only: override native session storage (otherwise uses Pi's environment/settings/default)",
+      ],
       ["--rule ID", "Only this rule; repeatable"],
       ["--llm", "Include llm rules: prints the model calls it would take. Add --yes to make them"],
       ["--format", "terminal or json"],
     ],
     notes: [
-      "Reads Claude Code's transcripts under ~/.claude/projects (or CLAUDE_CONFIG_DIR) and judges each Edit and Write, and each turn, from them alone.",
+      "Reads Claude Code transcripts, Codex rollouts, or Pi native JSONL sessions for this exact project; judges recorded edits and turns from them alone.",
+      "Pi uses PI_CODING_AGENT_DIR or ~/.pi/agent, with PI_CODING_AGENT_SESSION_DIR or sessionDir settings overriding its encoded-cwd session directory. Only the last persisted leaf's branch is replayed; forks are separate sessions, not subagents.",
       "Rules whose tool needs files on disk, and edits made through Bash, are not judged. Nothing is written to the findings log.",
       "The JSON is documented in agents/reference/stats.md.",
     ],

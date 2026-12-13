@@ -128,7 +128,7 @@ export async function hookCommand(args: string[], registry: DetectorRegistry, io
       maxMatchesPerRule: parts.length === 1 ? parts[0]!.maxMatchesPerRule : Number.POSITIVE_INFINITY,
     })
     if (output.stdout !== "") io.stdout(output.stdout)
-    await recordInjected(output.stdout, said, event, delivery)
+    await recordInjected(output.modelText ?? modelText(output.stdout), said, event, delivery)
   } catch (error) {
     io.stderr(`rulecast: ${errorMessage(error)}\n`)
   }
@@ -333,12 +333,11 @@ function modelText(stdout: string): string {
  * with it. Never fails the hook.
  */
 async function recordInjected(
-  stdout: string,
+  text: string,
   parts: readonly ProjectRun[],
   event: Event,
   combined: Delivery,
 ): Promise<void> {
-  const text = modelText(stdout)
   const total = text.length
   const session = event.session
   if (total === 0 || session === undefined || parts.length === 0) return

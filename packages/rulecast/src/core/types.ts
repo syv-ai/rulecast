@@ -166,7 +166,7 @@ export interface ResolvedReference {
   content: string
 }
 
-export const LLM_PROVIDERS = ["claude-code", "opencode", "anthropic", "openai-compatible"] as const
+export const LLM_PROVIDERS = ["claude-code", "opencode", "pi", "anthropic", "openai-compatible"] as const
 export type LlmProviderName = (typeof LLM_PROVIDERS)[number]
 
 /** Project-level `llm` settings from .rulecast-config.yaml (spec §6, §12). */
@@ -567,7 +567,9 @@ export interface AdapterInstall {
   scopes: {
     scope: InstallScope
     file: string
-    at?: "checkout" | "launch"
+    at?: "checkout" | "launch" | "user"
+    userDir?: { env: string; fallback: string }
+    filesPrefix?: string
     referenceMode?: "command" | "value"
   }[]
   /** The command every hook entry runs, unless `commandFor` says otherwise for a scope. */
@@ -614,7 +616,11 @@ export interface Adapter {
   restoredFiles: number
   /** null: not an input this adapter handles. */
   parse(input: unknown, env?: NodeJS.ProcessEnv): AdapterInput | null | Promise<AdapterInput | null>
-  format(delivery: Delivery, event: Event, options: { maxMatchesPerRule: number }): { stdout: string; exitCode: number }
+  format(
+    delivery: Delivery,
+    event: Event,
+    options: { maxMatchesPerRule: number },
+  ): { stdout: string; exitCode: number; modelText?: string }
   /** null: the agent has no hooks to install. */
   install: AdapterInstall | null
 }

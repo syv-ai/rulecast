@@ -27,7 +27,7 @@ CI checks each of these with `--check`:
 - `pnpm lenses` → `agents/lenses/`, the pages agents read from the lens catalog in `packages/lenses/` (it validates the catalog first).
 - `pnpm readme` → `packages/rulecast/README.md` and `LICENSE`, mirrored from the root ones. Edit the root `README.md`, then run this.
 - `pnpm sync-version` → `packages/rulecast/src/core/version.ts` from `package.json`, and the version in the README, `guides/git-hooks-ci.md`, `agents/reference/rule-format.md`, `agents/DRAFT-RULES.md`, `install.sh` and the plugin (its manifest and skills), plus embedded native workflow assets and
-  `.agents/skills/`. It also writes the git-hook commands into `.pre-commit-hooks.yaml` and the guide's lefthook and hk snippets, and the `.local.html` copies of `agents/setup-page.html` and `agents/conventions-review.html`.
+  `.agents/skills/` and `.pi/skills/`. It also writes the git-hook commands into `.pre-commit-hooks.yaml` and the guide's lefthook and hk snippets, and the `.local.html` copies of `agents/setup-page.html` and `agents/conventions-review.html`.
 - `pnpm demo` → `.github/assets/demo.svg`, the README's terminal demo, from the README's opening output and a renderer golden.
 
 ### Git hooks
@@ -51,9 +51,10 @@ Where things live:
 - `adapters/` knows about one agent each (`claude-code`, `pi`, `codex`, `cli`). The core is agent-neutral: shell and session-start events are mapped by the adapter, but the working-tree comparison and the sweep live in `core/session/tree.ts`.
 - `detectors/` holds `regex`, `path`, `ast-grep`, `command`, `hook` (pre-commit and lefthook hooks), `linter` (ruff, oxlint, eslint, gitleaks) and `llm`. Tool output is read in one place, `core/detection/outputs/`.
 - Pi uses a generated native extension; Codex uses native command hooks. Both are
-  post-write for Pi; Codex also guards native patch batches. Read
-  [ADR 0003](docs/adr/0003-codex-native-workflows.md) before changing bridge
-  capabilities, workflow ownership or activation assumptions.
+  support native prewrite guards. Read [ADR 0004](docs/adr/0004-pi-native-workflows-and-judging.md)
+  before changing bridge capabilities, workflow ownership, judging isolation or
+  activation assumptions. Personal Pi settings are user-wide; isolate `HOME` and
+  `PI_CODING_AGENT_DIR` in every installation test.
 - `testing/` holds the exported detector and adapter contract suites.
 - `commands/` has one file per CLI command. `init/` is the interactive setup.
 - Catalog rules live in `packages/rules-general`, `rules-loop-safety` and `rules-python`, each with `rules.yaml` and the docs its rules cite.

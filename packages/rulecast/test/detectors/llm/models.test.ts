@@ -9,6 +9,10 @@ describe("resolveModel", () => {
     ["haiku", "anthropic", "claude-haiku-4-5-20251001"],
     ["haiku", "opencode", "anthropic/claude-haiku-4-5-20251001"],
     ["haiku", "openai-compatible", null],
+    ["haiku", "pi", null],
+    ["sonnet", "pi", null],
+    ["opus", "pi", null],
+    ["fable", "pi", null],
     ["sonnet", "claude-code", "sonnet"],
     ["sonnet", "anthropic", "claude-sonnet-5"],
     ["sonnet", "opencode", "anthropic/claude-sonnet-5"],
@@ -28,6 +32,7 @@ describe("resolveModel", () => {
 
   test("a name that is not an alias reaches the provider verbatim", () => {
     expect(resolveModel("gpt-5-mini", "openai-compatible")).toBe("gpt-5-mini")
+    expect(resolveModel("anthropic/claude-sonnet-5", "pi")).toBe("anthropic/claude-sonnet-5")
     expect(resolveModel("qwen3-coder:30b", "openai-compatible")).toBe("qwen3-coder:30b")
     // A full Anthropic id is not an alias either: it is already what the API wants.
     expect(resolveModel("claude-haiku-4-5-20251001", "anthropic")).toBe("claude-haiku-4-5-20251001")

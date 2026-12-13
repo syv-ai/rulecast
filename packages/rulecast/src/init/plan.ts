@@ -3,7 +3,7 @@ import path from "node:path"
 
 import { CONFIG_FILE } from "../core/config/load"
 import { errorMessage } from "../core/errors"
-import { planHooks } from "../core/hook-plan"
+import { planHooks, resolveInstallTarget } from "../core/hook-plan"
 import type { Adapter, InstallScope } from "../core/types"
 import {
   addCatalogRules,
@@ -57,6 +57,7 @@ export interface PlanContext {
    * before every edit is wanted (install's refuseWriteRoots).
    */
   guard: boolean
+  env?: NodeJS.ProcessEnv
   /** Where the adapter's personal settings file is read for sessions in `dir` (install's scopeRoot). Absent: `dir`. */
   personalDirOf?: (adapter: Adapter) => string
   /** Why installing this scope would make sessions run rulecast twice (install's scopeConflict), or null. */
@@ -121,7 +122,13 @@ async function planAgent(choice: AgentChoice, context: PlanContext): Promise<Pla
   const install = choice.adapter.install
   if (install === null) return []
   // Where the agent reads the personal file for sessions here (install's scopeRoot): maybe above.
-  const personalDir = context.personalDirOf?.(choice.adapter) ?? context.dir
+  const target = resolveInstallTarget(
+    choice.scope === "personal" ? (context.personalDirOf?.(choice.adapter) ?? context.dir) : context.dir,
+    choice.adapter,
+    choice.scope,
+    context.env,
+  )
+  const personalDir = target.root
   const up = path.relative(realOr(context.dir), realOr(personalDir)).split(path.sep).join("/")
   const at = (base: string, file: string) => (base === "" ? file : `${base}/${file}`)
   // Never both scopes for one session, and never by removing hooks from a file nobody named.
@@ -134,7 +141,7 @@ async function planAgent(choice: AgentChoice, context: PlanContext): Promise<Pla
   }
   let plan: Awaited<ReturnType<typeof planHooks>>
   try {
-    plan = await planHooks(read, choice.adapter, choice.scope, context.verifyMs, {
+    plan = await planHooks(read, target.adapter, choice.scope, context.verifyMs, {
       guard: context.guard,
       dir: base === "" ? context.dir : personalDir,
       only: choice.scope,
@@ -144,7 +151,8 @@ async function planAgent(choice: AgentChoice, context: PlanContext): Promise<Pla
   }
   const write = plan.write
   const label = choice.adapter.label
-  const commitOf = (file: string) => install.scopes.find((entry) => entry.file === file)?.scope === "shared"
+  const commitOf = (file: string) =>
+    target.adapter.install!.scopes.find((entry) => entry.file === file)?.scope === "shared"
   const changes: PlannedChange[] = []
   if (write !== null && write.settings !== null) {
     const parts = [
@@ -186,7 +194,7 @@ export async function uncommittedHookFiles(
   const found: string[] = []
   for (const choice of agents) {
     const install = choice.adapter.install
-    if (install === null) continue
+    if (install === null || choice.scope !== "shared") continue
     const read = async (file: string) => {
       const text = await context.readText(file)
       return text === null ? null : { text }

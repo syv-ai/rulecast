@@ -73,7 +73,7 @@ const pi: AdapterFixture = {
         sessionId: "s1",
         isError: false,
       },
-      expected: { cwd: "/project", event: editEvent, warmup: false },
+      expected: { cwd: "/project", event: { ...editEvent, files: ["/project/src/math.ts"] }, warmup: false },
     },
     {
       name: "settling a completed turn",

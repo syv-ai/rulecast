@@ -190,3 +190,66 @@ describe("Codex pre-write batch routing", () => {
     expect(await readFile(path.join(root, "nested/protected.ts"), "utf8")).toBe("original second\n")
   })
 })
+
+describe("Pi model-context statistics", () => {
+  test("counts model-visible read context and refusal reasons", async () => {
+    const root = await createRepo({
+      ".rulecast-config.yaml": localConfig([
+        {
+          id: "generated",
+          name: "Generated",
+          files: "^protected\\.ts$",
+          detect: { path: {} },
+          refuse_write: true,
+          message: "Do not edit generated files.",
+          context: ["@conventions.md#generated"],
+        },
+        {
+          id: "generated-context",
+          name: "Generated context",
+          files: "^protected\\.ts$",
+          stages: ["touch"],
+          context: ["@conventions.md#generated"],
+        },
+      ]),
+      "conventions.md": "# Conventions\n## Generated\nChange the source instead.\n",
+      "protected.ts": "original\n",
+    })
+    const invoke = (event: string, extra: object) =>
+      runCli(
+        root,
+        ["hook", "pi"],
+        JSON.stringify({
+          cwd: root,
+          sessionId: "pi-stats",
+          event,
+          ...extra,
+        }),
+      )
+    const read = JSON.parse(
+      (
+        await invoke("tool_result", {
+          toolName: "read",
+          input: { path: "protected.ts" },
+          content: [{ type: "text" }],
+          isError: false,
+        })
+      ).stdout,
+    )
+    expect(read.context).toContain("Change the source instead.")
+    const refused = JSON.parse(
+      (
+        await invoke("tool_call", {
+          toolName: "write",
+          input: { path: "protected.ts", content: "changed\n" },
+        })
+      ).stdout,
+    )
+    expect(refused.block).toBe(true)
+    expect(refused.reason).toContain("Do not edit generated files.")
+    const stats = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(stats.injected.events).toBe(2)
+    expect(stats.injected.byEvent.read).toBeGreaterThan(0)
+    expect(stats.injected.byEvent.refused).toBeGreaterThan(0)
+  })
+})

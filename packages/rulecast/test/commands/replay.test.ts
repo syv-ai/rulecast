@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, realpath, utimes, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 
 import { runCli } from "../helpers/cli"
@@ -273,5 +274,120 @@ describe("rulecast replay codex", () => {
     const estimate = await runCli(root, ["replay", "codex", "--llm", "--format", "json"], "", env)
     expect(estimate).toMatchObject({ code: 0, stderr: "" })
     expect(JSON.parse(estimate.stdout)).toEqual({ estimate: { calls: 2 } })
+  })
+})
+
+describe("rulecast replay pi", () => {
+  test("judges native active-branch successes conservatively, filters cwd before limits, and leaves files and stats unchanged", async () => {
+    const root = await createFixture()
+    const agentDir = path.join(root, "pi-agent")
+    const sessions = path.join(agentDir, "sessions", `--${(await realpath(root)).slice(1).replaceAll("/", "-")}--`)
+    await mkdir(sessions, { recursive: true })
+    const transcript = (
+      await readFile(path.join(import.meta.dirname, "../fixtures/pi-session.jsonl"), "utf8")
+    ).replaceAll("/project", await realpath(root))
+    const latest = path.join(sessions, "native.jsonl")
+    await writeFile(latest, transcript)
+    await utimes(latest, 20, 20)
+    const old = path.join(sessions, "old.jsonl")
+    await writeFile(old, transcript.replace('"id": "pi-native"', '"id": "older"'))
+    await utimes(old, 10, 10)
+    await writeFile(path.join(sessions, "foreign.jsonl"), transcript.replaceAll(await realpath(root), `${root}-other`))
+    const env = { ...testEnv, PI_CODING_AGENT_DIR: agentDir }
+    const statsBefore = await runCli(root, ["stats", "--format", "json"], "", env)
+    const homeBefore = await readdir(TEST_HOME, { recursive: true })
+    const usersBefore = await readFile(path.join(root, "app/services/users.py"), "utf8")
+    const result = await runCli(root, ["replay", "pi", "--sessions", "1", "--format", "json"], "", env)
+    expect(result).toMatchObject({ code: 0, stderr: "", warmed: [] })
+    const document = JSON.parse(result.stdout)
+    expect(document).toMatchObject({ sessions: 1, edits: 2, turns: 2, unknownEdits: 3, errors: [] })
+    expect(document.rules).toEqual([
+      {
+        rule: "backend/no-httpexception",
+        severity: "error",
+        edits: 2,
+        editsFired: 2,
+        turns: 2,
+        turnsFired: 2,
+        wouldBlock: 2,
+      },
+    ])
+    expect(document.findings).toHaveLength(4)
+    expect(document.findings.every((finding: { message: string }) => !finding.message.includes("404"))).toBe(true)
+    expect(new Set(document.findings.map((finding: { agent: string }) => finding.agent))).toEqual(new Set(["main"]))
+    const terminal = await runCli(root, ["replay", "pi", "--sessions", "1"], "", env)
+    expect(terminal.stdout).toContain("Recorded successful native write/edit calls on the active session branch")
+    const all = await runCli(root, ["replay", "pi", "--format", "json"], "", env)
+    expect(JSON.parse(all.stdout)).toMatchObject({ sessions: 2, edits: 4, turns: 4, unknownEdits: 6 })
+    expect(await runCli(root, ["stats", "--format", "json"], "", env)).toEqual(statsBefore)
+    expect((await readdir(TEST_HOME, { recursive: true })).sort()).toEqual(homeBefore.sort())
+    expect(await readFile(path.join(root, "app/services/users.py"), "utf8")).toBe(usersBefore)
+    expect(await readFile(latest, "utf8")).toBe(transcript)
+  })
+
+  test("normalizes recorded native paths before attributing findings without reading today's source", async () => {
+    const root = await realpath(await createFixture())
+    const sessions = path.join(root, "recorded-sessions")
+    await mkdir(sessions)
+    const records = (await readFile(path.join(import.meta.dirname, "../fixtures/pi-session.jsonl"), "utf8"))
+      .replaceAll("/project", root)
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    const name = "app/services/user names.py"
+    records.find((record) => record.message?.content?.[0]?.id === "read-users").message.content[0].arguments.path =
+      `@~/${name.replace(" ", "\u00a0")}`
+    records.find((record) => record.message?.content?.[0]?.id === "batch").message.content[0].arguments.path =
+      pathToFileURL(path.join(root, name)).href
+    await writeFile(path.join(sessions, "native.jsonl"), records.map((record) => JSON.stringify(record)).join("\n"))
+    const result = await runCli(root, ["replay", "pi", "--session-dir", sessions, "--format", "json"], "", {
+      ...testEnv,
+      HOME: root,
+    })
+    expect(result).toMatchObject({ code: 0, stderr: "" })
+    const document = JSON.parse(result.stdout)
+    expect(document).toMatchObject({ edits: 2, unknownEdits: 3, errors: [] })
+    expect(document.findings.filter((finding: { file: string }) => finding.file === name)).toEqual([
+      expect.objectContaining({ file: name, stage: "edit", line: 2, message: expect.stringContaining("500") }),
+      expect.objectContaining({ file: name, stage: "turn", line: 2, message: expect.stringContaining("500") }),
+    ])
+    expect(document.findings.every((finding: { message: string }) => !finding.message.includes("404"))).toBe(true)
+  })
+
+  test("accepts custom native storage and requires explicit consent for metered replay", async () => {
+    const root = await createRepo({
+      ...fixtureFiles,
+      ".rulecast-config.yaml": localConfig([
+        {
+          id: "backend/judgement",
+          name: "Judgement",
+          files: "^app/services/.*\\.py$",
+          detect: { llm: { model: "haiku", question: "Report offending lines." } },
+          message: "{{file}}:{{line}} {{reason}}",
+        },
+      ]),
+    })
+    const sessions = path.join(root, "custom-sessions")
+    await mkdir(sessions)
+    await writeFile(
+      path.join(sessions, "native.jsonl"),
+      (await readFile(path.join(import.meta.dirname, "../fixtures/pi-session.jsonl"), "utf8")).replaceAll(
+        "/project",
+        await realpath(root),
+      ),
+    )
+    const args = ["replay", "pi", "--session-dir", sessions, "--format", "json"]
+    const without = await runCli(root, args)
+    expect(without).toMatchObject({ code: 0, stderr: "" })
+    expect(JSON.parse(without.stdout).rules).toEqual([])
+    const estimate = await runCli(root, [...args, "--llm"])
+    expect(estimate).toMatchObject({ code: 0, stderr: "", warmed: [] })
+    expect(JSON.parse(estimate.stdout)).toEqual({ estimate: { calls: 2 } })
+    const viaEnv = await runCli(root, ["replay", "pi", "--llm", "--format", "json"], "", {
+      ...testEnv,
+      PI_CODING_AGENT_SESSION_DIR: sessions,
+    })
+    expect(JSON.parse(viaEnv.stdout)).toEqual({ estimate: { calls: 2 } })
+    expect((await runCli(root, ["replay", "codex", "--session-dir", sessions])).code).toBe(2)
   })
 })

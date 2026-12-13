@@ -117,8 +117,8 @@ describe("configSchema", () => {
     expect(configSchema.safeParse({ repos: [], unattended: { escalate: ["Not An Id"] } }).success).toBe(false)
   })
 
-  test("llm names the four providers, and llm.model is the default for rules that name none", () => {
-    for (const provider of ["claude-code", "opencode", "anthropic", "openai-compatible"]) {
+  test("llm names the supported providers, and llm.model is the default for rules that name none", () => {
+    for (const provider of ["claude-code", "opencode", "pi", "anthropic", "openai-compatible"]) {
       expect(configSchema.parse({ repos: [], llm: { provider } }).llm.provider).toBe(provider)
     }
     expect(configSchema.safeParse({ repos: [], llm: { provider: "gemini" } }).success).toBe(false)
