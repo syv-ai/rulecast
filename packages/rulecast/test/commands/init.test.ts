@@ -10,8 +10,9 @@ import {
   HOOK_SCRIPT_FILE,
   personalHookCommand,
 } from "../../src/adapters/claude-code/hook-script"
-import type { CatalogFit, InitReport } from "../../src/commands/init"
+import { defaultAgents, type CatalogFit, type InitReport } from "../../src/commands/init"
 import { CONFIG_FILE } from "../../src/core/config/load"
+import { claudeCodeAdapter } from "../../src/adapters/claude-code/adapter"
 import type { Env } from "../../src/core/home"
 import { catalogFiles, createCatalogRepo } from "../helpers/catalog"
 import { runCli } from "../helpers/cli"
@@ -20,6 +21,10 @@ import { testEnv } from "../helpers/home"
 import { stubTool } from "../helpers/linters"
 import { createProject } from "../helpers/project"
 import { createRuleRepo } from "../helpers/rule-repo"
+
+test("init defaults to Claude Code when no installed agent is detected", () => {
+  expect(defaultAgents([], [claudeCodeAdapter])).toEqual([claudeCodeAdapter])
+})
 
 /** A Python project whose CLAUDE.md imports AGENTS.md (so Claude Code is detected). */
 const PROJECT: Record<string, string> = {

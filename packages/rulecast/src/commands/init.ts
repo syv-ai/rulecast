@@ -220,7 +220,7 @@ const HK_TIMEOUT_MS = 30_000
  */
 export function defaultAgents(detected: readonly string[], adapters: readonly Adapter[]): Adapter[] {
   const found = adapters.filter((adapter) => detected.includes(adapter.name))
-  return found.length > 0 ? found : [...adapters]
+  return found.length > 0 ? found : adapters.filter((adapter) => adapter.name === "claude-code")
 }
 
 function chooseAgents(detection: Detection, flags: Flags): AgentChoice[] {

@@ -139,8 +139,15 @@ async function guardCheck(
   verifyMs: number,
   guardRoots: readonly string[],
 ): Promise<HookCheck | null> {
-  // Not installed at all, or unreadable: doctor's hooks line says so.
-  if (guardRoots.length === 0 || !(await guardMissing(dir, adapter, verifyMs))) return null
+  if (guardRoots.length === 0) return null
+  if (adapter.install?.supportsWriteGuard === false) {
+    return {
+      level: "warning",
+      what: `${adapter.label} write guard`,
+      detail: `${adapter.label} hooks cannot refuse writes before they reach disk; refuse_write rules can only report edits afterward.`,
+    }
+  }
+  if (!(await guardMissing(dir, adapter, verifyMs))) return null
   const configs = configsText(dir, guardRoots)
   return {
     level: "error",
