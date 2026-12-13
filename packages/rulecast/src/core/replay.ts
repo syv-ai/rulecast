@@ -1,4 +1,3 @@
-import type { TranscriptEdit, TranscriptSession } from "./replay-types"
 import { computeChanges, isNew } from "./baseline/baseline"
 import { snapshotOf } from "./baseline/hash"
 import type { CompiledProject } from "./compile/project"
@@ -7,6 +6,7 @@ import type { DetectionContext } from "./detection/context"
 import type { DetectorRegistry } from "./detection/registry"
 import { runDetection } from "./detection/run"
 import { selectDetectorRules } from "./detection/select"
+import type { TranscriptEdit, TranscriptSession } from "./replay-types"
 import { renderTemplate } from "./template"
 import type { DetectorEvent } from "./types"
 

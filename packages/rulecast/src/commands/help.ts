@@ -226,7 +226,8 @@ export const COMMANDS: CommandHelp[] = [
   {
     name: "replay",
     tier: "advanced",
-    synopsis: "rulecast replay <claude-code|codex> [--sessions N] [--rule ID]... [--llm [--yes]] [--format terminal|json]",
+    synopsis:
+      "rulecast replay <claude-code|codex> [--sessions N] [--rule ID]... [--llm [--yes]] [--format terminal|json]",
     summary: "What your rules would have told the agent in its recent sessions, from their transcripts",
     flags: [
       ["--sessions N", "The newest N sessions in this project (default 20)"],

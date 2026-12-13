@@ -6,7 +6,7 @@ import { createInterface } from "node:readline"
 
 import { isNotFound } from "../../core/errors"
 import { repositoryTop } from "../../core/git"
-import type { TranscriptAgent, TranscriptEdit, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
+import type { TranscriptAgent, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
 
 export type { TranscriptAgent, TranscriptEdit, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
 
