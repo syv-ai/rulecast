@@ -106,12 +106,6 @@ function terminal(result: ReplayResult): string {
   return `${out.join("\n").trimEnd()}\n`
 }
 
-/**
- * `rulecast replay <claude-code|codex> [--sessions N] [--rule ID]... [--llm [--yes]] [--format terminal|json]`:
- * what the configured rules would have told the agent in its recent sessions in this project, judged
- * from the selected agent's transcripts (adapters/*/transcript.ts, core/replay.ts). Reads local
- * files only; an llm rule sends what it judges to the model it names, and runs only with --llm --yes.
- */
 export async function replayCommand(
   root: string,
   args: string[],
@@ -126,9 +120,18 @@ export async function replayCommand(
   const known = new Set(project.rules.map((rule) => rule.id))
   for (const rule of rules) if (!known.has(rule)) throw new UsageError(`no rule "${rule}" (see rulecast validate)`)
 
-  const sessions = adapter === "claude-code"
-    ? await Promise.all((await listSessions(await projectTranscriptDirs(root, claudeConfigDir(io.env)), limit)).map((entry) => readSession(entry, root)))
-    : await Promise.all((await listCodexSessions(codexSessionsDir(io.env), root, limit)).map((entry) => readCodexSession(entry, root)))
+  const sessions =
+    adapter === "claude-code"
+      ? await Promise.all(
+          (await listSessions(await projectTranscriptDirs(root, claudeConfigDir(io.env)), limit)).map((entry) =>
+            readSession(entry, root),
+          ),
+        )
+      : await Promise.all(
+          (await listCodexSessions(codexSessionsDir(io.env), root, limit)).map((entry) =>
+            readCodexSession(entry, root),
+          ),
+        )
   const metered = new Set(registry.kinds().filter((kind) => registry.get(kind)?.metered === true))
   const onlyRules = rules.length === 0 ? undefined : new Set(rules)
 
