@@ -1,6 +1,7 @@
 # 0005: Constrain Pi judging before inference
 
-- Status: Accepted
+- Status: Superseded for judging by [ADR 0006](0006-pi-atomic-sdk-judging.md);
+  replay decisions retained
 - Date: 2026-12-13
 
 ## Context
