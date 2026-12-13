@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import type { AdapterInput, Event } from "../../core/types"
+import { reconstructCodexPatch } from "./patch"
 
 const common = z.object({
   hook_event_name: z.string(),
@@ -80,5 +81,33 @@ export function parseCodex(input: unknown): AdapterInput | null {
     }
     default:
       return result(null)
+  }
+}
+
+export async function parseCodexGuard(input: unknown): Promise<AdapterInput | null> {
+  const parsed = parseCodex(input)
+  const value = common.safeParse(input)
+  if (!value.success || parsed === null) return parsed
+  const data = value.data
+  if (data.hook_event_name !== "PreToolUse" || data.tool_name !== "apply_patch") return parsed
+  if (data.tool_target_is_remote === true || data.review_only === true || data.tool_use_id === undefined) return parsed
+  const command = commandInput.safeParse(data.tool_input)
+  if (!command.success) return parsed
+  const proposals = await reconstructCodexPatch(command.data.command, data.cwd, true)
+  if (proposals === null || proposals.length === 0) return parsed
+  const intents = proposals.map(({ file, proposal, snapshots }) => ({
+    file,
+    intent: { reconstructed: { ...proposal, snapshots: snapshots! } },
+  }))
+  return {
+    ...parsed,
+    event: {
+      kind: "guard",
+      cwd: data.cwd,
+      files: intents.map(({ file }) => file),
+      session: { id: data.session_id, ...(data.agent_id === undefined ? {} : { agentId: data.agent_id }) },
+      intent: intents[0]!.intent,
+      intents,
+    },
   }
 }

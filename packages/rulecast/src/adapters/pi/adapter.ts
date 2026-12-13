@@ -1,11 +1,11 @@
 import { renderAgentText, repeatedLine } from "../../core/delivery/render-agent"
-import type { Adapter, Event } from "../../core/types"
+import type { Adapter, AdapterInput, Event } from "../../core/types"
 import { piInstall } from "./settings"
 
 const objectOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 
-export const piAdapter: Adapter = {
+export const piAdapter: Omit<Adapter, "parse"> & { parse(input: unknown): AdapterInput | null } = {
   name: "pi",
   label: "Pi",
   maxContextChars: null,

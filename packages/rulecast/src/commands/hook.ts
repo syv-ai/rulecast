@@ -420,7 +420,14 @@ async function runProject(root: string, routing: Routing, routed: Routed): Promi
     if (event === null) return null
     // Only the main agent's subagents ran this project, and its config leaves it to their own hooks.
     if (routing.subagents && project.config.subagentProjects === "exclude") return null
-    const projectEvent: Event = await runningHere(home, { ...event, files: routing.files ?? [], cwd: root }, root)
+    const normalized: Event = { ...event, files: routing.files ?? [], cwd: root }
+    if (normalized.kind === "guard" && event.kind === "guard" && event.intents !== undefined) {
+      normalized.intents = event.intents.flatMap(({ file, intent }) => {
+        const relative = path.relative(root, path.resolve(parsed.cwd, file)).split(path.sep).join("/")
+        return normalized.files.includes(relative) ? [{ file: relative, intent }] : []
+      })
+    }
+    const projectEvent = await runningHere(home, normalized, root)
     const result = await runPipeline({
       project,
       stateDir,

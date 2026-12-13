@@ -26,50 +26,50 @@ const patch = [
 ].join("\n")
 
 describe("Codex native hook input", () => {
-  test("starts and compaction have distinct lifecycle effects", () => {
-    expect(codexAdapter.parse(payload("SessionStart", { source: "startup" }))).toMatchObject({
+  test("starts and compaction have distinct lifecycle effects", async () => {
+    expect(await codexAdapter.parse(payload("SessionStart", { source: "startup" }))).toMatchObject({
       event: { kind: "start", session: { id: "synthetic-session" } },
       warmup: true,
     })
-    expect(codexAdapter.parse(payload("SessionStart", { source: "compact" }))).toMatchObject({
+    expect(await codexAdapter.parse(payload("SessionStart", { source: "compact" }))).toMatchObject({
       event: { kind: "reset" },
       warmup: false,
     })
-    expect(codexAdapter.parse(payload("UserPromptSubmit", { prompt: "Continue with the task" }))).toMatchObject({
+    expect(await codexAdapter.parse(payload("UserPromptSubmit", { prompt: "Continue with the task" }))).toMatchObject({
       event: { kind: "prompt" },
     })
-    expect(codexAdapter.parse(payload("Stop", { stop_hook_active: true }))).toMatchObject({
+    expect(await codexAdapter.parse(payload("Stop", { stop_hook_active: true }))).toMatchObject({
       event: { kind: "verify" },
     })
   })
 
-  test("pairs canonical Bash calls, including a nonzero command completion", () => {
+  test("pairs canonical Bash calls, including a nonzero command completion", async () => {
     const input = { tool_name: "Bash", tool_use_id: "call-7", tool_input: { command: "write-files; false" } }
-    expect(codexAdapter.parse(payload("PreToolUse", input))).toMatchObject({
+    expect(await codexAdapter.parse(payload("PreToolUse", input))).toMatchObject({
       event: { kind: "shell-before", command: "write-files; false", toolUseId: "call-7", files: [] },
     })
     expect(
-      codexAdapter.parse(payload("PostToolUse", { ...input, tool_response: "Process exited with code 1" })),
+      await codexAdapter.parse(payload("PostToolUse", { ...input, tool_response: "Process exited with code 1" })),
     ).toMatchObject({ event: { kind: "shell-after", toolUseId: "call-7" } })
   })
 
-  test("patch command paths cover additions, updates, deletions and both sides of moves", () => {
+  test("patch command paths cover additions, updates, deletions and both sides of moves", async () => {
     const input = {
       tool_name: "apply_patch",
       tool_use_id: "patch-1",
       tool_input: { command: patch },
       tool_response: "Success. Updated files.",
     }
-    expect(codexAdapter.parse(payload("PostToolUse", input))).toMatchObject({
+    expect(await codexAdapter.parse(payload("PostToolUse", input))).toMatchObject({
       event: { kind: "edit", files: ["added with spaces.ts", "old name.ts", "new name.ts", "deleted.ts"] },
     })
-    expect(codexAdapter.parse(payload("PreToolUse", input))?.event).toBeNull()
+    expect((await codexAdapter.parse(payload("PreToolUse", input)))?.event).toBeNull()
     expect(
-      codexAdapter.parse(payload("PostToolUse", { ...input, parent_tool_use_id: "outer-shell" }))?.event,
+      (await codexAdapter.parse(payload("PostToolUse", { ...input, parent_tool_use_id: "outer-shell" })))?.event,
     ).toMatchObject({ kind: "shell-after", toolUseId: "outer-shell", command: patch })
   })
 
-  test("does not start local receipts for remote or review-only calls or infer reads from shell", () => {
+  test("does not start local receipts for remote or review-only calls or infer reads from shell", async () => {
     const input = {
       tool_name: "Bash",
       tool_use_id: "call",
@@ -77,15 +77,17 @@ describe("Codex native hook input", () => {
       tool_response: "Conventions",
     }
     for (const flag of [{ tool_target_is_remote: true }, { review_only: true }]) {
-      expect(codexAdapter.parse(payload("PreToolUse", { ...input, ...flag }))?.event).toBeNull()
+      expect((await codexAdapter.parse(payload("PreToolUse", { ...input, ...flag })))?.event).toBeNull()
     }
-    expect(codexAdapter.parse(payload("PostToolUse", { ...input, tool_target_is_remote: true }))?.event).toBeNull()
-    expect(codexAdapter.parse(payload("PostToolUse", input))?.event?.kind).toBe("shell-after")
+    expect(
+      (await codexAdapter.parse(payload("PostToolUse", { ...input, tool_target_is_remote: true })))?.event,
+    ).toBeNull()
+    expect((await codexAdapter.parse(payload("PostToolUse", input)))?.event?.kind).toBe("shell-after")
   })
 
-  test("unknown and malformed payloads fail open without inventing session ids or patch fields", () => {
+  test("unknown and malformed payloads fail open without inventing session ids or patch fields", async () => {
     for (const input of [null, [], {}, payload("Stop", { session_id: "" }), payload("Stop", { cwd: 3 })]) {
-      expect(codexAdapter.parse(input)).toBeNull()
+      expect(await codexAdapter.parse(input)).toBeNull()
     }
     for (const input of [
       payload("Unknown"),
@@ -110,13 +112,13 @@ describe("Codex native hook input", () => {
         tool_response: "Success",
       }),
     ]) {
-      expect(codexAdapter.parse(input)?.event).toBeNull()
+      expect((await codexAdapter.parse(input))?.event).toBeNull()
     }
   })
 })
 
 describe("Codex native hook output", () => {
-  test("delivers model findings and cited sections separately from human notices", () => {
+  test("delivers model findings and cited sections separately from human notices", async () => {
     const delivery = emptyDelivery()
     delivery.findings = [
       {
@@ -154,7 +156,7 @@ describe("Codex native hook output", () => {
     expect(JSON.parse(output.stdout).hookSpecificOutput).toBeUndefined()
   })
 
-  test("incomplete checks reach the model as a reporting request, not a success or repair request", () => {
+  test("incomplete checks reach the model as a reporting request, not a success or repair request", async () => {
     const delivery = {
       ...emptyDelivery(),
       stop: "incomplete" as const,
@@ -168,7 +170,7 @@ describe("Codex native hook output", () => {
     expect(output.systemMessage).toContain("linter unavailable")
   })
 
-  test("the cap lets Stop finish and reports unresolved findings to the user", () => {
+  test("the cap lets Stop finish and reports unresolved findings to the user", async () => {
     const delivery = { ...emptyDelivery(), stop: "capReached" as const, agentNotices: ["Unresolved issue"] }
     const output = JSON.parse(codexAdapter.format(delivery, event, options).stdout)
     expect(output.decision).toBeUndefined()
