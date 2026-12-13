@@ -1,27 +1,12 @@
 import { readFile } from "node:fs/promises"
-import { homedir } from "node:os"
-import { resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 import { renderAgentText, repeatedLine } from "../../core/delivery/render-agent"
 import type { Adapter, AdapterInput, Event } from "../../core/types"
+import { piToolPath } from "./paths"
 import { reconstructPiEdit } from "./proposal"
 import { piInstall } from "./settings"
 
 const objectOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
-
-function toolPath(value: unknown, cwd: string): string | null {
-  if (typeof value !== "string") return null
-  let file = value.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ")
-  if (file.startsWith("@")) file = file.slice(1)
-  if (file === "~" || file.startsWith("~/")) file = resolve(homedir(), file.slice(2))
-  try {
-    if (file.startsWith("file://")) file = fileURLToPath(file)
-    return resolve(cwd, file)
-  } catch {
-    return null
-  }
-}
 
 export const piAdapter: Omit<Adapter, "parse"> & { parse(input: unknown): Promise<AdapterInput | null> } = {
   name: "pi",
@@ -43,7 +28,7 @@ export const piAdapter: Omit<Adapter, "parse"> & { parse(input: unknown): Promis
     }
     if (eventName === "agent_before_settle" && value.outcome === "completed") event = { ...base, kind: "verify" }
     const params = objectOf(value.input)
-    const file = toolPath(params.path, cwd)
+    const file = piToolPath(params.path, cwd)
     if ((eventName === "tool_call" || eventName === "tool_result") && value.toolName === "bash") {
       event = {
         ...base,

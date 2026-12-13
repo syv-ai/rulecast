@@ -1,5 +1,5 @@
 import { access, constants, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 
 import { commandPath } from "../../../core/which"
@@ -63,34 +63,56 @@ async function executable(env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<
 export const piProvider: LlmProvider = {
   name: "pi",
   async ask(request: LlmRequest): Promise<LlmFinding[]> {
-    const { entry, node } = await executable(request.env, request.signal)
+    const slash = request.model.indexOf("/")
+    const provider = request.model.slice(0, slash)
+    const model = request.model.slice(slash + 1)
+    if (slash < 1 || !model || /\s/.test(request.model)) {
+      throw new LlmUnavailableError("Pi judging requires an explicit provider/model with an exact model ID")
+    }
+    const env = { ...request.env }
+    if (env.PI_CODING_AGENT_DIR) {
+      env.PI_CODING_AGENT_DIR = path.resolve(
+        request.cwd,
+        env.PI_CODING_AGENT_DIR.replace(/^~(?=$|[/\\])/, env.HOME || homedir()),
+      )
+    }
+    const { entry, node } = await executable(env, request.signal)
     const cwd = await mkdtemp(path.join(tmpdir(), "rulecast-pi-"))
+    const isolation = [
+      "--offline",
+      "--no-session",
+      "--no-tools",
+      "--no-mcp",
+      "--no-extensions",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--no-themes",
+      "--no-context-files",
+      "--no-approve",
+      "--system-prompt",
+      SYSTEM_PROMPT,
+      "--append-system-prompt",
+      "",
+    ]
     try {
+      const listed = await runCli(node, [entry, ...isolation, "--list-models"], {
+        cwd,
+        input: "",
+        env,
+        signal: request.signal,
+      })
+      if (listed.code !== 0 || !exactModelAvailable(listed.stdout, provider, model)) {
+        throw new LlmUnavailableError(
+          `Pi exact model ${request.model} is unavailable; inference was not started. ` +
+            "Use an available provider/model and check native Pi authentication; " +
+            `extension-only providers are unavailable. ${diagnostic(listed.stderr || listed.stdout)}`,
+        )
+      }
+      request.signal.throwIfAborted()
       const result = await runCli(
         node,
-        [
-          entry,
-          "--print",
-          "--mode",
-          "json",
-          "--offline",
-          "--no-session",
-          "--no-tools",
-          "--no-mcp",
-          "--no-extensions",
-          "--no-skills",
-          "--no-prompt-templates",
-          "--no-themes",
-          "--no-context-files",
-          "--no-approve",
-          "--system-prompt",
-          SYSTEM_PROMPT,
-          "--append-system-prompt",
-          "",
-          "--model",
-          request.model,
-        ],
-        { cwd, input: request.prompt, env: request.env, signal: request.signal },
+        [entry, "--print", "--mode", "json", ...isolation, "--provider", provider, "--model", request.model],
+        { cwd, input: request.prompt, env, signal: request.signal },
       )
       if (result.code !== 0)
         throw new Error(
@@ -111,6 +133,31 @@ export const piProvider: LlmProvider = {
       return { ok: false, detail: error instanceof Error ? error.message : String(error) }
     }
   },
+}
+
+function exactModelAvailable(stdout: string, provider: string, model: string): boolean {
+  const lines = stdout
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim().split(/\s+/))
+  if (lines[0]?.join(" ") !== "provider model context max-out thinking images") return false
+  let exact = false
+  for (const row of lines.slice(1)) {
+    if (
+      row.length !== 6 ||
+      !/^\d+(?:\.\d+)?[KM]?$/.test(row[2]!) ||
+      !/^\d+(?:\.\d+)?[KM]?$/.test(row[3]!) ||
+      !["yes", "no"].includes(row[4]!) ||
+      !["yes", "no"].includes(row[5]!)
+    )
+      return false
+    if (row[0]!.toLowerCase() === provider.toLowerCase() && row[0] !== provider) return false
+    if (row[0] === provider && row[1]!.toLowerCase() === model.toLowerCase()) {
+      if (exact || row[0] !== provider || row[1] !== model) return false
+      exact = true
+    }
+  }
+  return exact
 }
 
 function findings(stdout: string, stderr: string): LlmFinding[] {

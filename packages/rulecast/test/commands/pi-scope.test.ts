@@ -65,6 +65,23 @@ describe("Pi user-wide workflows", () => {
     expect(await read(root, `.pi/${setup}`)).toBe(setupText)
   })
 
+  test("expands a native tilde agent directory consistently for install, doctor and uninstall", async () => {
+    const { root, home, agent, env } = await fixture()
+    const nativeEnv = { ...env, PI_CODING_AGENT_DIR: "~/custom-agent" }
+    await put(agent, "settings.json", '{"extensions":["./foreign.ts"]}')
+    const installed = await runCli(root, ["install", "--agent", "pi", "--scope", "personal"], "", nativeEnv)
+    expect(installed.code, installed.stderr).toBe(0)
+    expect(await read(agent, setup)).toContain("/skill:rulecast-setup")
+    expect(existsSync(path.join(root, "~"))).toBe(false)
+    await rm(path.join(agent, setup))
+    const doctor = await runCli(root, ["doctor"], "", nativeEnv)
+    expect(doctor.stdout).toContain(path.relative(root, path.join(home, "custom-agent/settings.json")))
+    expect(doctor.stdout).toContain("rulecast install --agent pi --scope personal here")
+    expect((await runCli(root, ["uninstall", "--agent", "pi", "--scope", "personal"], "", nativeEnv)).code).toBe(0)
+    expect(JSON.parse(await read(agent, "settings.json"))).toEqual({ extensions: ["./foreign.ts"] })
+    expect(existsSync(path.join(agent, addRule))).toBe(false)
+  })
+
   test("falls back to HOME and previews init without writing", async () => {
     const { root, home, env } = await fixture()
     const fallback = { HOME: home, RULECAST_HOME: env.RULECAST_HOME }
