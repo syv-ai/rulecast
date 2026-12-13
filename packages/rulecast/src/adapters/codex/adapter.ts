@@ -1,6 +1,7 @@
 import { renderAgentText, repeatedLine } from "../../core/delivery/render-agent"
 import { disabledText } from "../../core/disabled"
 import type { Adapter } from "../../core/types"
+import { CODEX_WORKFLOW_FILES } from "../../core/workflow-assets"
 import { HOOK_COMMAND, HOOK_SCRIPT, HOOK_SCRIPT_FILE } from "./hook-script"
 import { parseCodexGuard } from "./parse"
 import { mergeHooks, removeHooks } from "./settings"
@@ -75,7 +76,8 @@ export const codexAdapter: Adapter = {
       "Codex hooks are configured, not verified as enabled. Open /hooks in Codex to review and trust them.",
     scopes: [{ scope: "shared", file: ".codex/hooks.json" }],
     command: HOOK_COMMAND,
-    files: [{ file: HOOK_SCRIPT_FILE, content: HOOK_SCRIPT }],
+    files: [{ file: HOOK_SCRIPT_FILE, content: HOOK_SCRIPT }, ...CODEX_WORKFLOW_FILES],
+    ownershipFile: ".codex/rulecast-owned-files.json",
     merge: mergeHooks,
     remove: removeHooks,
     supportsWriteGuard: true,

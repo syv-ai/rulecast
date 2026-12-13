@@ -1,4 +1,5 @@
 import { errorMessage } from "./errors"
+import { planOwnedFiles } from "./owned-files"
 import type { Adapter, AdapterInstall, InstallScope } from "./types"
 
 /** The adapter has no settings file for the scope asked for: a usage error in `install`. */
@@ -26,7 +27,7 @@ export interface HookState {
    * The adapter's files (AdapterInstall.files) that are not as install writes them. Only when the
    * hooks found are current: hooks on an older command do not run them, and `stale` says enough.
    */
-  files: { file: string; problem: "missing" | "differs" }[]
+  files: { file: string; problem: "missing" | "differs"; optional?: boolean }[]
   /**
    * The other settings files holding rulecast's hooks that are out of date. Claude Code runs every
    * settings file's handlers, so a file left behind on an older command runs rulecast twice.
@@ -147,7 +148,12 @@ export async function planHooks(
   }
   const files: { file: string; content: string; created: boolean }[] = []
   const problems: HookState["files"] = []
-  for (const { file, content } of install.files) {
+  for (const write of await planOwnedFiles(read, install)) {
+    files.push(write)
+    problems.push({ file: write.file, problem: write.created ? "missing" : "differs", optional: true })
+  }
+  for (const { file, content, protected: protectedFile } of install.files) {
+    if (protectedFile) continue
     const current = await read(file)
     if (current?.text === content) continue
     files.push({ file, content, created: current === null })

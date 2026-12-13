@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -59,6 +59,47 @@ export async function generateSkillFiles(): Promise<{ target: string; source: st
   return Promise.all(
     targets.sort().map(async (target) => ({ target, source: withPinnedDocs(await readFile(target, "utf8"), version) })),
   )
+}
+
+export function nativeWorkflowSkill(source: string, name: string): string {
+  const pinned = source
+    .replace(/^name: (setup|add-rule)$/m, `name: rulecast-${name}`)
+    .replace(/\/rulecast:(setup|add-rule)/g, (_, skill: string) => `$rulecast-${skill}`)
+    .replace(/^argument-hint:.*\n/gm, "")
+    .replace(
+      /The developer asked to set rulecast up\. They said: \$ARGUMENTS/,
+      "The developer asked to set rulecast up. Use any request supplied after $rulecast-setup as their setup preferences.",
+    )
+    .replace(
+      /The developer asked for: \$ARGUMENTS/,
+      "Use the convention supplied after $rulecast-add-rule in the developer's message. With no convention supplied, use what this session showed, as described below.",
+    )
+  const correction = /^when_to_use: '(.*)'\n/m.exec(pinned)
+  if (correction === null) return pinned
+  return pinned
+    .replace(correction[0], "")
+    .replace(
+      /^description: (.*)$/m,
+      (_, description: string) => `description: ${JSON.stringify(`${description} ${correction[1]}`)}`,
+    )
+}
+
+export async function generateWorkflowAssets(): Promise<{ target: string; source: string }[]> {
+  const version = await packageVersion()
+  const skills = await Promise.all(
+    ["setup", "add-rule"].map(async (name) => {
+      const source = await readFile(path.join(repoRoot, `plugins/rulecast/skills/${name}/SKILL.md`), "utf8")
+      return {
+        file: `.agents/skills/rulecast-${name}/SKILL.md`,
+        content: nativeWorkflowSkill(withPinnedDocs(source, version), name),
+      }
+    }),
+  )
+  const embedded = `export const CODEX_WORKFLOW_FILES = [\n${skills.map(({ file, content }) => `  {\n    file: ${JSON.stringify(file)},\n    content:\n      ${JSON.stringify(content)},\n    protected: true,\n  },`).join("\n")}\n]\n`
+  return [
+    ...skills.map(({ file, content }) => ({ target: path.join(repoRoot, file), source: content })),
+    { target: path.join(packageDir, "src/core/workflow-assets.ts"), source: embedded },
+  ]
 }
 
 const PRE_COMMIT_REV = /(- repo: https:\/\/github\.com\/syv-ai\/rulecast-pre-commit\n\s+rev: )v\d+\.\d+\.\d+/g
@@ -260,6 +301,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await generateVersionFile(),
     await generatePluginManifest(),
     ...(await generateSkillFiles()),
+    ...(await generateWorkflowAssets()),
     await generateReadme(),
     await generateGitHooksGuide(),
     await generateRuleFormat(),
@@ -271,13 +313,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   ]
   if (process.argv.includes("--check")) {
     for (const { target, source } of files) {
-      if ((await readFile(target, "utf8")) !== source) {
+      if ((await readFile(target, "utf8").catch(() => null)) !== source) {
         process.stderr.write(`${path.relative(repoRoot, target)} is stale: run pnpm sync-version\n`)
         process.exitCode = 1
       }
     }
   } else {
-    for (const { target, source } of files) await writeFile(target, source)
+    for (const { target, source } of files) {
+      await mkdir(path.dirname(target), { recursive: true })
+      await writeFile(target, source)
+    }
     process.stdout.write(`wrote ${files.map(({ target }) => path.relative(repoRoot, target)).join(", ")}\n`)
   }
 }
