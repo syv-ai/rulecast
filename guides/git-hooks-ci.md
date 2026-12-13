@@ -8,7 +8,7 @@ The same rule reports the same line the same way in an agent hook, a git hook an
 | pre-push and CI | `rulecast run --from-ref A --to-ref B` | Files changed between the merge base with `A` and `B`, read at `B` (the working tree without `--to-ref`). Runs `llm` rules on changed files |
 | a scheduled sweep or agent loop | `rulecast run --all-files` | Everything, against a [committed baseline](adopting-rules.md#a-committed-baseline); exits 0 unless something got worse. Recipes: [`agents/reference/loops.md`](../agents/reference/loops.md) |
 
-rulecast doesn't install git hooks. Add it to the hook manager you already use. The entries below look for rulecast in the same order as the agent hooks ([What gets written](https://syv-ai.github.io/rulecast/how-it-works/#what-gets-written)).
+rulecast doesn't install git hooks. Add it to the hook manager you already use. The system hook entries below look for rulecast in the same order as the agent hooks ([What gets written](https://syv-ai.github.io/rulecast/how-it-works/#what-gets-written)).
 
 ## pre-commit
 
@@ -18,7 +18,7 @@ In `.pre-commit-config.yaml`:
 minimum_pre_commit_version: "3.2.0"
 default_install_hook_types: [pre-commit, pre-push, commit-msg]
 repos:
-  - repo: https://github.com/syv-ai/rulecast
+  - repo: https://github.com/syv-ai/rulecast-pre-commit
     rev: v0.20.1
     hooks:
       - id: rulecast
@@ -26,7 +26,9 @@ repos:
       - id: rulecast-commit-msg
 ```
 
-The entries are `verbose`, so pre-commit shows what rulecast says even when the hook passes. That way a teammate without rulecast sees the warning ([A team](#a-team)). Every hook entry runs `rulecast run --quiet`, so a clean commit prints nothing, and findings print in full. After changing `default_install_hook_types`, run `pre-commit install` again.
+The mirror installs its own pinned Node runtime and Rulecast version; your project does not need a `package.json`, a global Rulecast installation, or system Node for these hooks. Its version follows the mirror's release, independently of any Rulecast version installed for agent hooks. The entries are `verbose`, so pre-commit shows what rulecast says even when the hook passes. Every hook entry runs `rulecast run --quiet`, so a clean commit prints nothing, and findings print in full. After changing `default_install_hook_types`, run `pre-commit install` again.
+
+For hooks that must use the same local runtime as agent hooks, the original pre-commit entries at `repo: https://github.com/syv-ai/rulecast` remain supported with the same hook IDs. Those system hooks, like lefthook and hk below, prefer the project's local installation, then a global installation.
 
 ## lefthook
 
@@ -124,7 +126,7 @@ So everyone is checked only once everyone has installed it. A line for the proje
 curl -LsSf https://syv-ai.github.io/rulecast/install.sh | sh
 ```
 
-With rulecast as a devDependency (`pnpm add -D @syv-ai/rulecast`), the project's own install covers it, and everyone runs the same version.
+For lefthook or hk, install Rulecast for every contributor before expecting the hook to check changes. Add it as a devDependency (`pnpm add -D @syv-ai/rulecast`) to have the project install cover it and ensure agent hooks and system hooks use the same version. Alternatively, install it globally with the command above. The pre-commit mirror above does not need this prerequisite: it installs an isolated runtime and pinned Rulecast version itself.
 
 ## GitHub Actions
 

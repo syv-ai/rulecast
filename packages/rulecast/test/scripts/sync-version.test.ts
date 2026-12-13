@@ -60,14 +60,14 @@ describe("sync-version", () => {
     // Both said 0.4 at 0.7.0: nothing kept them in step.
     const guide = [
       "repos:",
-      "  - repo: https://github.com/syv-ai/rulecast",
+      "  - repo: https://github.com/syv-ai/rulecast-pre-commit",
       "    rev: v0.4.0",
       "  - repo: https://github.com/other/tool",
       "    rev: v0.4.0",
       "",
     ].join("\n")
     const pinned = withPreCommitRev(guide, "1.2.3")
-    expect(pinned).toContain("  - repo: https://github.com/syv-ai/rulecast\n    rev: v1.2.3\n")
+    expect(pinned).toContain("  - repo: https://github.com/syv-ai/rulecast-pre-commit\n    rev: v1.2.3\n")
     expect(pinned).toContain("  - repo: https://github.com/other/tool\n    rev: v0.4.0\n")
     expect(() => withPreCommitRev("# no snippet\n", "1.2.3")).toThrow(/rev/)
     const status = withReadmeVersion("## Status\n\n0.4. Before 1.0 the config format may change.\n", "1.2.3")
