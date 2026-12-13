@@ -1,5 +1,6 @@
 import { mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { expect, test } from "vitest"
 
 import { listPiSessions, piSessionsDir, readPiSession } from "../../../src/adapters/pi/transcript"
@@ -126,3 +127,96 @@ test("discovers exact cwd metadata before limiting newest sessions, with indepen
     path.join(root, "explicit"),
   )
 })
+
+test.each(["at", "url", "unicode", "tilde"])(
+  "correlates %s read paths with ordinary edit paths using only recorded content",
+  async (form) => {
+    const root = await realpath(await createProject({}))
+    const file = await transcript(root, await createProject({}))
+    const records = (await readFile(file, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    const name = "app/services/user names.py"
+    const read = records.find((record) => record.message?.content?.[0]?.id === "read-users").message.content[0]
+    read.arguments.path =
+      form === "at"
+        ? `@${name}`
+        : form === "url"
+          ? pathToFileURL(path.join(root, name)).href
+          : form === "unicode"
+            ? name.replace(" ", "\u00a0")
+            : `~/${name}`
+    const edit = records.find((record) => record.message?.content?.[0]?.id === "batch").message.content[0]
+    edit.arguments.path = name
+    await writeFile(file, records.map((record) => JSON.stringify(record)).join("\n"))
+    const session = await readPiSession({ session: form, file, modified: 1 }, root, { HOME: root })
+    expect(session.agents[0]!.turns[0]!.edits).toEqual([
+      {
+        file: name,
+        before: "raise HTTPException(404)\npass\nprint(“old”)\n",
+        after: 'raise HTTPException(404)\nraise HTTPException(500)\nprint("new")\n',
+      },
+    ])
+  },
+)
+
+test.each(["write", "edit"])(
+  "invalidates a baseline after failed %s which may already have mutated the file",
+  async (tool) => {
+    const root = await createProject({})
+    const file = await transcript(root, await createProject({}))
+    const records = (await readFile(file, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    const failed = records.find((record) => record.message?.content?.[0]?.id === "failed").message.content[0]
+    failed.name = tool
+    failed.arguments = {
+      path: "app/services/users.py",
+      content: "partial side effect\n",
+      oldText: "raise HTTPException(500)",
+      newText: "partial side effect",
+    }
+    const result = records.find((record) => record.message?.toolCallId === "failed").message
+    result.toolName = tool
+    result.content = [{ type: "text", text: "Aborted after writing" }]
+    let parentId = records.at(-1).id
+    const add = (message: unknown) => {
+      const id = `later-${records.length}`
+      records.push({ type: "message", id, parentId, message })
+      parentId = id
+    }
+    for (const [id, name, args] of [
+      [
+        "after-failure",
+        "edit",
+        { path: "app/services/users.py", oldText: "raise HTTPException(500)", newText: "stale match" },
+      ],
+      ["reset", "write", { path: "app/services/users.py", content: "fresh baseline\n" }],
+      ["fresh", "edit", { path: "app/services/users.py", oldText: "fresh baseline", newText: "fresh update" }],
+    ] as const) {
+      add({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id, name, arguments: args }] })
+      add({
+        role: "toolResult",
+        toolCallId: id,
+        toolName: name,
+        isError: false,
+        content: [{ type: "text", text: "Updated" }],
+      })
+    }
+    await writeFile(file, records.map((record) => JSON.stringify(record)).join("\n"))
+    const session = await readPiSession({ session: tool, file, modified: 1 }, root)
+    expect(session.agents[0]!.unknown).toBe(5)
+    expect(
+      session.agents[0]!.turns.flatMap((turn) => turn.edits).filter((edit) => edit.file === "app/services/users.py"),
+    ).toEqual([
+      {
+        file: "app/services/users.py",
+        before: "raise HTTPException(404)\npass\nprint(“old”)\n",
+        after: 'raise HTTPException(404)\nraise HTTPException(500)\nprint("new")\n',
+      },
+      { file: "app/services/users.py", before: "fresh baseline\n", after: "fresh update\n" },
+    ])
+  },
+)

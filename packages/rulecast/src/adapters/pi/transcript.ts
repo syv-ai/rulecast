@@ -6,6 +6,7 @@ import { createInterface } from "node:readline"
 
 import { isNotFound } from "../../core/errors"
 import type { TranscriptSession, TranscriptTurn } from "../../core/replay-types"
+import { piToolPath } from "./paths"
 import { reconstructPiEdit } from "./proposal"
 
 type RecordValue = Record<string, unknown>
@@ -108,7 +109,11 @@ function fullRead(input: RecordValue, result: RecordValue): string | null {
   return part.text
 }
 
-export async function readPiSession(entry: SessionEntry, root: string): Promise<TranscriptSession> {
+export async function readPiSession(
+  entry: SessionEntry,
+  root: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<TranscriptSession> {
   const real = await realpath(root)
   const byId = new Map<string, RecordValue>()
   let leaf: RecordValue | undefined
@@ -127,7 +132,7 @@ export async function readPiSession(entry: SessionEntry, root: string): Promise<
   }
   const turns: TranscriptTurn[] = []
   const known = new Map<string, string>()
-  const pending = new Map<string, { name: string; input: RecordValue; turn: TranscriptTurn }>()
+  const pending = new Map<string, { name: string; input: RecordValue; turn: TranscriptTurn; aborted: boolean }>()
   let turn: TranscriptTurn | undefined
   let unknown = 0
   for (const record of branch.reverse()) {
@@ -138,7 +143,6 @@ export async function readPiSession(entry: SessionEntry, root: string): Promise<
       turns.push(turn)
     }
     if (message.role === "assistant" && Array.isArray(message.content)) {
-      if (message.stopReason === "aborted" || message.stopReason === "error") continue
       for (const part of message.content.map(object)) {
         if (
           part.type !== "toolCall" ||
@@ -148,16 +152,26 @@ export async function readPiSession(entry: SessionEntry, root: string): Promise<
           continue
         turn ??= { index: turns.length, edits: [] }
         if (!turns.includes(turn)) turns.push(turn)
-        pending.set(part.id, { name: String(part.name), input: object(part.arguments), turn })
+        pending.set(part.id, {
+          name: String(part.name),
+          input: object(part.arguments),
+          turn,
+          aborted: message.stopReason === "aborted" || message.stopReason === "error",
+        })
       }
     }
     if (message.role !== "toolResult" || typeof message.toolCallId !== "string") continue
     const call = pending.get(message.toolCallId)
     if (call === undefined || message.toolName !== call.name) continue
     pending.delete(message.toolCallId)
-    if (message.isError !== false || typeof call.input.path !== "string") continue
-    const file = path.relative(real, path.resolve(real, call.input.path.replace(/^~(?=$|[/\\])/, homedir())))
+    const absolute = piToolPath(call.input.path, real, env)
+    if (absolute === null) continue
+    const file = path.relative(real, absolute)
     if (!file || file === ".." || file.startsWith(`..${path.sep}`) || path.isAbsolute(file)) continue
+    if (message.isError !== false || call.aborted) {
+      if (call.name === "write" || call.name === "edit") known.delete(file)
+      continue
+    }
     if (call.name === "read") {
       const content = fullRead(call.input, message)
       if (content !== null) known.set(file, content)

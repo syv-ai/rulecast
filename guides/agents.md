@@ -141,7 +141,13 @@ llm:
   model: your-provider/your-model
 ```
 
-Replace the model with one available in your native Pi installation. Rulecast
+Use an explicit `provider/model` available in your native Pi installation;
+unqualified names are rejected. Model IDs may contain slashes. Rulecast first
+runs an isolated, prompt-free `--list-models` check and requires the exact pair
+before starting inference with an explicit provider constraint. Missing models or
+unrecognized listing output fail closed rather than selecting a fuzzy match.
+Relative or tilde `PI_CODING_AGENT_DIR` values retain their original cwd/HOME
+meaning even though the judge runs in a disposable directory. Rulecast
 reuses native authentication and provider billing, including subscription-backed
 providers where configured. It never reads or copies credentials and does not
 require another API key or install Pi. Extension-only providers are unavailable
@@ -172,7 +178,10 @@ subagents. Session storage comes from `--session-dir`, the native
 `PI_CODING_AGENT_SESSION_DIR`, project/global `sessionDir`, or the native encoded
 working-directory location. Only exact matching project sessions count toward the
 limit. Complete recorded reads seed baselines; unknown overwrites are not treated
-as new files. Shell edits and incomplete/failed tool calls are not reconstructed.
+as new files. Native path aliases are normalized lexically, without reading
+historical source from today's disk. Failed mutations invalidate their recorded
+baseline so later edits cannot be judged against stale content. Shell edits and
+incomplete/failed tool calls are not reconstructed.
 
 Pi's public lifecycle does not establish general subagent ownership. Custom
 launcher extensions are not a portable substitute. RPC settlement cancellation

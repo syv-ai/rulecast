@@ -27,8 +27,27 @@ const settled = { type: "agent_settled", aborted: false }
 const stream = (...events: unknown[]) => `${events.map((event) => JSON.stringify(event)).join("\n")}\n`
 
 async function fixture(
-  options: { stdout?: string; stderr?: string; code?: number; delay?: boolean; version?: string } = {},
+  options: {
+    stdout?: string
+    stderr?: string
+    code?: number
+    delay?: boolean
+    version?: string
+    models?: { provider: string; id: string }[]
+    listing?: string
+    listError?: string
+    listDelay?: boolean
+  } = {},
 ) {
+  const models = options.models ?? [{ provider: "anthropic", id: "claude-sonnet-5" }]
+  const rows = [
+    ["provider", "model", "context", "max-out", "thinking", "images"],
+    ...models.map((model) => [model.provider, model.id, "200K", "64K", "yes", "yes"]),
+  ]
+  const widths = rows[0]!.map((_, index) => Math.max(...rows.map((row) => row[index]!.length)))
+  const listing =
+    options.listing ??
+    `${rows.map((row) => row.map((cell, index) => cell.padEnd(widths[index]!)).join("  ")).join("\n")}\n`
   const root = await createProject({
     "package.json": JSON.stringify({
       name: "@earendil-works/pi-coding-agent",
@@ -39,9 +58,24 @@ async function fixture(
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 const input = fs.readFileSync(0, 'utf8');
-fs.writeFileSync(${JSON.stringify("RECORD")}, JSON.stringify({args, input, cwd: process.cwd(), files: fs.readdirSync('.'), agentDir: process.env.PI_CODING_AGENT_DIR, authEnv: process.env.PI_TEST_AUTH, home: process.env.HOME}));
+const profilePath = require('node:path').join(process.env.PI_CODING_AGENT_DIR, 'profile-sentinel');
+const profile = fs.existsSync(profilePath) ? fs.readFileSync(profilePath, 'utf8') : null;
+if (args.includes('--list-models')) {
+  fs.writeFileSync('PREFLIGHT', JSON.stringify({args, input, profile, cwd: process.cwd(), agentDir: process.env.PI_CODING_AGENT_DIR, home: process.env.HOME, authEnv: process.env.PI_TEST_AUTH}));
+  ${options.listDelay ? "setInterval(() => {}, 1000);" : `process.stdout.write(${JSON.stringify(listing)}); process.stderr.write(${JSON.stringify(options.listError ?? "")}); process.exitCode = ${options.listError ? 1 : 0};`}
+} else {
+const models = ${JSON.stringify(models)};
+const provider = args[args.indexOf('--provider') + 1];
+const text = args[args.indexOf('--model') + 1];
+const pool = args.includes('--provider') ? models.filter(m => m.provider.toLowerCase() === provider.toLowerCase()) : models;
+const named = pool.find(m => text.toLowerCase() === (m.provider + '/' + m.id).toLowerCase());
+const raw = pool.find(m => text.toLowerCase() === m.id.toLowerCase());
+const selected = named || raw || pool.find(m => m.id.toLowerCase().includes(text.toLowerCase()));
+fs.writeFileSync(${JSON.stringify("RECORD")}, JSON.stringify({args, input, profile, cwd: process.cwd(), files: fs.readdirSync('.'), selected, agentDir: process.env.PI_CODING_AGENT_DIR, authEnv: process.env.PI_TEST_AUTH, home: process.env.HOME}));
 ${options.delay ? "setInterval(() => {}, 1000);" : `process.stdout.write(${JSON.stringify(options.stdout ?? stream(ended(), settled))}); process.stderr.write(${JSON.stringify(options.stderr ?? "")}); process.exitCode = ${options.code ?? 0};`}
+}
 `,
+    "native-agent/profile-sentinel": "native profile",
     "AGENTS.md": "PROJECT CONTEXT SENTINEL",
     "SYSTEM.md": "SYSTEM SENTINEL",
     "APPEND_SYSTEM.md": "APPEND SENTINEL",
@@ -50,7 +84,9 @@ ${options.delay ? "setInterval(() => {}, 1000);" : `process.stdout.write(${JSON.
   const entry = path.join(root, "dist/bundle/cli.js")
   await writeFile(
     entry,
-    (await readFile(entry, "utf8")).replace(JSON.stringify("RECORD"), JSON.stringify(path.join(root, "record.json"))),
+    (await readFile(entry, "utf8"))
+      .replace(JSON.stringify("RECORD"), JSON.stringify(path.join(root, "record.json")))
+      .replace("'PREFLIGHT'", JSON.stringify(path.join(root, "preflight.json"))),
   )
   await chmod(entry, 0o755)
   const request: LlmRequest = {
@@ -72,6 +108,7 @@ ${options.delay ? "setInterval(() => {}, 1000);" : `process.stdout.write(${JSON.
     request,
     provider: providerByName("pi"),
     record: async () => JSON.parse(await readFile(path.join(root, "record.json"), "utf8")),
+    preflight: async () => JSON.parse(await readFile(path.join(root, "preflight.json"), "utf8")),
   }
 }
 
@@ -88,6 +125,17 @@ describe("Pi public CLI provider", () => {
     expect(record.agentDir).toBe(f.request.env.PI_CODING_AGENT_DIR)
     expect(record.authEnv).toBe("native-auth-sentinel")
     expect(record.home).toBe(f.root)
+    expect(record.profile).toBe("native profile")
+    expect(record.selected).toEqual({ provider: "anthropic", id: "claude-sonnet-5" })
+    const preflight = await f.preflight()
+    expect(preflight).toMatchObject({
+      input: "",
+      cwd: record.cwd,
+      agentDir: record.agentDir,
+      home: f.root,
+      authEnv: record.authEnv,
+    })
+    expect(preflight.args).toEqual([...record.args.slice(3, -4), "--list-models"])
     expect(record.args).toEqual([
       "--print",
       "--mode",
@@ -106,11 +154,101 @@ describe("Pi public CLI provider", () => {
       expect.stringContaining('"findings"'),
       "--append-system-prompt",
       "",
+      "--provider",
+      "anthropic",
       "--model",
       f.request.model,
     ])
     await expect(access(record.cwd)).rejects.toThrow()
     expect(await f.provider.available(f.request)).toMatchObject({ ok: true })
+  })
+
+  test("pins the provider despite another provider offering the entire configured string as its ID", async () => {
+    const f = await fixture({
+      models: [
+        { provider: "gateway", id: "anthropic/claude-sonnet-5" },
+        { provider: "anthropic", id: "claude-sonnet-5" },
+      ],
+    })
+    expect(await f.provider.ask(f.request)).toEqual(answer.findings)
+    expect((await f.record()).selected).toEqual({ provider: "anthropic", id: "claude-sonnet-5" })
+  })
+
+  test("preserves slash-containing model IDs even when the provider also offers its stripped ID", async () => {
+    const f = await fixture({
+      models: [
+        { provider: "openrouter", id: "free" },
+        { provider: "openrouter", id: "openrouter/free" },
+        { provider: "gateway", id: "openrouter/openrouter/free" },
+      ],
+    })
+    expect(await f.provider.ask({ ...f.request, model: "openrouter/openrouter/free" })).toEqual(answer.findings)
+    expect((await f.record()).selected).toEqual({ provider: "openrouter", id: "openrouter/free" })
+  })
+
+  test.each([
+    [{ provider: "gateway", id: "anthropic/claude-sonnet-5" }],
+    [{ provider: "anthropic", id: "claude-sonnet-5-latest" }],
+    [{ provider: "anthropic", id: "CLAUDE-SONNET-5" }],
+  ])("fails before transmitting the prompt when only a nonexact model is available %#", async (...models) => {
+    const f = await fixture({ models })
+    await expect(f.provider.ask(f.request)).rejects.toThrow(/exact model.*inference was not started/)
+    await expect(f.record()).rejects.toThrow()
+    expect((await f.preflight()).input).toBe("")
+  })
+
+  test.each([
+    "",
+    "No models available",
+    "provider model\nanthropic claude-sonnet-5",
+    "provider model context max-out thinking images\nanthropic claude-sonnet-5 invalid 64K yes yes",
+  ])("fails closed on an unparseable model listing %#", async (listing) => {
+    const f = await fixture({ listing })
+    await expect(f.provider.ask(f.request)).rejects.toThrow(/inference was not started/)
+    await expect(f.record()).rejects.toThrow()
+  })
+
+  test("requires an explicit provider rather than choosing from native credentials", async () => {
+    const f = await fixture()
+    await expect(f.provider.ask({ ...f.request, model: "claude-sonnet-5" })).rejects.toThrow(/provider\/model/)
+    await expect(f.record()).rejects.toThrow()
+    await expect(f.preflight()).rejects.toThrow()
+  })
+
+  test("reports native authentication failure during model preflight without inference", async () => {
+    const f = await fixture({ listError: "Authentication failed", listing: "" })
+    await expect(f.provider.ask(f.request)).rejects.toThrow(/Authentication failed/)
+    await expect(f.record()).rejects.toThrow()
+  })
+
+  test.each(["profiles/native-agent", "~/custom-agent"])(
+    "retains the native agent profile from %s in both children",
+    async (agentDir) => {
+      const f = await fixture()
+      const expected = path.join(f.root, agentDir.startsWith("~/") ? agentDir.slice(2) : agentDir)
+      await mkdir(expected, { recursive: true })
+      await writeFile(path.join(expected, "profile-sentinel"), "custom native profile")
+      await f.provider.ask({ ...f.request, env: { ...f.request.env, PI_CODING_AGENT_DIR: agentDir } })
+      expect(await f.record()).toMatchObject({ agentDir: expected, profile: "custom native profile" })
+      expect(await f.preflight()).toMatchObject({ agentDir: expected, profile: "custom native profile" })
+    },
+  )
+
+  test("cancels model preflight without transmitting the prompt and removes its cwd", async () => {
+    const f = await fixture({ listDelay: true })
+    const controller = new AbortController()
+    const pending = f.provider.ask({ ...f.request, signal: controller.signal })
+    let preflight: { cwd: string } | undefined
+    for (let i = 0; i < 200; i++) {
+      preflight = await f.preflight().catch(() => undefined)
+      if (preflight) break
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    controller.abort()
+    await expect(pending).rejects.toThrow()
+    expect(preflight).toBeDefined()
+    await expect(f.record()).rejects.toThrow()
+    await expect(access(preflight!.cwd)).rejects.toThrow()
   })
 
   test("resolves a native PATH symlink to the public installed entry without a project launcher", async () => {

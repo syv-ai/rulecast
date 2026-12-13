@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, realpath, utimes, writeFile } from "node:fs/promises"
 import path from "node:path"
+import { pathToFileURL } from "node:url"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 
 import { runCli } from "../helpers/cli"
@@ -322,6 +323,35 @@ describe("rulecast replay pi", () => {
     expect((await readdir(TEST_HOME, { recursive: true })).sort()).toEqual(homeBefore.sort())
     expect(await readFile(path.join(root, "app/services/users.py"), "utf8")).toBe(usersBefore)
     expect(await readFile(latest, "utf8")).toBe(transcript)
+  })
+
+  test("normalizes recorded native paths before attributing findings without reading today's source", async () => {
+    const root = await realpath(await createFixture())
+    const sessions = path.join(root, "recorded-sessions")
+    await mkdir(sessions)
+    const records = (await readFile(path.join(import.meta.dirname, "../fixtures/pi-session.jsonl"), "utf8"))
+      .replaceAll("/project", root)
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    const name = "app/services/user names.py"
+    records.find((record) => record.message?.content?.[0]?.id === "read-users").message.content[0].arguments.path =
+      `@~/${name.replace(" ", "\u00a0")}`
+    records.find((record) => record.message?.content?.[0]?.id === "batch").message.content[0].arguments.path =
+      pathToFileURL(path.join(root, name)).href
+    await writeFile(path.join(sessions, "native.jsonl"), records.map((record) => JSON.stringify(record)).join("\n"))
+    const result = await runCli(root, ["replay", "pi", "--session-dir", sessions, "--format", "json"], "", {
+      ...testEnv,
+      HOME: root,
+    })
+    expect(result).toMatchObject({ code: 0, stderr: "" })
+    const document = JSON.parse(result.stdout)
+    expect(document).toMatchObject({ edits: 2, unknownEdits: 3, errors: [] })
+    expect(document.findings.filter((finding: { file: string }) => finding.file === name)).toEqual([
+      expect.objectContaining({ file: name, stage: "edit", line: 2, message: expect.stringContaining("500") }),
+      expect.objectContaining({ file: name, stage: "turn", line: 2, message: expect.stringContaining("500") }),
+    ])
+    expect(document.findings.every((finding: { message: string }) => !finding.message.includes("404"))).toBe(true)
   })
 
   test("accepts custom native storage and requires explicit consent for metered replay", async () => {

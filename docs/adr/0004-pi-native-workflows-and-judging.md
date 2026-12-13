@@ -52,6 +52,10 @@ startup does not prohibit the intended model request. Parse only the final
 assistant message after native settlement; errors and incomplete/aborted responses
 are failures, even with exit zero. Never read or copy credentials.
 
+[ADR 0005](0005-pi-exact-model-preflight.md) tightens this judge with an
+explicit provider constraint and a prompt-free exact-model preflight before
+inference; it also clarifies path normalization and failed-mutation replay.
+
 Pi replay follows recorded JSONL tree ancestry and correlated successful tool
 results, using complete recorded reads as baselines. Unknown history remains
 unknown. Fork ancestry is not evidence of live subagent ownership.

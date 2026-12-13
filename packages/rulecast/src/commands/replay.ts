@@ -154,7 +154,7 @@ export async function replayCommand(
   }
   if (adapter === "pi") {
     for (const entry of await listPiSessions(await piSessionsDir(root, io.env, sessionDir), root, limit)) {
-      sessions.push(await readPiSession(entry, root))
+      sessions.push(await readPiSession(entry, root, io.env))
     }
   }
   const metered = new Set(registry.kinds().filter((kind) => registry.get(kind)?.metered === true))

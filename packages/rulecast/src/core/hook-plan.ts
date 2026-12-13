@@ -20,7 +20,13 @@ export function resolveInstallTarget(
   if (!entry) throw new ScopeError(`${adapter.name} has no ${scope} settings`)
   let root =
     entry.at === "user" && entry.userDir
-      ? path.resolve(env[entry.userDir.env] || path.join(env.HOME || homedir(), entry.userDir.fallback))
+      ? path.resolve(
+          dir,
+          (env[entry.userDir.env] || path.join(env.HOME || homedir(), entry.userDir.fallback)).replace(
+            /^~(?=$|[/\\])/,
+            env.HOME || homedir(),
+          ),
+        )
       : dir
   if (entry.at === "checkout") {
     const checkout = checkoutOf(dir)
