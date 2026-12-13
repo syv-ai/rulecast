@@ -47,7 +47,7 @@ try:
                 time.sleep(action.get("delay", 0))
                 os.write(master, action["send"].encode())
                 next_action += 1
-        if spec.get("until") and spec["until"] in transcript:
+        if next_action == len(actions) and spec.get("until") and spec["until"] in transcript[position:]:
             status = "observed"
             break
         if child.poll() is not None:

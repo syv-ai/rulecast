@@ -27,11 +27,11 @@ rulecast install --agent pi
 rulecast install --agent codex
 ```
 
-Choose the command for your agent. Codex supports project-shared scope only. Pi
-also supports user-wide personal scope: `rulecast install --agent pi --scope
-personal` writes the native agent directory's settings and workflows, affecting
-all Pi sessions for that user. It honors `PI_CODING_AGENT_DIR`, otherwise
-`~/.pi/agent`; it does not create `settings.local.json`. `rulecast init --agent pi`
+Choose the command for your agent. Both support project-shared and user-wide
+personal scope (`--scope personal`). Pi personal scope honors
+`PI_CODING_AGENT_DIR`, otherwise `~/.pi/agent`; Codex honors `CODEX_HOME`, otherwise
+`~/.codex`. Personal bridges affect sessions in every project for that user, not
+just this checkout. Neither uses `settings.local.json`. `rulecast init --agent pi`
 or `rulecast init --agent codex` creates the config and bridge together.
 Without `--agent`, init and install select detected agents, falling back to Claude
 Code when none is detected. A shared `AGENTS.md` does not identify Codex.
@@ -49,16 +49,27 @@ RPC abort prevents continuation in the host but cannot interrupt this child thro
 the public extension interface; verification has a 120-second timeout. Empty successful
 hook output means no delivery, including when no project is configured.
 
-Codex uses `.codex/hooks.json` and a generated shell bridge. Codex discovers trusted
-project layers from the project root to the working directory, including corresponding
+Codex shared scope uses `.codex/hooks.json` and a generated shell bridge. Personal
+scope writes `hooks.json` and the bridge under the resolved native user directory;
+CLI lookup follows the session working directory. Codex discovers trusted project
+layers from the project root to the working directory, including corresponding
 main-checkout layers in linked worktrees, even when worktree-local hooks exist.
-Installation and init from linked worktrees are rejected before writes or repository
-fetches: run them in the corresponding main-checkout directory instead. Doctor reads
-that main-checkout hook source; uninstall only changes files in the requested directory.
-Open `/hooks` in Codex to review and trust
-the hooks: configured settings do not prove that hooks are enabled. The integration
-targets Codex source 0.177.4; the installed 0.166 runtime has not verified the complete
-hook metadata contract. See the [official hook documentation](https://developers.openai.com/codex/hooks).
+Shared install/init from linked worktrees are rejected before writes or repository
+fetches: run them in the corresponding main-checkout directory instead. Personal
+installation is allowed from linked worktrees. Doctor resolves the native hook
+source for the requested scope; uninstall only changes that scope's owned files.
+
+Known shared/personal overlaps in the current project, ancestor layers and linked
+worktrees are rejected before installation changes anything. Remove the other
+scope explicitly first. This is not a user-wide inventory of every other project:
+check other projects before enabling a personal bridge. Foreign hooks, settings
+and edited owned files are preserved. See [ADR 0007][codex-scope-adr].
+
+Open `/hooks` in Codex to review and trust the hooks. Native folder trust and hook
+activation remain manual; configured settings do not prove hooks are enabled.
+The integration targets the official Codex 0.177.4 runtime; older 0.166 runtimes
+are not evidence for this contract. See the
+[official hook documentation](https://developers.openai.com/codex/hooks).
 
 Codex also guards native `apply_patch` calls before any file in the patch is
 written. Any refused file blocks the whole call. Proposals are reconstructed in
@@ -69,10 +80,12 @@ be refused beforehand. Pi guards native `write` and complete `edit` batches befo
 mutation, including supported fuzzy edits and line-ending handling. It applies
 the same snapshot validation and conservative allow/postcheck policy.
 
-Codex installation includes `$rulecast-setup` and `$rulecast-add-rule` skills in
-`.agents/skills/`. The latter accepts an explicit convention or a correction from
+Codex shared installation includes `$rulecast-setup` and `$rulecast-add-rule`
+skills in `.agents/skills/`. These skills remain project-only; a personal bridge
+does not install user-wide workflows. The latter accepts an explicit convention or a correction from
 the session. Both preserve developer approval, catalog reuse, documentation
-grounding and measurement. Run `rulecast install --agent codex` again to upgrade.
+grounding and measurement. Repeat the installation command with the same scope
+to upgrade.
 Edited or foreign skills are never overwritten: move them aside after backing them
 up, then reinstall. Uninstall preserves edited skills and unrelated settings.
 
@@ -89,9 +102,10 @@ as unknown; arbitrary shell edits are not replayed. LLM replay still requires
 
 ### Capability mapping
 
-This is not a claim of full parity. Issues [#51][codex-issue] and [#52][pi-issue]
-track the delivered integrations. Remaining native parity and live-validation work
-is tracked separately in [#104](https://github.com/syv-ai/rulecast/issues/104).
+This is not a claim of full parity. Closed issues [#51][codex-issue] and [#52][pi-issue]
+track the delivered integrations; the Codex #103 and Pi #105 follow-ups are merged.
+Native validation and remaining upstream gaps are recorded in
+[#104](https://github.com/syv-ai/rulecast/issues/104), not a claim of complete parity.
 
 | Capability | Claude Code | Codex | Pi |
 |---|---|---|---|
@@ -109,9 +123,9 @@ is tracked separately in [#104](https://github.com/syv-ai/rulecast/issues/104).
 | Subagent ownership/combined checks | Native | Thread-spawned | Upstream gap |
 | Parallel/worktree state | Per-checkout | Main hook source | Per-checkout |
 | Setup/add-rule | Plugin | Skills | Skills |
-| Project/personal scope | Both | Project | Both |
+| Project/personal scope | Both | Both (skills project-only) | Both |
 | Replay and statistics | Transcripts | JSONL | JSONL trees |
-| Authenticated CLI judging | Print mode | Upstream gap | Isolated print |
+| Native-authenticated judging | Print mode | Upstream no-tools gap | Atomic isolated SDK worker |
 
 Codex thread-spawned children share the root session identity and carry native agent
 metadata. Hosted-worker tool hooks omit child metadata, so child-scoped ownership
@@ -126,7 +140,7 @@ a supported no-tools contract plus disabled hooks/plugins/MCP and instructions;
 `codex exec` alone does not provide that isolation. No separate API key workaround
 is substituted. See [ADR 0003](../docs/adr/0003-codex-native-workflows.md).
 
-### Pi workflows and CLI-backed judging
+### Pi workflows and SDK-backed judging
 
 Pi discovers `/skill:rulecast-setup` and `/skill:rulecast-add-rule` from installed
 project or personal skills. They reuse the same developer approval, session
@@ -143,30 +157,38 @@ llm:
 ```
 
 Use an explicit `provider/model` available in your native Pi installation;
-unqualified names are rejected. Model IDs may contain slashes. Rulecast first
-runs an isolated, prompt-free `--list-models` check and requires the exact pair
-before starting inference with an explicit provider constraint. Missing models or
-unrecognized listing output fail closed rather than selecting a fuzzy match.
-Relative or tilde `PI_CODING_AGENT_DIR` values retain their original cwd/HOME
-meaning even though the judge runs in a disposable directory. Rulecast
-reuses native authentication and provider billing, including subscription-backed
-providers where configured. It never reads or copies credentials and does not
-require another API key or install Pi. Extension-only providers are unavailable
-because judging explicitly disables extensions.
+unqualified names are rejected and model IDs may contain slashes. One disposable
+Node worker loads the installed public Pi SDK. Public `ModelRuntime` resolves the
+exact, case-sensitive provider and complete model ID, then passes that same model
+object into the session before receiving a prompt. There is no CLI model-table
+preflight, second resolution or fuzzy fallback. Missing models fail without
+inference. Relative or tilde `PI_CODING_AGENT_DIR` values retain their original
+cwd/HOME meaning in the disposable directory.
 
-The judge requires the public Pi CLI at least 1.10.0 and Node at least 22.19.0.
-If `pi` on PATH is a custom launcher rather than the public package entry, set
-`RULECAST_PI_CLI` to that installed package's `dist/bundle/cli.js`. Wrappers fail
-closed: they could inject explicit extensions despite discovery-disable flags.
+Native authentication and provider billing remain SDK-owned, including
+subscription-backed providers where configured. Rulecast never reads, copies or
+exports credentials and does not require another API key or install Pi.
+Extension-only providers are unavailable because the worker discovers no
+extensions. The public `LlmProvider` interface is unchanged.
 
-Each invocation uses a disposable working directory, no tools, MCP, extensions,
-skills, prompt templates, themes, context documents or persistent session. It
-replaces the system prompt and clears appended system instructions. Native agent
-settings remain available for authentication/model access. `--offline` disables
-startup network operations, not the inference request. Only the settled final
-assistant text is parsed as findings; error, aborted and incomplete results fail
-visibly even when the CLI exits zero. Cancellation and verification deadlines
-terminate the child. Pre-commit still skips LLM rules unless `--llm` is requested.
+The judge requires the installed public Pi package at least 1.10.0 and external
+Node at least 22.19.0; Rulecast itself still supports Node 20. If `pi` on PATH is a
+custom launcher, set `RULECAST_PI_CLI` to the installed public package's
+`dist/bundle/cli.js`. Wrappers fail closed. The worker imports only the verified
+package's public root SDK export, not private resolver modules.
+
+Each invocation supplies empty tools/custom tools, an empty resource loader and
+extension runtime, an in-memory session and in-memory settings. No skills, prompt
+templates, themes, context documents, global SYSTEM.md/APPEND_SYSTEM.md, extensions
+or MCP are inherited. A replacement system prompt, no appended prompts and disabled
+prompt expansion prevent instruction discovery. Native retry, compaction and cache
+warming are disabled. The former CLI `--offline` isolation now uses public SDK
+`allowModelNetwork: false`: startup model networking is disabled, but the approved
+inference request is allowed. Only successful settled final assistant text is
+parsed; tool-use, errors, aborts, length-limited and incomplete results fail
+visibly. Cancellation and verification deadlines terminate and reap the child
+before cleanup. Pre-commit still skips LLM rules unless `--llm` is requested.
+See [ADR 0006](../docs/adr/0006-pi-atomic-sdk-judging.md).
 
 ```sh
 rulecast replay pi --sessions 20
@@ -184,17 +206,62 @@ historical source from today's disk. Failed mutations invalidate their recorded
 baseline so later edits cannot be judged against stale content. Shell edits and
 incomplete/failed tool calls are not reconstructed.
 
-Pi's public lifecycle does not establish general subagent ownership. Custom
-launcher extensions are not a portable substitute. RPC settlement cancellation
-retains the limitation above. Native discovery/isolation was checked using
-synthetic public-runtime fixtures without model calls; paid interactive and
-unattended enforcement sessions have not been run. Neither bridge silently invents
-missing events or claims complete parity. See [ADR 0004][pi-adr].
+Pi's public lifecycle does not establish portable general subagent ownership.
+Custom launcher extensions are not a substitute. RPC settlement cancellation
+retains the limitation above. Codex still lacks a public empty-tool allowlist for
+native-authenticated judging, general read events and hosted-worker child tool
+metadata. These upstream gaps cannot be fixed by weakening isolation or inventing
+events. See [ADR 0004][pi-adr].
+
+### Native validation without paid requests
+
+Opt-in native smoke tests use actual installed Rulecast bridges and published host
+processes against ephemeral loopback-only fake model backends. They isolate HOME,
+CODEX_HOME, PI_CODING_AGENT_DIR and RULECAST_HOME, use synthetic keys and files,
+and clean up children and fixtures. They neither install hosts globally nor read
+live sessions or credentials. Ordinary native trust review is exercised through a
+PTY before Codex `exec`; no hook-trust bypass or handwritten trust database is used.
+
+Five cases verified with official Codex 0.177.4: shared and personal whole-patch refusal,
+unchanged files after refusal, the default one-refusal retry budget, successful
+patch findings with cited documentation, failed-shell mutation findings, Stop
+continuation with an actual fix, and native thread-child verification ownership.
+After joining, root verification catches combined root and unresolved child
+changes and fixes both. Project skills are discovered and read, then an
+explicitly approved synthetic configuration is written through native tools.
+This does not establish hosted-worker ownership or every combined-change case.
+
+Seven Pi 1.10.0 real-host cases verify print/RPC/interactive enforcement and
+settlement fixes, refusal budgets, discovered workflows and approved writes, plus
+the actual public SDK provider with no executable tools or inherited discovery
+sentinel. Neither host's loopback validation verifies real OAuth or provider
+billing, nor does it claim paid-model behavior or full parity.
+
+Prerequisites: build dependencies, Git, Python 3 with PTY support, Node, and the
+published host executable/package already available locally. Use an official
+Codex 0.177.4 release binary, not a custom launcher or the PATH-installed 0.166.
+`RULECAST_NATIVE_CODEX` must be its absolute path. For Pi, provide the published
+1.10.0 `dist/bundle/cli.js` entry. From the repository root:
+
+```sh
+pnpm build
+RULECAST_NATIVE_SMOKE=1 RULECAST_NATIVE_HOST=codex \
+  RULECAST_NATIVE_CODEX=/absolute/path/to/codex \
+  pnpm vitest run test/native/codex-host-smoke.test.ts
+RULECAST_NATIVE_SMOKE=1 RULECAST_NATIVE_HOST=pi \
+  RULECAST_NATIVE_PI_ENTRY=/absolute/path/to/dist/bundle/cli.js \
+  pnpm vitest run test/native/host-smoke.test.ts
+```
+
+Tests skip by default. Explicit opt-in with a missing or unsupported prerequisite
+fails visibly; a prerequisite check alone never counts as native enforcement.
 
 [pi-adr]: ../docs/adr/0004-pi-native-workflows-and-judging.md
+[codex-scope-adr]: ../docs/adr/0007-codex-personal-hook-ownership.md
 
 Use `rulecast uninstall --agent pi` or `rulecast uninstall --agent codex` to remove
-Rulecast's bridge and unmodified owned workflow files.
+Rulecast's shared bridge and unmodified owned workflow files. Add `--scope personal`
+to remove a personal bridge; removal does not silently change the other scope.
 
 [codex-issue]: https://github.com/syv-ai/rulecast/issues/51
 [pi-issue]: https://github.com/syv-ai/rulecast/issues/52
