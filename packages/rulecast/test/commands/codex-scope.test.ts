@@ -160,6 +160,26 @@ describe("Codex native personal scope", () => {
     expect(doctor.stdout).toContain("--agent codex --scope shared in ..")
   })
 
+  test("personal preflight from a linked worktree detects nested shared hooks only in the main checkout", async () => {
+    const { home, env } = await fixture()
+    env.CODEX_HOME = path.join(home, "personal-codex")
+    const main = await createRepo({ ".rulecast-config.yaml": "repos: []\n" })
+    const linked = path.join(home, "linked")
+    execFileSync("git", ["worktree", "add", "--detach", linked], { cwd: main, stdio: "pipe" })
+    const nested = path.join(main, "nested")
+    await put(nested, ".rulecast-config.yaml", "repos: []\n")
+    const installed = await runCli(nested, ["install", "--agent", "codex"], "", env)
+    expect(installed.code, installed.stderr).toBe(0)
+    const before = await read(nested, ".codex/hooks.json")
+    expect(existsSync(path.join(linked, "nested"))).toBe(false)
+    const blocked = await runCli(linked, ["install", ...personal], "", env)
+    expect(blocked.code, blocked.stderr).toBe(2)
+    expect(blocked.stderr).toContain(path.join(nested, ".codex/hooks.json"))
+    expect(existsSync(env.CODEX_HOME)).toBe(false)
+    expect(await read(nested, ".codex/hooks.json")).toBe(before)
+    expect(existsSync(path.join(linked, ".codex"))).toBe(false)
+  })
+
   test("personal installation works from a linked worktree without writing the main checkout; shared remains refused", async () => {
     const { home, env } = await fixture()
     const main = await createRepo({ ".rulecast-config.yaml": "repos: []\n" })

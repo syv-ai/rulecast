@@ -154,6 +154,15 @@ describe("Pi public SDK provider", () => {
     expect(await f.provider.available(f.request)).toMatchObject({ ok: true })
   })
 
+  test("returns complete findings larger than the worker stdout pipe buffer", async () => {
+    const findings = [{ ...answer.findings[0]!, reason: "large finding ".repeat(160_000) }]
+    const f = await fixture({
+      events: [ended({ content: [{ type: "text", text: JSON.stringify({ findings }) }] }), settled],
+    })
+    expect(await f.provider.ask(f.request)).toEqual(findings)
+    await expect(access((await f.record()).cwd)).rejects.toThrow()
+  })
+
   test.each([
     {
       model: "anthropic/claude-sonnet-5",

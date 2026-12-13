@@ -493,7 +493,8 @@ export async function scopeConflict(
     if (personal === null) return null
     const checkout = checkoutOf(dir)
     const top = checkout?.top ?? dir
-    const starts = new Set([dir, top, ...(await settingsDirsIn(top, ".codex/hooks.json"))])
+    const main = checkout ? (mainCheckoutOf(checkout) ?? top) : top
+    const starts = new Set([dir, top, main, ...(await settingsDirsIn(main, ".codex/hooks.json"))])
     for (let at = realpathOr(dir); ; at = path.dirname(at)) {
       starts.add(at)
       if (at === realpathOr(top) || path.dirname(at) === at) break
