@@ -1,5 +1,9 @@
-import type { Adapter, Delivery, Event } from "../../core/types"
-import { renderAgentText } from "../../core/delivery/render-agent"
+import { renderAgentText, repeatedLine } from "../../core/delivery/render-agent"
+import type { Adapter, Event } from "../../core/types"
+import { piInstall } from "./settings"
+
+const objectOf = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 
 export const piAdapter: Adapter = {
   name: "pi",
@@ -7,28 +11,78 @@ export const piAdapter: Adapter = {
   maxContextChars: null,
   restoredFiles: 0,
   parse(input) {
-    if (!input || typeof input !== "object") return null
-    const value = input as Record<string, unknown>
+    const value = objectOf(input)
     const cwd = typeof value.cwd === "string" ? value.cwd : ""
     const eventName = typeof value.event === "string" ? value.event : ""
     if (!cwd || !eventName) return null
     const sessionId = typeof value.sessionId === "string" ? value.sessionId : "pi"
     const base = { cwd, files: [] as string[], session: { id: sessionId } }
     let event: Event | null = null
-    if (eventName === "session_start" || eventName === "session_compact") event = { ...base, kind: "reset" }
-    if (eventName === "agent_before_settle") event = { ...base, kind: "verify" }
+    if (eventName === "session_start") event = { ...base, kind: "start" }
+    if (eventName === "session_compact") event = { ...base, kind: "reset" }
+    if (eventName === "input" && (value.source === "interactive" || value.source === "rpc")) {
+      event = { ...base, kind: "prompt" }
+    }
+    if (eventName === "agent_before_settle" && value.outcome === "completed") event = { ...base, kind: "verify" }
+    const params = objectOf(value.input)
+    if ((eventName === "tool_call" || eventName === "tool_result") && value.toolName === "bash") {
+      event = {
+        ...base,
+        kind: eventName === "tool_call" ? "shell-before" : "shell-after",
+        ...(typeof params.command === "string" ? { command: params.command } : {}),
+        ...(typeof value.toolCallId === "string" ? { toolUseId: value.toolCallId } : {}),
+        ...(eventName === "tool_result" ? { failed: value.isError === true } : {}),
+      }
+    }
     if (eventName === "tool_result") {
-      const tool = value.toolName
-      const params = value.input && typeof value.input === "object" ? value.input as Record<string, unknown> : {}
-      const file = typeof params.path === "string" ? params.path : typeof params.file_path === "string" ? params.file_path : null
-      if (tool === "read" && file) event = { ...base, files: [file], kind: "touch" }
-      if ((tool === "write" || tool === "edit") && file) event = { ...base, files: [file], kind: "edit" }
-      if (tool === "bash") event = { ...base, kind: "shell-after", command: typeof params.command === "string" ? params.command : undefined }
+      const file = typeof params.path === "string" ? params.path : null
+      if (value.toolName === "read" && file) {
+        const details = objectOf(value.details)
+        const complete =
+          value.isError === false &&
+          params.limit === undefined &&
+          (params.offset === undefined || params.offset === 1) &&
+          details.truncation === undefined &&
+          Array.isArray(value.content) &&
+          value.content.length > 0 &&
+          value.content.every((part) => objectOf(part).type === "text")
+        event = { ...base, files: [file], kind: "touch", completeRead: complete, failed: value.isError === true }
+      }
+      if ((value.toolName === "write" || value.toolName === "edit") && file && value.isError !== true) {
+        event = { ...base, files: [file], kind: "edit" }
+      }
     }
     return { cwd, event, warmup: eventName === "session_start" }
   },
-  format(delivery: Delivery, _event: Event, options) {
-    return { stdout: renderAgentText(delivery, options), exitCode: 0 }
+  format(delivery, event, options) {
+    let context = renderAgentText(delivery, { ...options, warnings: false, notices: false })
+    const notices = [...delivery.warnings, ...(delivery.notices ?? [])]
+    const continuation = event.kind === "verify" && ["block", "report", "incomplete"].includes(delivery.stop ?? "")
+    if (continuation) {
+      const instruction =
+        delivery.stop === "block"
+          ? "Address these findings before finishing. If a finding is wrong, explain why rather than changing valid code."
+          : delivery.stop === "report"
+            ? "Record the remaining findings as unresolved in your final report, with the reason, then finish."
+            : "Some configured checks did not run. State this limitation in your final report, then finish."
+      context = [context, instruction, ...(delivery.disabled ?? []).map((group) => JSON.stringify(group))]
+        .filter(Boolean)
+        .join("\n\n")
+    }
+    if (event.kind === "verify" && !continuation) {
+      const repeats = repeatedLine(delivery, true)
+      if (repeats) notices.push(repeats)
+      if (delivery.stop === "capReached")
+        notices.push("The rulecast stop limit was reached; remaining findings did not hold the agent.")
+    }
+    return {
+      stdout: JSON.stringify({
+        ...(context ? { context } : {}),
+        ...(continuation ? { continue: true } : {}),
+        ...(notices.length ? { notice: notices.join("\n") } : {}),
+      }),
+      exitCode: 0,
+    }
   },
-  install: null,
+  install: piInstall,
 }
