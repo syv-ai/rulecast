@@ -127,11 +127,12 @@ export async function replayCommand(
             readSession(entry, root),
           ),
         )
-      : await Promise.all(
-          (await listCodexSessions(codexSessionsDir(io.env), root, limit)).map((entry) =>
-            readCodexSession(entry, root),
-          ),
-        )
+      : []
+  if (adapter === "codex") {
+    for (const entry of await listCodexSessions(codexSessionsDir(io.env), root, limit)) {
+      sessions.push(await readCodexSession(entry, root))
+    }
+  }
   const metered = new Set(registry.kinds().filter((kind) => registry.get(kind)?.metered === true))
   const onlyRules = rules.length === 0 ? undefined : new Set(rules)
 

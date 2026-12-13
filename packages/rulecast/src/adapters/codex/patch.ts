@@ -220,6 +220,7 @@ export async function reconstructCodexPatch(
   patch: string,
   cwd: string,
   grouped = false,
+  readSnapshot?: (file: string) => Promise<string | null>,
 ): Promise<CodexPatchProposal[] | null> {
   try {
     const operations = parsePatch(patch)
@@ -231,8 +232,11 @@ export async function reconstructCodexPatch(
       if (state.has(file)) return state.get(file)!
       let content: string | null
       try {
-        const bytes = await readFile(file)
-        content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+        if (readSnapshot !== undefined) content = await readSnapshot(file)
+        else {
+          const bytes = await readFile(file)
+          content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+        }
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
         content = null
