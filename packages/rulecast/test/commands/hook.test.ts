@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
 import { z } from "zod"
@@ -136,5 +136,57 @@ describe("rulecast hook warm-up", () => {
   test("without warm-up work nothing is started", async () => {
     const root = await createFixture()
     expect((await run(root, "session-start.startup", createRegistry([...builtinDetectors]))).warmed).toEqual([])
+  })
+})
+
+describe("Codex pre-write batch routing", () => {
+  test("a protected second file in a nested config denies the whole tool without writing either file", async () => {
+    const root = await createRepo({
+      ".rulecast-config.yaml": localConfig([]),
+      "nested/.rulecast-config.yaml": localConfig([
+        {
+          id: "generated",
+          name: "Generated",
+          files: "^protected\\.ts$",
+          detect: { path: {} },
+          refuse_write: true,
+          message: "Generated file must not be edited.",
+        },
+      ]),
+      "first.ts": "original first\n",
+      "nested/protected.ts": "original second\n",
+    })
+    const command = [
+      "*** Begin Patch",
+      "*** Update File: first.ts",
+      "@@",
+      "-original first",
+      "+new first",
+      "*** Update File: nested/protected.ts",
+      "@@",
+      "-original second",
+      "+new second",
+      "*** End Patch",
+    ].join("\n")
+    const result = await runCli(
+      root,
+      ["hook", "codex"],
+      JSON.stringify({
+        cwd: root,
+        session_id: "codex-batch",
+        hook_event_name: "PreToolUse",
+        tool_name: "apply_patch",
+        tool_use_id: "patch",
+        tool_input: { command },
+      }),
+    )
+    expect(result).toMatchObject({ code: 0, stderr: "" })
+    expect(JSON.parse(result.stdout).hookSpecificOutput).toMatchObject({
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: expect.stringContaining("Generated file"),
+    })
+    expect(await readFile(path.join(root, "first.ts"), "utf8")).toBe("original first\n")
+    expect(await readFile(path.join(root, "nested/protected.ts"), "utf8")).toBe("original second\n")
   })
 })

@@ -1,8 +1,9 @@
 import { renderAgentText, repeatedLine } from "../../core/delivery/render-agent"
 import { disabledText } from "../../core/disabled"
 import type { Adapter } from "../../core/types"
+import { CODEX_WORKFLOW_FILES } from "../../core/workflow-assets"
 import { HOOK_COMMAND, HOOK_SCRIPT, HOOK_SCRIPT_FILE } from "./hook-script"
-import { parseCodex } from "./parse"
+import { parseCodexGuard } from "./parse"
 import { mergeHooks, removeHooks } from "./settings"
 
 export const codexAdapter: Adapter = {
@@ -10,7 +11,7 @@ export const codexAdapter: Adapter = {
   label: "Codex",
   maxContextChars: 9000,
   restoredFiles: 0,
-  parse: parseCodex,
+  parse: parseCodexGuard,
   format(delivery, event, options) {
     const text = renderAgentText(delivery, { ...options, notices: false, warnings: false })
     const disabled = (delivery.disabled ?? []).map(disabledText)
@@ -20,7 +21,15 @@ export const codexAdapter: Adapter = {
       ...(disabled.length > 0 ? [`Rules that did not run: ${disabled.join("; ")}`] : []),
     ]
     const output: Record<string, unknown> = {}
-    if (event.kind === "verify") {
+    if (event.kind === "guard") {
+      if (delivery.findings.length > 0) {
+        output.hookSpecificOutput = {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: text,
+        }
+      }
+    } else if (event.kind === "verify") {
       if (delivery.stop === "block" || delivery.stop === "report" || delivery.stop === "incomplete") {
         const preamble =
           delivery.stop === "incomplete"
@@ -48,13 +57,15 @@ export const codexAdapter: Adapter = {
       const hookEventName =
         event.kind === "reset" || event.kind === "start"
           ? "SessionStart"
-          : event.kind === "prompt"
-            ? "UserPromptSubmit"
-            : event.kind === "shell-before"
-              ? "PreToolUse"
-              : event.kind === "edit" || event.kind === "shell-after"
-                ? "PostToolUse"
-                : null
+          : event.kind === "agent-start"
+            ? "SubagentStart"
+            : event.kind === "prompt"
+              ? "UserPromptSubmit"
+              : event.kind === "shell-before"
+                ? "PreToolUse"
+                : event.kind === "edit" || event.kind === "shell-after"
+                  ? "PostToolUse"
+                  : null
       if (hookEventName !== null) output.hookSpecificOutput = { hookEventName, additionalContext: text }
     }
     if (notices.some(Boolean)) output.systemMessage = notices.filter(Boolean).join("\n\n")
@@ -67,9 +78,10 @@ export const codexAdapter: Adapter = {
       "Codex hooks are configured, not verified as enabled. Open /hooks in Codex to review and trust them.",
     scopes: [{ scope: "shared", file: ".codex/hooks.json" }],
     command: HOOK_COMMAND,
-    files: [{ file: HOOK_SCRIPT_FILE, content: HOOK_SCRIPT }],
+    files: [{ file: HOOK_SCRIPT_FILE, content: HOOK_SCRIPT }, ...CODEX_WORKFLOW_FILES],
+    ownershipFile: ".codex/rulecast-owned-files.json",
     merge: mergeHooks,
     remove: removeHooks,
-    supportsWriteGuard: false,
+    supportsWriteGuard: true,
   },
 }

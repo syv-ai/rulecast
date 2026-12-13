@@ -341,14 +341,21 @@ export async function doctorCommand(
     const missing = state?.missing ?? []
     // A file the hooks run that is not there fails every hook (sh exits 127): settings committed
     // without the script. One that differs still runs, as an older rulecast's would.
-    const gone = state?.files.find((each) => each.problem === "missing") ?? null
+    const gone = state?.files.find((each) => each.problem === "missing" && !each.optional) ?? null
+    const optionalMissing = state?.files.filter((each) => each.problem === "missing" && each.optional) ?? []
     const differs = state?.files.find((each) => each.problem === "differs") ?? null
     // Under --ci, installed but unrunnable is the fresh clone without node_modules: an agent there
     // runs unchecked. Not installed at all stays a warning: a CI job may only run `rulecast run`.
     const level: Level =
       gone !== null || (file !== null && !runs && ci)
         ? "error"
-        : file === null || !runs || stale || missing.length > 0 || differs !== null || (file !== null && tooOld)
+        : file === null ||
+            !runs ||
+            stale ||
+            missing.length > 0 ||
+            differs !== null ||
+            optionalMissing.length > 0 ||
+            (file !== null && tooOld)
           ? "warning"
           : "ok"
     count(level)
@@ -358,6 +365,7 @@ export async function doctorCommand(
       ...(missing.length > 0 ? [`hooks for ${missingNames(missing)} missing`] : []),
       ...(stale ? [`the hooks${staleWhere} are out of date`] : []),
       ...(differs !== null ? [`${differs.file} is out of date`] : []),
+      ...optionalMissing.map((each) => `${each.file} is missing`),
     ]
     const outOfDate = behind.length === 0 ? null : behind.join(", and ")
     const cannotRun =

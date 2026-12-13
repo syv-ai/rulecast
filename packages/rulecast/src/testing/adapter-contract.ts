@@ -40,7 +40,7 @@ export function adapterContract(adapter: Adapter, fixture: AdapterFixture): Cont
       name: "returns null for input it does not handle, and never throws",
       async run() {
         for (const input of NONSENSE) {
-          const parsed = adapter.parse(input)
+          const parsed = await adapter.parse(input)
           assert.equal(parsed, null, `parse(${JSON.stringify(input)}) must be null`)
         }
       },
@@ -50,7 +50,7 @@ export function adapterContract(adapter: Adapter, fixture: AdapterFixture): Cont
       async run() {
         assert.ok(fixture.payloads.length > 0, "an adapter fixture needs at least one recorded payload")
         for (const { name, input, expected } of fixture.payloads) {
-          assert.deepEqual(adapter.parse(input), expected, `payload ${name}`)
+          assert.deepEqual(await adapter.parse(input), expected, `payload ${name}`)
         }
       },
     },
@@ -58,7 +58,7 @@ export function adapterContract(adapter: Adapter, fixture: AdapterFixture): Cont
       name: "parsing is pure: the same payload parses the same twice",
       async run() {
         for (const { name, input } of fixture.payloads) {
-          assert.deepEqual(adapter.parse(input), adapter.parse(input), `payload ${name}`)
+          assert.deepEqual(await adapter.parse(input), await adapter.parse(input), `payload ${name}`)
         }
       },
     },
@@ -66,7 +66,7 @@ export function adapterContract(adapter: Adapter, fixture: AdapterFixture): Cont
       name: "every parsed event is well formed",
       async run() {
         for (const { name, input } of fixture.payloads) {
-          const event = adapter.parse(input)?.event
+          const event = (await adapter.parse(input))?.event
           if (!event) continue
           assert.ok(event.cwd.length > 0, `${name}: event.cwd must not be empty`)
           for (const file of event.files) assert.equal(typeof file, "string", `${name}: files must be strings`)

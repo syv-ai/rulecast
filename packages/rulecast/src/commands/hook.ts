@@ -48,7 +48,7 @@ export async function hookCommand(args: string[], registry: DetectorRegistry, io
   // Everything from here can throw — an unwritable cache home, a root that vanished — and the hook
   // still exits 0. Each project's own failures go to its own debug log (runProject).
   try {
-    const parsed = adapter.parse(input, io.env)
+    const parsed = await adapter.parse(input, io.env)
     if (!parsed) return 0
     const home = cacheHome(io.env)
     // The agent moved into a worktree: its projects are the agent's before it edits anything there.
@@ -420,7 +420,14 @@ async function runProject(root: string, routing: Routing, routed: Routed): Promi
     if (event === null) return null
     // Only the main agent's subagents ran this project, and its config leaves it to their own hooks.
     if (routing.subagents && project.config.subagentProjects === "exclude") return null
-    const projectEvent: Event = await runningHere(home, { ...event, files: routing.files ?? [], cwd: root }, root)
+    const normalized: Event = { ...event, files: routing.files ?? [], cwd: root }
+    if (normalized.kind === "guard" && event.kind === "guard" && event.intents !== undefined) {
+      normalized.intents = event.intents.flatMap(({ file, intent }) => {
+        const relative = path.relative(root, path.resolve(parsed.cwd, file)).split(path.sep).join("/")
+        return normalized.files.includes(relative) ? [{ file: relative, intent }] : []
+      })
+    }
+    const projectEvent = await runningHere(home, normalized, root)
     const result = await runPipeline({
       project,
       stateDir,

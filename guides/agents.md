@@ -54,12 +54,78 @@ the hooks: configured settings do not prove that hooks are enabled. The integrat
 targets Codex source 0.177.4; the installed 0.166 runtime has not verified the complete
 hook metadata contract. See the [official hook documentation](https://developers.openai.com/codex/hooks).
 
-Both bridges provide post-write findings and turn-end verification, not write guards.
-Pi tracks native reads; Codex does not track reads through shell commands. Neither
-bridge claims subagent integration. Native workflow skills and authenticated Pi or
-Codex LLM providers are not included; the Claude Code plugin commands above are
-Claude-specific. Installation preserves unrelated settings; use `rulecast uninstall
---agent pi` or `rulecast uninstall --agent codex` to remove rulecast's bridge.
+Codex also guards native `apply_patch` calls before any file in the patch is
+written. Any refused file blocks the whole call. Proposals are reconstructed in
+memory and checked against their original snapshots; ambiguous, stale or
+unreconstructable proposals are allowed and checked after writing. Shell commands
+are checked afterward, including failed commands; arbitrary shell writes cannot
+be refused beforehand. Pi remains post-write only in this increment.
+
+Codex installation includes `$rulecast-setup` and `$rulecast-add-rule` skills in
+`.agents/skills/`. The latter accepts an explicit convention or a correction from
+the session. Both preserve developer approval, catalog reuse, documentation
+grounding and measurement. Run `rulecast install --agent codex` again to upgrade.
+Edited or foreign skills are never overwritten: move them aside after backing them
+up, then reinstall. Uninstall preserves edited skills and unrelated settings.
+
+```sh
+rulecast replay codex --sessions 20
+rulecast replay codex --sessions 20 --format json
+```
+
+Replay reads plain native JSONL sessions under `$CODEX_HOME/sessions` and archived
+sessions, correlating successful tool results and recorded file content. It does
+not use today's files as historical baselines. Unreconstructable edits are counted
+as unknown; arbitrary shell edits are not replayed. LLM replay still requires
+`--llm --yes`, and replay does not add to live session statistics.
+
+### Capability mapping
+
+This is not a claim of full parity. Issues [#51][codex-issue] and [#52][pi-issue]
+remain open for upstream gaps and live validation.
+
+| Capability | Claude Code | Codex |
+|---|---|---|
+| First-read guidance | Native Read | No general native read event |
+| First-edit guidance and cited findings | Native | Native post-write |
+| Protected writes | Write/Edit guards | Native patch batches only |
+| Successful and failed shell writes | Tree comparison | Tree comparison |
+| Bounded turn-end verification | Native | Stop/SubagentStop |
+| Baselines, classification and ignores | Shared core | Shared core |
+| Config changes and external sweeps | Shared core | Shared core |
+| Unattended mode and multi-config routing | Shared core | Shared core |
+| Startup, resume, clear and fork | Native | SessionStart |
+| Compaction | Native reset | SessionStart compact |
+| Subagent ownership and combined checks | Native | Thread-spawned agents |
+| Parallel and worktree state | Per-checkout | Per-checkout; install in main |
+| Setup and add-rule workflows | Plugin commands | Native skills |
+| Project/personal hook scope | Both | Project only |
+| Replay and statistics | Native transcripts | Native JSONL; unknowns reported |
+| Authenticated CLI-backed judging | Claude print mode | Blocked upstream |
+
+Codex thread-spawned children share the root session identity and carry native agent
+metadata. Hosted-worker tool hooks omit child metadata, so child-scoped ownership
+is not established for them. General shell reads have no reliable native event;
+Rulecast does not infer them from command text.
+
+`llm.provider: codex` is not registered. In the inspected 0.177.4 source, the
+internal `ToolPolicy` can express an empty allowlist, but the public CLI and config
+schema cannot set it. Disabling shell features or selecting a read-only sandbox
+does not disable every tool, including model-driven patch tools. A provider needs
+a supported no-tools contract plus disabled hooks/plugins/MCP and instructions;
+`codex exec` alone does not provide that isolation. No separate API key workaround
+is substituted. See [ADR 0003](../docs/adr/0003-codex-native-workflows.md).
+
+Pi tracks native reads, but its remaining guards, native workflows, replay, personal
+scope and CLI-backed judging are handled in the separate Pi follow-up. Neither
+bridge silently invents missing native events. Native activation, interactive
+end-to-end behavior and hosted-worker ownership remain unverified.
+
+Use `rulecast uninstall --agent pi` or `rulecast uninstall --agent codex` to remove
+Rulecast's bridge and unmodified owned workflow files.
+
+[codex-issue]: https://github.com/syv-ai/rulecast/issues/51
+[pi-issue]: https://github.com/syv-ai/rulecast/issues/52
 
 ## Other agents
 

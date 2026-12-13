@@ -46,9 +46,11 @@ export function mergeHooks(
   const wanted = [
     { event: "SessionStart", matcher: "^(startup|resume|clear|compact|fork)$", timeout: 5 },
     { event: "UserPromptSubmit", timeout: 5 },
-    { event: "PreToolUse", matcher: "^Bash$", timeout: 5 },
+    { event: "PreToolUse", matcher: options.guard ? "^(Bash|apply_patch)$" : "^Bash$", timeout: 5 },
     { event: "PostToolUse", matcher: "^(Bash|apply_patch)$", timeout: 5 },
+    { event: "SubagentStart", timeout: 5 },
     { event: "Stop", timeout: Math.ceil(verifyMs / 1000) + 10 },
+    { event: "SubagentStop", timeout: Math.ceil(verifyMs / 1000) + 10 },
   ]
   for (const { event, matcher, timeout } of wanted) {
     const groups = (original[event] ?? []) as unknown[]

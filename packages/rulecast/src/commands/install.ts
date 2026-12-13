@@ -22,6 +22,7 @@ import {
   planHooks,
   ScopeError,
 } from "../core/hook-plan"
+import { planOwnedFiles, removableOwnedFiles } from "../core/owned-files"
 import { configRootsAbove, configRootsBelow, displayPath } from "../core/projects"
 import { cachedRepo, ensureRepo } from "../core/repos/fetch"
 import { repoLabel } from "../core/repos/layout"
@@ -566,7 +567,10 @@ export async function uninstallHooks(
   const files: string[] = []
   // Another settings file here still runs the script: it stays.
   if (await anyHolds(root, adapter)) return { settings: results, files }
-  for (const { file } of install.files) {
+  const owned = await removableOwnedFiles(reader(root), install)
+  const removable = new Set(owned.files)
+  for (const { file, protected: protectedFile } of install.files) {
+    if (protectedFile && !removable.has(file)) continue
     const full = path.join(root, file)
     try {
       await rm(full)
@@ -577,6 +581,11 @@ export async function uninstallHooks(
     files.push(file)
     const parent = path.dirname(full)
     if ((await readdir(parent)).length === 0) await rmdir(parent)
+  }
+  if (owned.manifest !== null) await writeText(root, owned.manifest.file, owned.manifest.content)
+  if (owned.removeManifest !== null) {
+    await rm(path.join(root, owned.removeManifest))
+    files.push(owned.removeManifest)
   }
   return { settings: results, files }
 }
@@ -764,6 +773,10 @@ export async function installCommand(args: string[], registry: DetectorRegistry,
   const adapters = selectAdapters(values.agent, dir)
   requireScopes(adapters, scope)
   requireInstallLocation(adapters, dir)
+  for (const adapter of adapters) {
+    const at = scope === "shared" ? dir : scopeRoot(dir, adapter, scope)
+    await planOwnedFiles(reader(at), installOf(adapter))
+  }
   const { roots, configs, verifyMs } = await hookConfigs(dir, "install")
   if (roots.length === 0) {
     throw new Error(`no ${CONFIG_FILE} in ${io.cwd}, its parents or below it (run rulecast init)`)

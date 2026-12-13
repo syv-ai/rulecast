@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
 
+import { codexAdapter } from "../../src/adapters/codex/adapter"
 import type { Event, WriteIntent } from "../../src/core/types"
 import { localConfig } from "../helpers/config"
 import { createRepo } from "../helpers/git"
@@ -190,5 +191,120 @@ describe("pipeline: a refusal's finding id", () => {
     )
     const verified = await run(root, { kind: "verify", files: [SERVICE], cwd: root })
     expect(verified.findings.map((finding) => finding.id)).toEqual([refused.findings[0]!.id])
+  })
+})
+
+describe("pipeline: reconstructed batch guards", () => {
+  const parse = async (root: string, lines: string[]) => {
+    const parsed = await codexAdapter.parse({
+      hook_event_name: "PreToolUse",
+      cwd: root,
+      session_id: "batch",
+      tool_name: "apply_patch",
+      tool_use_id: "patch",
+      tool_input: { command: ["*** Begin Patch", ...lines, "*** End Patch"].join("\n") },
+    })
+    if (parsed?.event?.kind !== "guard") throw new Error("Expected a reconstructed guard")
+    const event = parsed.event
+    event.files = event.files.map((file) => path.relative(root, file))
+    event.intents = event.intents!.map((item) => ({ ...item, file: path.relative(root, item.file) }))
+    return event
+  }
+
+  test("an allowed first file does not hide a protected second file", async () => {
+    const root = await createRepo(files)
+    const event = await parse(root, [
+      "*** Add File: harmless.ts",
+      "+safe",
+      `*** Update File: ${CLIENT}`,
+      "@@",
+      "-export const api = 1",
+      "+export const api = 2",
+    ])
+    const delivery = await run(root, event)
+    expect(delivery.findings.map(({ file }) => file)).toEqual([CLIENT])
+  })
+
+  test("repeated updates retain earlier inserted evidence without comparing virtual state to disk", async () => {
+    const root = await createRepo(files)
+    const event = await parse(root, [
+      `*** Update File: ${SERVICE}`,
+      "@@",
+      "-    return x",
+      "+    raise HTTPException(500)",
+      `*** Update File: ${SERVICE}`,
+      "@@",
+      " def get(x):",
+      "+    print(x)",
+    ])
+    expect((await run(root, event)).findings.map(({ rule }) => rule)).toEqual(["backend/no-httpexception"])
+  })
+
+  test("moving previously inserted text retains evidence at its final path", async () => {
+    const root = await createRepo(files)
+    const event = await parse(root, [
+      "*** Add File: draft.py",
+      "+raise HTTPException(500)",
+      "*** Update File: draft.py",
+      `*** Move to: ${SERVICE}`,
+      "@@",
+      " raise HTTPException(500)",
+      "+pass",
+    ])
+    expect((await run(root, event)).findings.map(({ file }) => file)).toEqual([SERVICE])
+  })
+
+  test("spent refusals on an earlier file do not hide a later protected file", async () => {
+    const root = await createRepo(files)
+    await run(root, guard(root, SERVICE, { content: "raise HTTPException(500)\n" }, "batch"))
+    const event = await parse(root, [
+      `*** Update File: ${SERVICE}`,
+      "@@",
+      "-    return x",
+      "+    raise HTTPException(500)",
+      `*** Update File: ${CLIENT}`,
+      "@@",
+      "-export const api = 1",
+      "+export const api = 2",
+    ])
+    expect((await run(root, event)).findings.map(({ file }) => file)).toEqual([CLIENT])
+    expect((await run(root, event)).findings).toEqual([])
+  })
+
+  test("a later removal does not refuse text absent from the final proposal", async () => {
+    const root = await createRepo(files)
+    const event = await parse(root, [
+      `*** Update File: ${SERVICE}`,
+      "@@",
+      "-    return x",
+      "+    raise HTTPException(500)",
+      `*** Update File: ${SERVICE}`,
+      "@@",
+      "-    raise HTTPException(500)",
+      "+    return x + 1",
+    ])
+    expect((await run(root, event)).findings).toEqual([])
+  })
+
+  test.each(["source", "destination"])("a changed move %s invalidates the reconstructed evidence", async (changed) => {
+    const root = await createRepo(files)
+    const destination = "app/services/moved.py"
+    await writeFile(path.join(root, destination), "previous\n")
+    const event = await parse(root, [
+      `*** Update File: ${SERVICE}`,
+      `*** Move to: ${destination}`,
+      "@@",
+      "-    return x",
+      "+    raise HTTPException(500)",
+    ])
+    expect((await run(root, { ...event, session: { id: "fresh" } })).findings).toHaveLength(1)
+    await writeFile(path.join(root, changed === "source" ? SERVICE : destination), "changed concurrently\n")
+    expect((await run(root, event)).findings).toEqual([])
+  })
+
+  test("existing context is not inserted evidence in a reconstructed update", async () => {
+    const root = await createRepo({ ...files, [SERVICE]: "raise HTTPException(500)\nold\n" })
+    const event = await parse(root, [`*** Update File: ${SERVICE}`, "@@", " raise HTTPException(500)", "-old", "+safe"])
+    expect((await run(root, event)).findings).toEqual([])
   })
 })

@@ -4,6 +4,7 @@ import path from "node:path"
 import { parseArgs } from "node:util"
 
 import { claudeConfigDir, listSessions, projectTranscriptDirs, readSession } from "../adapters/claude-code/transcript"
+import { codexSessionsDir, listCodexSessions, readCodexSession } from "../adapters/codex/transcript"
 import { compile, diagnosticText } from "../core/compile/project"
 import { CONFIG_FILE } from "../core/config/load"
 import { createReferenceResolver } from "../core/delivery/resolve"
@@ -16,10 +17,11 @@ import type { CliIo } from "./main"
 import { hasProject } from "./project"
 import { UsageError } from "./usage"
 
-const ADAPTERS = ["claude-code"]
+const ADAPTERS = ["claude-code", "codex"]
 const DEFAULT_SESSIONS = 20
 
 interface ReplayArgs {
+  adapter: string
   sessions: number
   rules: string[]
   llm: boolean
@@ -51,7 +53,7 @@ function parseReplayArgs(args: string[]): ReplayArgs {
   if (!Number.isInteger(sessions) || sessions < 1) {
     throw new UsageError(`--sessions takes a number of sessions, not "${values.sessions}"`)
   }
-  return { sessions, rules: values.rule ?? [], llm: values.llm, yes: values.yes, format: values.format }
+  return { adapter, sessions, rules: values.rule ?? [], llm: values.llm, yes: values.yes, format: values.format }
 }
 
 /** What `rulecast replay --format json` prints (agents/reference/stats.md). */
@@ -65,7 +67,7 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 /** Characters of a finding's message shown; --format json has it whole. */
 const MESSAGE_PREVIEW = 90
 
-function terminal(result: ReplayResult): string {
+function terminal(result: ReplayResult, adapter: string): string {
   const out = [
     `${plural(result.sessions, "session")}: ${plural(result.edits, "edit")} and ${plural(result.turns, "turn")} judged` +
       (result.unknownEdits > 0
@@ -100,23 +102,22 @@ function terminal(result: ReplayResult): string {
     )
   }
   for (const { rule, message } of result.errors) out.push(`${rule} failed: ${message}`)
-  out.push("Edits made through Bash are not in a transcript, so they are not judged.", "")
+  out.push(
+    adapter === "codex"
+      ? "Recorded successful apply_patch edits, including supported shell-invoked patches, can be judged when their prior content is known. Other shell edits cannot be reconstructed."
+      : "Edits made through Bash are not in a transcript, so they are not judged.",
+    "",
+  )
   return `${out.join("\n").trimEnd()}\n`
 }
 
-/**
- * `rulecast replay claude-code [--sessions N] [--rule ID]... [--llm [--yes]] [--format terminal|json]`:
- * what the configured rules would have told the agent in its recent sessions in this project, judged
- * from Claude Code's transcripts (adapters/claude-code/transcript.ts, core/replay.ts). Reads local
- * files only; an llm rule sends what it judges to the model it names, and runs only with --llm --yes.
- */
 export async function replayCommand(
   root: string,
   args: string[],
   registry: DetectorRegistry,
   io: CliIo,
 ): Promise<number> {
-  const { sessions: limit, rules, llm, yes, format } = parseReplayArgs(args)
+  const { adapter, sessions: limit, rules, llm, yes, format } = parseReplayArgs(args)
   if (!hasProject(root)) throw new Error(`no ${CONFIG_FILE} in ${io.cwd} or its parents`)
   const project = await compile({ root, registry, repos: fetchingRepos(cacheHome(io.env)) })
   const fatal = project.diagnostics.find((diagnostic) => diagnostic.fatal === true)
@@ -124,8 +125,19 @@ export async function replayCommand(
   const known = new Set(project.rules.map((rule) => rule.id))
   for (const rule of rules) if (!known.has(rule)) throw new UsageError(`no rule "${rule}" (see rulecast validate)`)
 
-  const dirs = await projectTranscriptDirs(root, claudeConfigDir(io.env))
-  const sessions = await Promise.all((await listSessions(dirs, limit)).map((entry) => readSession(entry, root)))
+  const sessions =
+    adapter === "claude-code"
+      ? await Promise.all(
+          (await listSessions(await projectTranscriptDirs(root, claudeConfigDir(io.env)), limit)).map((entry) =>
+            readSession(entry, root),
+          ),
+        )
+      : []
+  if (adapter === "codex") {
+    for (const entry of await listCodexSessions(codexSessionsDir(io.env), root, limit)) {
+      sessions.push(await readCodexSession(entry, root))
+    }
+  }
   const metered = new Set(registry.kinds().filter((kind) => registry.get(kind)?.metered === true))
   const onlyRules = rules.length === 0 ? undefined : new Set(rules)
 
@@ -154,7 +166,9 @@ export async function replayCommand(
       onlyRules,
       timeoutMs: project.config.timeouts.verifyMs,
     })
-    io.stdout(format === "json" ? `${JSON.stringify(result satisfies ReplayDocument, null, 2)}\n` : terminal(result))
+    io.stdout(
+      format === "json" ? `${JSON.stringify(result satisfies ReplayDocument, null, 2)}\n` : terminal(result, adapter),
+    )
     return 0
   } finally {
     await rm(scratch, { recursive: true, force: true })

@@ -1,12 +1,14 @@
 import { z } from "zod"
 
 import type { AdapterInput, Event } from "../../core/types"
+import { reconstructCodexPatch } from "./patch"
 
 const common = z.object({
   hook_event_name: z.string(),
   cwd: z.string().min(1),
   session_id: z.string().min(1),
   agent_id: z.string().min(1).optional(),
+  agent_type: z.string().optional(),
   source: z.string().optional(),
   prompt: z.string().optional(),
   stop_hook_active: z.boolean().optional(),
@@ -19,6 +21,12 @@ const common = z.object({
 })
 
 const commandInput = z.object({ command: z.string() })
+
+function nativeSession(value: z.infer<typeof common>): Event["session"] {
+  const { session_id: id, agent_id: agentId, hook_event_name: hook } = value
+  const lifecycle = hook === "SubagentStart" || hook === "SubagentStop"
+  return agentId === undefined || (agentId === id && !lifecycle) ? { id } : { id, agentId }
+}
 
 function patchPaths(patch: string): string[] {
   const lines = patch.replaceAll("\r\n", "\n").trimEnd().split("\n")
@@ -35,10 +43,15 @@ export function parseCodex(input: unknown): AdapterInput | null {
   const parsed = common.safeParse(input)
   if (!parsed.success) return null
   const value = parsed.data
-  const { cwd, session_id: id, agent_id: agentId, hook_event_name: hook } = value
-  const session = agentId === undefined ? { id } : { id, agentId }
+  const { cwd, hook_event_name: hook } = value
+  const session = nativeSession(value)
   const base = { cwd, files: [] as string[], session }
-  const result = (event: Event | null, warmup = false): AdapterInput => ({ cwd, event, warmup })
+  const result = (event: Event | null, warmup = false): AdapterInput => ({
+    cwd,
+    event,
+    warmup,
+    ...(value.agent_type ? { agentType: value.agent_type } : {}),
+  })
   switch (hook) {
     case "SessionStart":
       if (value.source === "compact") return result({ ...base, kind: "reset" })
@@ -48,6 +61,11 @@ export function parseCodex(input: unknown): AdapterInput | null {
       return result(null)
     case "UserPromptSubmit":
       return result(typeof value.prompt === "string" ? { ...base, kind: "prompt" } : null)
+    case "SubagentStart":
+      return result(value.agent_id !== undefined && value.agent_type ? { ...base, kind: "agent-start" } : null)
+    case "SubagentStop":
+      if (value.agent_id === undefined || !value.agent_type) return result(null)
+      return result(typeof value.stop_hook_active === "boolean" ? { ...base, kind: "verify" } : null)
     case "Stop":
       return result(typeof value.stop_hook_active === "boolean" ? { ...base, kind: "verify" } : null)
     case "PreToolUse":
@@ -80,5 +98,33 @@ export function parseCodex(input: unknown): AdapterInput | null {
     }
     default:
       return result(null)
+  }
+}
+
+export async function parseCodexGuard(input: unknown): Promise<AdapterInput | null> {
+  const parsed = parseCodex(input)
+  const value = common.safeParse(input)
+  if (!value.success || parsed === null) return parsed
+  const data = value.data
+  if (data.hook_event_name !== "PreToolUse" || data.tool_name !== "apply_patch") return parsed
+  if (data.tool_target_is_remote === true || data.review_only === true || data.tool_use_id === undefined) return parsed
+  const command = commandInput.safeParse(data.tool_input)
+  if (!command.success) return parsed
+  const proposals = await reconstructCodexPatch(command.data.command, data.cwd, true)
+  if (proposals === null || proposals.length === 0) return parsed
+  const intents = proposals.map(({ file, proposal, snapshots }) => ({
+    file,
+    intent: { reconstructed: { ...proposal, snapshots: snapshots! } },
+  }))
+  return {
+    ...parsed,
+    event: {
+      kind: "guard",
+      cwd: data.cwd,
+      files: intents.map(({ file }) => file),
+      session: nativeSession(data),
+      intent: intents[0]!.intent,
+      intents,
+    },
   }
 }

@@ -33,6 +33,11 @@ export interface WriteIntent {
   content?: string
   /** A replacement inside the current file (Edit). */
   edit?: { find: string; replace: string; all: boolean }
+  reconstructed?: {
+    content: string
+    inserts: [number, number][]
+    snapshots: { file: string; content: string | null }[]
+  }
 }
 
 /**
@@ -67,7 +72,7 @@ interface ShellCall {
 /** One variant per kind, so each carries only what its kind has (plan 21, #11). */
 export type Event = EventBase &
   (
-    | { kind: "guard" /** What the agent is about to write to `files[0]`. */; intent: WriteIntent }
+    | { kind: "guard"; intent: WriteIntent; intents?: { file: string; intent: WriteIntent }[] }
     | {
         kind: "touch"
         /** From a read: the whole file was read. */
@@ -578,7 +583,8 @@ export interface AdapterInstall {
    * Files the hooks need beside the settings, relative to the settings' directory, with the content
    * install writes. Generated: one that differs is rewritten.
    */
-  files: { file: string; content: string }[]
+  files: { file: string; content: string; protected?: boolean }[]
+  ownershipFile?: string
   /**
    * Adds the hooks. `updated` (optional, for adapters that can tell): the adapter's own hooks whose
    * command differed from `command` and were rewritten — an older install upgraded in place.
@@ -607,7 +613,7 @@ export interface Adapter {
   /** Recently read or edited files the agent re-attaches to its context after compaction; reset re-delivers their touch context (§9). 0 = none. */
   restoredFiles: number
   /** null: not an input this adapter handles. */
-  parse(input: unknown, env?: NodeJS.ProcessEnv): AdapterInput | null
+  parse(input: unknown, env?: NodeJS.ProcessEnv): AdapterInput | null | Promise<AdapterInput | null>
   format(delivery: Delivery, event: Event, options: { maxMatchesPerRule: number }): { stdout: string; exitCode: number }
   /** null: the agent has no hooks to install. */
   install: AdapterInstall | null

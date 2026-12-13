@@ -16,7 +16,20 @@ export interface Proposal {
  * through. The edit hook still reports it a moment later. Being wrong in that direction costs a
  * late message; being wrong in the other costs the agent a write it was entitled to make.
  */
-export function propose(current: string | null, intent: WriteIntent): Proposal | null {
+export function propose(
+  current: string | null,
+  intent: WriteIntent,
+  snapshots?: ReadonlyMap<string, string | null>,
+): Proposal | null {
+  if (intent.reconstructed !== undefined) {
+    const { content, inserts, snapshots: evidence } = intent.reconstructed
+    if (
+      snapshots === undefined ||
+      evidence.some((item) => !snapshots.has(item.file) || snapshots.get(item.file) !== item.content)
+    )
+      return null
+    return { content, inserts }
+  }
   if (intent.content !== undefined) {
     // A whole-file write needs no reconstruction: the content is the payload.
     return { content: intent.content, inserts: intent.content === "" ? [] : [[0, intent.content.length]] }

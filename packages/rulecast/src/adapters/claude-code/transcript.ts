@@ -6,6 +6,9 @@ import { createInterface } from "node:readline"
 
 import { isNotFound } from "../../core/errors"
 import { repositoryTop } from "../../core/git"
+import type { TranscriptAgent, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
+
+export type { TranscriptAgent, TranscriptEdit, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
 
 /**
  * Claude Code's session transcripts, read for `rulecast replay` (shapes recorded from Claude Code
@@ -19,35 +22,6 @@ import { repositoryTop } from "../../core/git"
  * last wrote or fully read, and an edit of a file it never saw whole cannot be rebuilt and is counted
  * as unknown. Changes made through Bash are not in a transcript.
  */
-export interface TranscriptEdit {
-  /** Project-relative. */
-  file: string
-  /** null: the file did not exist (a Write that created it). */
-  before: string | null
-  after: string
-}
-
-export interface TranscriptTurn {
-  /** 0-based, counted from the agent's first prompt. */
-  index: number
-  edits: TranscriptEdit[]
-}
-
-export interface TranscriptAgent {
-  /** `main`, or the subagent's id. */
-  agent: string
-  turns: TranscriptTurn[]
-  /** Edits of a file under the root whose content before them could not be rebuilt. */
-  unknown: number
-}
-
-export interface TranscriptSession {
-  session: string
-  /** The transcript's last change, epoch ms. */
-  modified: number
-  agents: TranscriptAgent[]
-}
-
 /** `CLAUDE_CONFIG_DIR` replaces `~/.claude` for Claude Code, so it does here. */
 export function claudeConfigDir(env: Readonly<Record<string, string | undefined>>): string {
   return env.CLAUDE_CONFIG_DIR ?? path.join(env.HOME ?? homedir(), ".claude")

@@ -49,6 +49,22 @@ export interface GuardInput {
  * unexpected leaves the write alone — the edit hook reports it a moment later, as it always has.
  */
 export async function guardWrite(input: GuardInput): Promise<Delivery> {
+  const intents =
+    input.event.intents ??
+    input.event.files.flatMap((file) =>
+      input.event.intent === undefined ? [] : [{ file, intent: input.event.intent }],
+    )
+  for (const item of intents) {
+    const delivery = await guardSingle({
+      ...input,
+      event: { ...input.event, files: [item.file], intent: item.intent, intents: undefined },
+    })
+    if (delivery.findings.length > 0) return delivery
+  }
+  return emptyDelivery()
+}
+
+async function guardSingle(input: GuardInput): Promise<Delivery> {
   const file = input.event.files[0]
   const intent = input.event.intent
   if (file === undefined || intent === undefined) return emptyDelivery()
@@ -57,7 +73,11 @@ export async function guardWrite(input: GuardInput): Promise<Delivery> {
   if (rules.length === 0) return emptyDelivery()
 
   const current = await readSourceFile(input.detection.root, file)
-  const proposal = propose(current, intent)
+  const snapshots = new Map<string, string | null>()
+  for (const snapshot of intent.reconstructed?.snapshots ?? []) {
+    snapshots.set(snapshot.file, await readSourceFile(input.detection.root, snapshot.file))
+  }
+  const proposal = propose(current, intent, snapshots)
   if (proposal === null) {
     input.log(`guard: ${file} could not be reconstructed from the tool call; allowing the write`)
     return emptyDelivery()
