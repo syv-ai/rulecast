@@ -67,7 +67,7 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 /** Characters of a finding's message shown; --format json has it whole. */
 const MESSAGE_PREVIEW = 90
 
-function terminal(result: ReplayResult): string {
+function terminal(result: ReplayResult, adapter: string): string {
   const out = [
     `${plural(result.sessions, "session")}: ${plural(result.edits, "edit")} and ${plural(result.turns, "turn")} judged` +
       (result.unknownEdits > 0
@@ -102,7 +102,12 @@ function terminal(result: ReplayResult): string {
     )
   }
   for (const { rule, message } of result.errors) out.push(`${rule} failed: ${message}`)
-  out.push("Edits made through Bash are not in a transcript, so they are not judged.", "")
+  out.push(
+    adapter === "codex"
+      ? "Recorded successful apply_patch edits, including supported shell-invoked patches, can be judged when their prior content is known. Other shell edits cannot be reconstructed."
+      : "Edits made through Bash are not in a transcript, so they are not judged.",
+    "",
+  )
   return `${out.join("\n").trimEnd()}\n`
 }
 
@@ -161,7 +166,9 @@ export async function replayCommand(
       onlyRules,
       timeoutMs: project.config.timeouts.verifyMs,
     })
-    io.stdout(format === "json" ? `${JSON.stringify(result satisfies ReplayDocument, null, 2)}\n` : terminal(result))
+    io.stdout(
+      format === "json" ? `${JSON.stringify(result satisfies ReplayDocument, null, 2)}\n` : terminal(result, adapter),
+    )
     return 0
   } finally {
     await rm(scratch, { recursive: true, force: true })

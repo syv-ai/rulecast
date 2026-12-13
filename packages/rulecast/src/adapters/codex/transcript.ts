@@ -70,8 +70,12 @@ export async function listCodexSessions(dir: string, root: string, limit: number
             }
             if (cwd !== real) break
             const session = typeof metadata.id === "string" ? metadata.id : path.basename(file, ".jsonl")
-            const spawn = object(object(metadata.source).subagent)
-            const parent = object(spawn.thread_spawn).parent_thread_id ?? metadata.parent_thread_id
+            const source = object(metadata.source)
+            const spawn = object(source.subagent)
+            const threadParent = object(spawn.thread_spawn).parent_thread_id
+            if (source.internal !== undefined || (source.subagent !== undefined && typeof threadParent !== "string"))
+              break
+            const parent = threadParent ?? metadata.parent_thread_id
             const candidate: SessionEntry = {
               session,
               file,
@@ -254,7 +258,7 @@ async function readAgent(entry: SessionEntry, root: string): Promise<TranscriptA
           known.set(proposal.sourceFile, null)
         }
         if (rel !== null) {
-          if (proposal.sourceFile !== undefined && !known.has(proposal.file)) unknown++
+          if ((add || proposal.sourceFile !== undefined) && !known.has(proposal.file)) unknown++
           else
             call.turn.edits.push({
               file: rel,

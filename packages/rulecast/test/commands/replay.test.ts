@@ -157,18 +157,25 @@ describe("rulecast replay codex", () => {
     await writeFile(old, transcript.replaceAll("11111111-1111-4111-8111-111111111111", "older"))
     await utimes(old, 10, 10)
     await writeFile(path.join(sessions, "foreign.jsonl"), transcript.replaceAll(await realpath(root), `${root}-other`))
+    await writeFile(
+      path.join(sessions, "compaction.jsonl"),
+      JSON.stringify({
+        type: "session_meta",
+        payload: { id: "compaction", cwd: await realpath(root), source: { subagent: "compact" } },
+      }),
+    )
     const before = await readdir(TEST_HOME, { recursive: true })
     const env = { ...testEnv, CODEX_HOME: home }
     const result = await runCli(root, ["replay", "codex", "--sessions", "1", "--format", "json"], "", env)
     expect(result).toMatchObject({ code: 0, stderr: "", warmed: [] })
     const document = JSON.parse(result.stdout)
-    expect(document).toMatchObject({ sessions: 1, edits: 3, turns: 2, unknownEdits: 1, errors: [] })
+    expect(document).toMatchObject({ sessions: 1, edits: 2, turns: 2, unknownEdits: 2, errors: [] })
     expect(document.rules).toEqual([
       {
         rule: "backend/no-httpexception",
         severity: "error",
-        edits: 3,
-        editsFired: 2,
+        edits: 2,
+        editsFired: 1,
         turns: 2,
         turnsFired: 1,
         wouldBlock: 1,
@@ -177,11 +184,65 @@ describe("rulecast replay codex", () => {
     expect(document.findings.map((finding: { file: string }) => finding.file)).toEqual([
       "app/services/orders.py",
       "app/services/orders.py",
-      "app/services/orders.py",
     ])
+    const terminal = await runCli(root, ["replay", "codex", "--sessions", "1"], "", env)
+    expect(terminal.stdout).toContain("including supported shell-invoked patches")
+    expect(terminal.stdout).toContain("Other shell edits cannot be reconstructed")
+    expect(terminal.stdout).not.toContain("Edits made through Bash are not in a transcript")
     const all = await runCli(root, ["replay", "codex", "--format", "json"], "", env)
-    expect(JSON.parse(all.stdout)).toMatchObject({ sessions: 2, edits: 6, turns: 4, unknownEdits: 2 })
+    expect(JSON.parse(all.stdout)).toMatchObject({ sessions: 2, edits: 4, turns: 4, unknownEdits: 4 })
     expect((await readdir(TEST_HOME, { recursive: true })).sort()).toEqual(before.sort())
+  })
+
+  test("does not attribute first-seen Add overwrites to a new file, but judges later known changes and recreation", async () => {
+    const root = await createRepo({ ...fixtureFiles, "app/services/orders.py": "raise HTTPException(404)\npass\n" })
+    const home = path.join(root, "codex-home")
+    const sessions = path.join(home, "sessions")
+    await mkdir(sessions, { recursive: true })
+    const patches = [
+      "*** Add File: app/services/orders.py\n+raise HTTPException(404)\n+pass",
+      "*** Update File: app/services/orders.py\n@@\n raise HTTPException(404)\n-pass\n+raise HTTPException(500)",
+      "*** Delete File: app/services/orders.py",
+      "*** Add File: app/services/orders.py\n+raise HTTPException(400)",
+    ]
+    const records = [
+      { type: "session_meta", payload: { id: "overwrite", cwd: await realpath(root), source: "cli" } },
+      ...patches.flatMap((patch, index) => [
+        { type: "event_msg", payload: { type: "user_message", message: "Edit" } },
+        {
+          type: "response_item",
+          payload: {
+            type: "custom_tool_call",
+            name: "apply_patch",
+            call_id: String(index),
+            input: `*** Begin Patch\n${patch}\n*** End Patch`,
+          },
+        },
+        {
+          type: "response_item",
+          payload: {
+            type: "custom_tool_call_output",
+            call_id: String(index),
+            output: "Exit code: 0\nOutput:\nSuccess",
+          },
+        },
+      ]),
+    ]
+    await writeFile(path.join(sessions, "overwrite.jsonl"), records.map((record) => JSON.stringify(record)).join("\n"))
+    const result = await runCli(root, ["replay", "codex", "--format", "json"], "", { ...testEnv, CODEX_HOME: home })
+    expect(result).toMatchObject({ code: 0, stderr: "" })
+    const document = JSON.parse(result.stdout)
+    expect(document).toMatchObject({ sessions: 1, edits: 3, unknownEdits: 1, errors: [] })
+    expect(document.findings).toHaveLength(4)
+    expect(document.findings.every((finding: { message: string }) => !finding.message.includes("404"))).toBe(true)
+    for (const code of ["500", "400"]) {
+      expect(document.findings).toContainEqual(
+        expect.objectContaining({ stage: "edit", message: expect.stringContaining(code) }),
+      )
+      expect(document.findings).toContainEqual(
+        expect.objectContaining({ stage: "turn", message: expect.stringContaining(code) }),
+      )
+    }
   })
 
   test("requires explicit consent before metered replay and leaves it out by default", async () => {

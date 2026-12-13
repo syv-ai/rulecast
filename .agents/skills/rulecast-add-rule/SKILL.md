@@ -3,6 +3,17 @@ name: rulecast-add-rule
 description: "Turns one convention into a rulecast rule, with the developer approving every change. The convention is the one the developer names, or, with nothing named, the one the session just showed. Use when the developer asks to add a rulecast rule, to make rulecast catch something, or to stop a mistake from recurring. Also when, in a rulecast project with the developer there to answer, they correct you and the correction says how code here should always or never be written. Then do not start this skill. Finish the fix and end that reply with one line: Want me to add a rulecast rule for this? \"<the convention, in one sentence about the code>\". Offer once per convention per session, never again for that convention after a no, and at most once per reply. Do not offer for a change of mind about this task, a one-off bug, or a mistake a rulecast finding already caught. Start this skill only after a yes, passing that sentence."
 ---
 
+## Codex judging provider
+
+The Codex judging provider is unavailable. This overrides any setup guide advice
+to select the current harness as judge. Do not pass unsupported --llm-provider
+flags or invent authentication. Omit LLM configuration unless the user explicitly
+approves a supported alternate existing provider: claude-code, opencode, anthropic
+or openai-compatible. Use only its already-configured authentication.
+Keep deterministic rules available without LLM configuration and preserve the
+preview-and-approval workflow: nothing is written until the user approves.
+
+
 # Add a rulecast rule
 
 Turn one convention into a rulecast rule. The developer decides what the convention is, where it is written down, and whether the rule stays. Ask at each step below, and wait for the answer.
