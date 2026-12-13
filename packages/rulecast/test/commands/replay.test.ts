@@ -275,3 +275,89 @@ describe("rulecast replay codex", () => {
     expect(JSON.parse(estimate.stdout)).toEqual({ estimate: { calls: 2 } })
   })
 })
+
+describe("rulecast replay pi", () => {
+  test("judges native active-branch successes conservatively, filters cwd before limits, and leaves files and stats unchanged", async () => {
+    const root = await createFixture()
+    const agentDir = path.join(root, "pi-agent")
+    const sessions = path.join(agentDir, "sessions", `--${(await realpath(root)).slice(1).replaceAll("/", "-")}--`)
+    await mkdir(sessions, { recursive: true })
+    const transcript = (
+      await readFile(path.join(import.meta.dirname, "../fixtures/pi-session.jsonl"), "utf8")
+    ).replaceAll("/project", await realpath(root))
+    const latest = path.join(sessions, "native.jsonl")
+    await writeFile(latest, transcript)
+    await utimes(latest, 20, 20)
+    const old = path.join(sessions, "old.jsonl")
+    await writeFile(old, transcript.replace('"id": "pi-native"', '"id": "older"'))
+    await utimes(old, 10, 10)
+    await writeFile(path.join(sessions, "foreign.jsonl"), transcript.replaceAll(await realpath(root), `${root}-other`))
+    const env = { ...testEnv, PI_CODING_AGENT_DIR: agentDir }
+    const statsBefore = await runCli(root, ["stats", "--format", "json"], "", env)
+    const homeBefore = await readdir(TEST_HOME, { recursive: true })
+    const usersBefore = await readFile(path.join(root, "app/services/users.py"), "utf8")
+    const result = await runCli(root, ["replay", "pi", "--sessions", "1", "--format", "json"], "", env)
+    expect(result).toMatchObject({ code: 0, stderr: "", warmed: [] })
+    const document = JSON.parse(result.stdout)
+    expect(document).toMatchObject({ sessions: 1, edits: 2, turns: 2, unknownEdits: 3, errors: [] })
+    expect(document.rules).toEqual([
+      {
+        rule: "backend/no-httpexception",
+        severity: "error",
+        edits: 2,
+        editsFired: 2,
+        turns: 2,
+        turnsFired: 2,
+        wouldBlock: 2,
+      },
+    ])
+    expect(document.findings).toHaveLength(4)
+    expect(document.findings.every((finding: { message: string }) => !finding.message.includes("404"))).toBe(true)
+    expect(new Set(document.findings.map((finding: { agent: string }) => finding.agent))).toEqual(new Set(["main"]))
+    const terminal = await runCli(root, ["replay", "pi", "--sessions", "1"], "", env)
+    expect(terminal.stdout).toContain("Recorded successful native write/edit calls on the active session branch")
+    const all = await runCli(root, ["replay", "pi", "--format", "json"], "", env)
+    expect(JSON.parse(all.stdout)).toMatchObject({ sessions: 2, edits: 4, turns: 4, unknownEdits: 6 })
+    expect(await runCli(root, ["stats", "--format", "json"], "", env)).toEqual(statsBefore)
+    expect((await readdir(TEST_HOME, { recursive: true })).sort()).toEqual(homeBefore.sort())
+    expect(await readFile(path.join(root, "app/services/users.py"), "utf8")).toBe(usersBefore)
+    expect(await readFile(latest, "utf8")).toBe(transcript)
+  })
+
+  test("accepts custom native storage and requires explicit consent for metered replay", async () => {
+    const root = await createRepo({
+      ...fixtureFiles,
+      ".rulecast-config.yaml": localConfig([
+        {
+          id: "backend/judgement",
+          name: "Judgement",
+          files: "^app/services/.*\\.py$",
+          detect: { llm: { model: "haiku", question: "Report offending lines." } },
+          message: "{{file}}:{{line}} {{reason}}",
+        },
+      ]),
+    })
+    const sessions = path.join(root, "custom-sessions")
+    await mkdir(sessions)
+    await writeFile(
+      path.join(sessions, "native.jsonl"),
+      (await readFile(path.join(import.meta.dirname, "../fixtures/pi-session.jsonl"), "utf8")).replaceAll(
+        "/project",
+        await realpath(root),
+      ),
+    )
+    const args = ["replay", "pi", "--session-dir", sessions, "--format", "json"]
+    const without = await runCli(root, args)
+    expect(without).toMatchObject({ code: 0, stderr: "" })
+    expect(JSON.parse(without.stdout).rules).toEqual([])
+    const estimate = await runCli(root, [...args, "--llm"])
+    expect(estimate).toMatchObject({ code: 0, stderr: "", warmed: [] })
+    expect(JSON.parse(estimate.stdout)).toEqual({ estimate: { calls: 2 } })
+    const viaEnv = await runCli(root, ["replay", "pi", "--llm", "--format", "json"], "", {
+      ...testEnv,
+      PI_CODING_AGENT_SESSION_DIR: sessions,
+    })
+    expect(JSON.parse(viaEnv.stdout)).toEqual({ estimate: { calls: 2 } })
+    expect((await runCli(root, ["replay", "codex", "--session-dir", sessions])).code).toBe(2)
+  })
+})
