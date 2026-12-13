@@ -61,7 +61,7 @@ Codex LLM providers are not included; the Claude Code plugin commands above are
 Claude-specific. Installation preserves unrelated settings; use `rulecast uninstall
 --agent pi` or `rulecast uninstall --agent codex` to remove rulecast's bridge.
 
-## Setup documents for any agent
+## Other agents
 
 rulecast ships docs written for coding agents, not for people. Paste the prompt from [Getting started](../README.md#getting-started) to yours and it sets rulecast up with you.
 
