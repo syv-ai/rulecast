@@ -238,14 +238,15 @@ describe("Pi public SDK provider", () => {
       const pending = f.provider.ask({ ...f.request, signal: controller.signal })
       const rejected = expect(pending).rejects.toThrow()
       let record: { cwd: string } | undefined
-      for (let i = 0; i < 200; i++) {
-        record = await (delay === "initialization" ? f.initialization() : f.record()).catch(() => undefined)
-        if (record) break
-        await new Promise((resolve) => setTimeout(resolve, 10))
+      try {
+        record = await vi.waitFor(() => (delay === "initialization" ? f.initialization() : f.record()), {
+          timeout: 10_000,
+          interval: 25,
+        })
+      } finally {
+        controller.abort()
+        await rejected
       }
-      controller.abort()
-      await rejected
-      expect(record).toBeDefined()
       await expect(access(record!.cwd)).rejects.toThrow()
       if (delay === "initialization") await expect(f.record()).rejects.toThrow()
     },
