@@ -44,5 +44,8 @@ parser contract, not live activation. Codex shell-read tracking, subagent integr
 native workflow skills and authenticated Pi/Codex LLM providers are outside this
 release. Future host changes require rechecking native event semantics and trust.
 
+Linked-worktree installation restrictions and settlement cancellation are refined in
+[ADR 0002](0002-native-hook-reconciliation-and-cancellation.md).
+
 Codex discovery and trust semantics follow the
 [official hooks documentation](https://developers.openai.com/codex/hooks).

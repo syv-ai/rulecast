@@ -355,7 +355,7 @@ export async function doctorCommand(
     const reinstall = await installRemedy(dir, adapter, file)
     const detail =
       file === null
-        ? "not installed (run rulecast install here)"
+        ? `not installed (run ${reinstall})`
         : gone !== null
           ? // Every hook that runs the file fails first; with no rulecast either, both need doing.
             `${file} — but ${gone.file} is missing, so every hook ${state?.allRun ? "" : "that runs it "}fails; run ${reinstall}` +

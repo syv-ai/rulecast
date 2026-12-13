@@ -35,11 +35,21 @@ Code when none is detected. A shared `AGENTS.md` does not identify Codex.
 
 Pi uses `.pi/settings.json` and a generated `.pi/rulecast.ts` extension. Approve the
 project-local extension when Pi asks, then reload or restart Pi. Project settings
-are read in the launch directory. The bridge targets Pi 1.10.0.
+are read in the launch directory. The bridge targets Pi 1.10.0. During turn-end
+verification, Escape cancels the hook child through Pi's interactive terminal-input
+listener without consuming the key or replacing shortcuts. Streaming abort signals
+are also honored when available, but Pi provides no streaming signal at settlement.
+RPC abort prevents continuation in the host but cannot interrupt this child through
+the public extension interface; verification has a 120-second timeout. Empty successful
+hook output means no delivery, including when no project is configured.
 
 Codex uses `.codex/hooks.json` and a generated shell bridge. Codex discovers trusted
 project layers from the project root to the working directory, including corresponding
-main-checkout layers in linked worktrees. Open `/hooks` in Codex to review and trust
+main-checkout layers in linked worktrees, even when worktree-local hooks exist.
+Installation and init from linked worktrees are rejected before writes or repository
+fetches: run them in the corresponding main-checkout directory instead. Doctor reads
+that main-checkout hook source; uninstall only changes files in the requested directory.
+Open `/hooks` in Codex to review and trust
 the hooks: configured settings do not prove that hooks are enabled. The integration
 targets Codex source 0.177.4; the installed 0.166 runtime has not verified the complete
 hook metadata contract. See the [official hook documentation](https://developers.openai.com/codex/hooks).

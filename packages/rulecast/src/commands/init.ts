@@ -50,6 +50,7 @@ import {
   hookConfigs,
   hooksInstalled,
   refuseWriteRoots,
+  requireInstallLocation,
   requireScopes,
   scopeConflict,
   scopeRoot,
@@ -400,6 +401,7 @@ export async function initCommand(args: string[], registry: DetectorRegistry, io
   // The project is where init runs: its config there, or a new one. Its hooks go there too, where
   // sessions start (install.ts settingsDir).
   const root = settingsDir(io.cwd)
+  requireInstallLocation(flags.agents, root)
   const home = cacheHome(io.env)
 
   const { text: configText, config } = await readConfig(root)
@@ -417,6 +419,10 @@ export async function initCommand(args: string[], registry: DetectorRegistry, io
     flags.scope,
   )
 
+  requireInstallLocation(
+    agents.map((choice) => choice.adapter),
+    root,
+  )
   const scan = await projectHooks(root, io.env)
   const local = config?.repos.find((repo) => repo.repo === "local")
   const configured = new Set((local?.rules ?? []).map(idOf).filter((id): id is string => id !== null))

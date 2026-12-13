@@ -66,7 +66,7 @@ describe("Codex native hook input", () => {
     expect(codexAdapter.parse(payload("PreToolUse", input))?.event).toBeNull()
     expect(
       codexAdapter.parse(payload("PostToolUse", { ...input, parent_tool_use_id: "outer-shell" }))?.event,
-    ).toBeNull()
+    ).toMatchObject({ kind: "shell-after", toolUseId: "outer-shell", command: patch })
   })
 
   test("does not start local receipts for remote or review-only calls or infer reads from shell", () => {

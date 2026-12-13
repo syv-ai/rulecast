@@ -231,7 +231,16 @@ export async function ownHookState(
   verifyMs: number,
   guard = true,
 ): Promise<HookState | null> {
-  return (await planHooks(reader(root), adapter, "shared", verifyMs, { guard, dir: root, only: "shared" })).state
+  const source = nativeHookSource(root, adapter)
+  const state = (await planHooks(reader(source), adapter, "shared", verifyMs, { guard, dir: source, only: "shared" }))
+    .state
+  return state === null || source === root
+    ? state
+    : {
+        ...state,
+        file: fromDir(root, path.join(source, state.file)),
+        files: state.files.map((artifact) => ({ ...artifact, file: fromDir(root, path.join(source, artifact.file)) })),
+      }
 }
 
 /** The personal hooks the agent reads for sessions in `root`, at the checkout's top. */
@@ -273,6 +282,25 @@ export function scopeRoot(dir: string, adapter: Adapter, scope: InstallScope): s
   if (main !== null) return main
   // `dir` as it was spelled when it is the top itself, so its commands keep that spelling.
   return checkout.top === realpathOr(dir) ? dir : checkout.top
+}
+
+export function nativeHookSource(dir: string, adapter: Adapter): string {
+  if (adapter.name !== "codex") return dir
+  const checkout = checkoutOf(dir)
+  if (checkout === null) return dir
+  const main = mainCheckoutOf(checkout)
+  return main === null ? dir : path.resolve(main, path.relative(checkout.top, realpathOr(dir)))
+}
+
+export function requireInstallLocation(adapters: readonly Adapter[], dir: string): void {
+  for (const adapter of adapters) {
+    const source = nativeHookSource(dir, adapter)
+    if (source !== dir) {
+      throw new UsageError(
+        `Codex native hooks cannot be installed from a linked worktree; run rulecast install --agent codex or rulecast init in the corresponding main checkout directory: ${source}`,
+      )
+    }
+  }
 }
 
 /** A linked worktree's main checkout top, or null for a checkout that is no linked worktree. */
@@ -465,6 +493,7 @@ export async function installHooks(
   guard = true,
 ): Promise<InstallResult> {
   requireScopes([adapter], scope)
+  requireInstallLocation([adapter], root)
   const conflict = await scopeConflict(root, adapter, scope)
   if (conflict !== null) throw new Error(conflict.reason)
   const at = scope === "shared" ? root : scopeRoot(root, adapter, scope)
@@ -579,10 +608,11 @@ async function anyHolds(dir: string, adapter: Adapter): Promise<boolean> {
   const install = installOf(adapter)
   for (const { file, referenceMode } of install.scopes) {
     if (await holdsHooks(path.join(dir, file), adapter)) return true
-    if (referenceMode === "value") {
-      const current = await readSettings(dir, file)
-      if (current !== null && commandsIn(current.value, "value").includes(install.command)) return true
-    }
+    const current = await readSettings(dir, file)
+    if (current === null) continue
+    const references = commandsIn(current.value, referenceMode)
+    if (referenceMode === "value" && references.includes(install.command)) return true
+    if (references.some((reference) => install.files.some((artifact) => reference.includes(artifact.file)))) return true
   }
   return false
 }
@@ -731,6 +761,7 @@ export async function installCommand(args: string[], registry: DetectorRegistry,
   const dir = settingsDir(io.cwd)
   const adapters = selectAdapters(values.agent, dir)
   requireScopes(adapters, scope)
+  requireInstallLocation(adapters, dir)
   const { roots, configs, verifyMs } = await hookConfigs(dir, "install")
   if (roots.length === 0) {
     throw new Error(`no ${CONFIG_FILE} in ${io.cwd}, its parents or below it (run rulecast init)`)

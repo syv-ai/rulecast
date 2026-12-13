@@ -25,7 +25,7 @@ export default function rulecast(pi) {
     paths.push(join(process.env.RULECAST_INSTALL_DIR || process.env.XDG_BIN_HOME || join(homedir(), ".local/bin"), "rulecast"))
     return [...new Set(paths)]
   }
-  async function invoke(event, ctx) {
+  async function invoke(event, ctx, signal = ctx.signal) {
     try {
       let executable
       for (const candidate of await candidates()) {
@@ -40,7 +40,7 @@ export default function rulecast(pi) {
         content: event.content?.map((part) => ({ type: part.type })),
       })
       const output = await new Promise((accept, reject) => {
-        const child = spawn(executable, ["hook", "pi"], { cwd: ctx.cwd, stdio: ["pipe", "pipe", "pipe"], signal: ctx.signal })
+        const child = spawn(executable, ["hook", "pi"], { cwd: ctx.cwd, stdio: ["pipe", "pipe", "pipe"], signal })
         let stdout = ""
         let stderr = ""
         const timer = setTimeout(() => { child.kill(); reject(new Error("hook timed out; checks may be incomplete.")) }, 120000)
@@ -59,6 +59,7 @@ export default function rulecast(pi) {
         })
         child.stdin.end(payload)
       })
+      if (!output.trim()) return {}
       const result = JSON.parse(output)
       if (!result || typeof result !== "object" || Array.isArray(result) ||
           Object.keys(result).some((key) => !["context", "continue", "notice"].includes(key)) ||
@@ -68,7 +69,7 @@ export default function rulecast(pi) {
       if (result.notice) warn(ctx, result.notice)
       return result
     } catch (error) {
-      if (!ctx.signal?.aborted) warn(ctx, error instanceof Error ? error.message : String(error))
+      if (!signal?.aborted) warn(ctx, error instanceof Error ? error.message : String(error))
       return {}
     }
   }
@@ -97,12 +98,26 @@ export default function rulecast(pi) {
   })
   pi.on("agent_before_settle", async (event, ctx) => {
     if (event.outcome !== "completed" || ctx.signal?.aborted) return
-    const result = await invoke(event, ctx)
-    if (ctx.signal?.aborted) return
-    const response = {}
-    if (result.context) response.entries = [...event.entries, { type: "custom_message", customType: "rulecast", content: result.context, display: false }]
-    if (result.continue === true && event.context.canContinue) response.continue = true
-    return response
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    ctx.signal?.addEventListener("abort", abort, { once: true })
+    const unsubscribe = ctx.ui.onTerminalInput((data) => {
+      if (data === "\u001b" || data === "\u001b[27u") {
+        controller.abort()
+        ctx.abort()
+      }
+    })
+    try {
+      const result = await invoke(event, ctx, controller.signal)
+      if (controller.signal.aborted || ctx.signal?.aborted) return
+      const response = {}
+      if (result.context) response.entries = [...event.entries, { type: "custom_message", customType: "rulecast", content: result.context, display: false }]
+      if (result.continue === true && event.context.canContinue) response.continue = true
+      return response
+    } finally {
+      unsubscribe()
+      ctx.signal?.removeEventListener("abort", abort)
+    }
   })
 }
 `
