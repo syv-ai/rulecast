@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Sets rulecast up in a project with the developer: reads what the repository can tell, shows one page of defaults with the few questions only the developer can answer, and writes it once they approve. Use when the developer asks to set up, install, configure or start using rulecast, or when /rulecast:add-rule finds no rulecast config.
+description: "Sets rulecast up in a project with the developer: reads what the repository can tell, shows one page of defaults with the few questions only the developer can answer, and writes it once they approve. Use when the developer asks to set up, install, configure or start using rulecast, or when /rulecast:add-rule finds no rulecast config."
 argument-hint: "[anything the developer already said about how they want to use it]"
 ---
 

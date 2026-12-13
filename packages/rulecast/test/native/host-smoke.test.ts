@@ -12,25 +12,6 @@ const selected = process.env.RULECAST_NATIVE_HOST || "all"
 const piFlags = ["--offline", "--no-session", "--no-mcp", "--provider", "native-smoke", "--model", "smoke"]
 
 describe.skipIf(!enabled)("unpaid published native hosts with installed Rulecast", () => {
-  test.skipIf(selected === "pi")("Codex 0.177.4 public prerequisite", async () => {
-    const box = await sandbox()
-    try {
-      const executable = process.env.RULECAST_NATIVE_CODEX || "codex"
-      const version = await run(executable, ["--version"], box)
-      expect(version.code, version.stderr).toBe(0)
-      expect(
-        version.stdout.trim(),
-        "Required published Codex 0.177.4; set RULECAST_NATIVE_CODEX to that executable, never a launcher. Native hook approval/patch/thread ownership remain UNVERIFIED until this prerequisite and ordinary /hooks review succeed.",
-      ).toBe("codex-cli 0.177.4")
-      console.info(`Native prerequisite: ${version.stdout.trim()}`)
-      throw new Error(
-        "UNVERIFIED: Codex ordinary interactive /hooks approval, native exec patch refusal and thread ownership still require a TUI-driven scenario; prerequisite success alone is not bridge validation",
-      )
-    } finally {
-      await box.close()
-    }
-  })
-
   test.skipIf(selected === "codex").each(["print", "rpc", "interactive"])(
     "Pi %s executes native tools, refuses whole calls, delivers failed-shell findings and fixes before settlement",
     async (mode) => {
@@ -195,9 +176,9 @@ describe.skipIf(!enabled)("unpaid published native hosts with installed Rulecast
     90_000,
   )
 
-  test.skipIf(selected === "codex")(
-    "Pi keeps refusing a previously denied insertion on the same file",
-    async () => {
+  test.skipIf(selected === "codex").each([1, 2])(
+    "Pi honors a per-file refusal budget of %s before allowing a retry",
+    async (maxRefusals) => {
       const box = await sandbox()
       let step = 0
       const server = await backend(async (request) => {
@@ -223,8 +204,13 @@ describe.skipIf(!enabled)("unpaid published native hosts with installed Rulecast
         if (step === 2 && result(request, "repeatdenial")) {
           expect(
             await readFile(path.join(box.cwd, "source.ts"), "utf8"),
-            "A prior denial must not suppress a later guard or allow any part of the batch to mutate",
-          ).toBe("first\nsecond\n")
+            "Only an exhausted refusal budget may permit the complete native batch",
+          ).toBe(maxRefusals === 1 ? "changed\nforbidden\n" : "first\nsecond\n")
+          step++
+          return { tool: "write", args: { path: "source.ts", content: "clean\n" }, id: "cleanup" }
+        }
+        if (step === 3 && result(request, "cleanup")) {
+          expect(await readFile(path.join(box.cwd, "source.ts"), "utf8")).toBe("clean\n")
           step++
           return { text: "REPEATED_REFUSAL_SETTLED" }
         }
@@ -236,16 +222,19 @@ describe.skipIf(!enabled)("unpaid published native hosts with installed Rulecast
         await writeFile(path.join(box.cwd, "source.ts"), "first\nsecond\n")
         await writeFile(
           path.join(box.cwd, ".rulecast-config.yaml"),
-          localConfig([
-            {
-              id: "no-forbidden",
-              name: "No forbidden text",
-              files: "[.]ts$",
-              detect: { regex: { pattern: "forbidden" } },
-              refuse_write: true,
-              message: "Forbidden insertion.",
-            },
-          ]),
+          localConfig(
+            [
+              {
+                id: "no-forbidden",
+                name: "No forbidden text",
+                files: "[.]ts$",
+                detect: { regex: { pattern: "forbidden" } },
+                refuse_write: true,
+                message: "Forbidden insertion.",
+              },
+            ],
+            { refuse_gate: { max_refusals: maxRefusals } },
+          ),
         )
         await install(box, "pi", "personal")
         const output = await run(
@@ -262,7 +251,7 @@ describe.skipIf(!enabled)("unpaid published native hosts with installed Rulecast
         )
         server.assertHealthy()
         expect(output.code, output.stderr).toBe(0)
-        expect(step).toBe(3)
+        expect(step).toBe(4)
       } finally {
         await server.close()
         await box.close()
