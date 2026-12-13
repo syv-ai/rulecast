@@ -86,6 +86,51 @@ describe("rulecast native Codex hooks", () => {
     expect(output.hookSpecificOutput.additionalContext).toContain("raises HTTPException(503)")
   })
 
+  test("an intercepted shell patch reconciles its parent receipt and reports findings immediately", async () => {
+    const root = await createFixture()
+    await hook(root, "SessionStart", { source: "startup" })
+    await hook(root, "PreToolUse", {
+      tool_name: "Bash",
+      tool_use_id: "parent-shell",
+      tool_input: { command: "apply_patch <<'PATCH'\n...\nPATCH" },
+    })
+    await writeFile(path.join(root, USERS), violation(503))
+    const after = await hook(root, "PostToolUse", {
+      tool_name: "apply_patch",
+      tool_use_id: "patch",
+      parent_tool_use_id: "parent-shell",
+      tool_input: { command: `*** Begin Patch\n*** Update File: ${USERS}\n@@\n-old\n+new\n*** End Patch` },
+      tool_response: "Success. Updated files.",
+    })
+    expect(after.code).toBe(0)
+    expect(JSON.parse(after.stdout).hookSpecificOutput.additionalContext).toContain("raises HTTPException(503)")
+    await writeFile(path.join(root, USERS), "def get():\n    return None\n")
+    const stop = await hook(root, "Stop", { stop_hook_active: false })
+    expect(stop.stdout === "" ? {} : JSON.parse(stop.stdout)).not.toHaveProperty("decision", "block")
+  })
+
+  test("uninstall preserves a generated bridge referenced by a surviving foreign wrapper", async () => {
+    const root = await createFixture()
+    expect((await runCli(root, ["install", "--agent", "codex"])).code).toBe(0)
+    const file = path.join(root, ".codex/hooks.json")
+    const settings = JSON.parse(await readFile(file, "utf8"))
+    const wrapper = {
+      hooks: [{ type: "command", command: 'env CUSTOM=1 sh "$CODEX_PROJECT_DIR/.codex/hooks/rulecast.sh"' }],
+    }
+    settings.hooks.Stop.push(wrapper)
+    await writeFile(file, JSON.stringify(settings))
+    expect((await runCli(root, ["uninstall", "--agent", "codex"])).code).toBe(0)
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ hooks: { Stop: [wrapper] } })
+    expect(await readFile(path.join(root, ".codex/hooks/rulecast.sh"), "utf8")).not.toBe("")
+    await writeFile(
+      file,
+      JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: "command", command: "notify-user" }] }] } }),
+    )
+    const removed = await runCli(root, ["uninstall", "--agent", "codex"])
+    expect(removed.code).toBe(0)
+    await expect(readFile(path.join(root, ".codex/hooks/rulecast.sh"))).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   test("unattended continuations exhaust the repeat budget, request a report, then allow completion", async () => {
     const root = await createFixture()
     await edit(root, 500, true)

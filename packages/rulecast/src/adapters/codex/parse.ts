@@ -64,7 +64,15 @@ export function parseCodex(input: unknown): AdapterInput | null {
           command: command.data.command,
         })
       }
-      if (hook === "PostToolUse" && value.tool_name === "apply_patch" && value.parent_tool_use_id === undefined) {
+      if (hook === "PostToolUse" && value.tool_name === "apply_patch") {
+        if (value.parent_tool_use_id !== undefined) {
+          return result({
+            ...base,
+            kind: "shell-after",
+            toolUseId: value.parent_tool_use_id,
+            command: command.data.command,
+          })
+        }
         const files = patchPaths(command.data.command)
         return result(files.length > 0 ? { ...base, kind: "edit", files, toolUseId: value.tool_use_id } : null)
       }

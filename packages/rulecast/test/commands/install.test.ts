@@ -736,3 +736,22 @@ describe("native agent shared installation", () => {
     expect(existsSync(path.join(root, ".pi/rulecast.ts"))).toBe(true)
   })
 })
+
+test("Codex linked-worktree install and init reject every agent before writes or repository fetches", async () => {
+  const url = await createRuleRepo([{ tag: "v1.0.0", files: { ".rulecast-rules.yaml": "[]\n" } }])
+  const main = await createRepo({ ".rulecast-config.yaml": repoConfig(url), "pkg/keep": "" })
+  const worktree = path.join(main, "linked")
+  await git(main, "worktree", "add", "-q", worktree, "-b", "linked")
+  const root = path.join(worktree, "pkg")
+  for (const command of ["install", "init"]) {
+    const result = await runCli(root, [command, "--agent", "claude-code", "--agent", "codex"])
+    expect(result.code).toBe(2)
+    expect(result.stderr).toContain("corresponding main checkout directory")
+    expect(result.stderr).toContain(path.join(main, "pkg"))
+    expect(existsSync(repoDir(TEST_HOME, url, "v1.0.0"))).toBe(false)
+    expect(existsSync(path.join(root, ".claude"))).toBe(false)
+    expect(existsSync(path.join(root, ".codex"))).toBe(false)
+    expect(existsSync(path.join(root, ".rulecast-config.yaml"))).toBe(false)
+    expect(existsSync(path.join(main, "pkg/.codex"))).toBe(false)
+  }
+})

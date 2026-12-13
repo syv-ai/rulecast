@@ -14,6 +14,7 @@ import {
   hookState,
   hooksTwice,
   leftoverPersonal,
+  nativeHookSource,
   ownHookState,
   runIn,
   scopeConflict,
@@ -25,6 +26,8 @@ import {
  * `--scope personal`, since a plain install there would ask for shared ones and be refused.
  */
 export async function installRemedy(dir: string, adapter: Adapter, file: string | null): Promise<string> {
+  const source = nativeHookSource(dir, adapter)
+  if (source !== dir) return `rulecast install --agent codex in ${source}`
   const personal = adapter.install?.scopes.find((each) => each.scope === "personal")
   // Said where doctor runs: a personal install from here writes the file sessions here read.
   const scope = personal !== undefined && file?.endsWith(personal.file) === true ? "personal" : "shared"

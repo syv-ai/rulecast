@@ -55,12 +55,21 @@ process.stdin.on("end", () => {
     sendMessage: (message: Payload) => messages.push(message),
   })
   const controller = new AbortController()
+  const terminalHandlers = new Set<(data: string) => unknown>()
+  const abort = vi.fn()
   const ctx = {
     cwd: root,
     sessionManager: { getSessionId: () => "test-session" },
     hasUI: true,
-    ui: { notify: (message: string) => warnings.push(message) },
-    signal: controller.signal,
+    ui: {
+      notify: (message: string) => warnings.push(message),
+      onTerminalInput: (handler: (data: string) => unknown) => {
+        terminalHandlers.add(handler)
+        return () => terminalHandlers.delete(handler)
+      },
+    },
+    abort,
+    signal: undefined as AbortSignal | undefined,
   }
   return {
     root,
@@ -68,6 +77,11 @@ process.stdin.on("end", () => {
     messages,
     warnings,
     controller,
+    abort,
+    terminalInput: (data: string) => [...terminalHandlers].map((handler) => handler(data)),
+    streaming: () => {
+      ctx.signal = controller.signal
+    },
     emit: (name: string, event: Payload = {}) => {
       const handler = handlers.get(name)
       if (!handler) throw new Error(`Missing handler: ${name}`)
@@ -144,12 +158,13 @@ describe("installed Pi extension", () => {
     expect(await fixture.emit("agent_before_settle", event)).toEqual({})
     expect(await fixture.emit("agent_before_settle", { ...event, outcome: "aborted" })).toBeUndefined()
     expect(await fixture.emit("agent_before_settle", { ...event, outcome: "error" })).toBeUndefined()
+    fixture.streaming()
     fixture.controller.abort()
     expect(await fixture.emit("agent_before_settle", event)).toBeUndefined()
     expect(await fixture.events()).toHaveLength(2)
   })
 
-  it("fails open visibly on invalid or empty hook output without changing tool results", async () => {
+  it("ignores empty successful output and fails open visibly on malformed output without changing tool results", async () => {
     const fixture = await extensionFixture()
     const event = {
       toolName: "read",
@@ -161,8 +176,55 @@ describe("installed Pi extension", () => {
       await fixture.reply(response)
       expect(await fixture.emit("tool_result", event)).toBeUndefined()
     }
-    expect(fixture.warnings).toHaveLength(4)
+    expect(fixture.warnings).toHaveLength(3)
     expect(fixture.messages).toEqual([])
+  })
+
+  it("cancels settlement through native Escape input without a streaming signal and releases the listener", async () => {
+    const fixture = await extensionFixture()
+    const ready = path.join(fixture.root, "ready")
+    const exited = path.join(fixture.root, "exited")
+    await writeFile(
+      fixture.executable,
+      `#!${process.execPath}
+const fs = require("node:fs");
+process.on("SIGTERM", () => { fs.writeFileSync(${JSON.stringify(exited)}, "terminated"); process.exit(0) });
+fs.writeFileSync(${JSON.stringify(ready)}, "ready");
+setInterval(() => {}, 1000);
+`,
+    )
+    const pending = fixture.emit("agent_before_settle", {
+      outcome: "completed",
+      entries: [],
+      context: { canContinue: true },
+    })
+    await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe("ready"))
+    expect(fixture.terminalInput("x")).toEqual([undefined])
+    expect(fixture.terminalInput("\u001b")).toEqual([undefined])
+    expect(await pending).toBeUndefined()
+    await vi.waitFor(async () => expect(await readFile(exited, "utf8")).toBe("terminated"))
+    expect(fixture.abort).toHaveBeenCalledOnce()
+    expect(fixture.terminalInput("\u001b")).toEqual([])
+    expect(fixture.messages).toEqual([])
+    expect(fixture.warnings).toEqual([])
+  })
+
+  it("also cancels an available host signal and removes settlement listeners after success", async () => {
+    const fixture = await extensionFixture()
+    const event = { outcome: "completed", entries: [], context: { canContinue: true } }
+    await fixture.emit("agent_before_settle", event)
+    expect(fixture.terminalInput("\u001b")).toEqual([])
+    fixture.streaming()
+    await writeFile(
+      fixture.executable,
+      `#!${process.execPath}
+setInterval(() => {}, 1000);
+`,
+    )
+    const pending = fixture.emit("agent_before_settle", event)
+    fixture.controller.abort()
+    expect(await pending).toBeUndefined()
+    expect(fixture.terminalInput("\u001b")).toEqual([])
   })
 
   it("finds the main checkout executable from a linked worktree", async () => {

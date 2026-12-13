@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
@@ -151,4 +151,25 @@ test("Pi only discovers project settings in the launch directory", async () => {
       check.detail.includes("only where a session starts"),
     ),
   ).toBe(true)
+})
+
+test("Codex doctor ignores local worktree hooks and reads corresponding main-checkout sources", async () => {
+  const main = await createRepo({ ".rulecast-config.yaml": CONFIG, "pkg/keep": "" })
+  await installHooks(main, codexAdapter, "shared", 60_000)
+  await git(main, "add", "-A")
+  await git(main, "commit", "-qm", "native hooks")
+  const worktree = path.join(main, "linked")
+  await git(main, "worktree", "add", "-q", worktree, "-b", "linked")
+  await writeFile(path.join(main, ".codex/hooks.json"), "{}")
+  expect(await hookState(worktree, codexAdapter, 60_000)).toBeNull()
+  const doctor = await runCli(worktree, ["doctor", "--ci"])
+  const codexLine = doctor.stdout.split("\n").find((line) => /Codex —/.test(line))
+  expect(codexLine).toContain("not installed")
+  expect(codexLine).toContain(`rulecast install --agent codex in ${await realpath(main)}`)
+  await installHooks(path.join(main, "pkg"), codexAdapter, "shared", 60_000)
+  const source = path.join(main, "pkg/.codex/hooks.json")
+  expect((await hookState(path.join(worktree, "pkg"), codexAdapter, 60_000))?.file).toBe(
+    path.relative(path.join(worktree, "pkg"), source),
+  )
+  expect(await hookState(worktree, codexAdapter, 60_000)).toBeNull()
 })
