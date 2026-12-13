@@ -1,6 +1,6 @@
 # 0001: Native Pi and Codex hook bridges
 
-- Status: Accepted
+- Status: Superseded by [ADR 0003](0003-codex-native-workflows.md)
 - Date: 2026-12-13
 
 ## Context
