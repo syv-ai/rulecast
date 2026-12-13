@@ -61,7 +61,7 @@ export async function generateSkillFiles(): Promise<{ target: string; source: st
   )
 }
 
-export function nativeWorkflowSkill(source: string, name: string): string {
+export function nativeWorkflowSkill(source: string, name: string, harness: "codex" | "pi" = "codex"): string {
   const providerNote = [
     "## Codex judging provider",
     "",
@@ -86,7 +86,8 @@ export function nativeWorkflowSkill(source: string, name: string): string {
       /The developer asked for: \$ARGUMENTS/,
       "Use the convention supplied after $rulecast-add-rule in the developer's message. With no convention supplied, use what this session showed, as described below.",
     )
-  const annotated = pinned.replace(/^(---\r?\n[\s\S]*?\r?\n---\r?\n)/, `$1\n${providerNote}\n`)
+  const annotated =
+    harness === "codex" ? pinned.replace(/^(---\r?\n[\s\S]*?\r?\n---\r?\n)/, `$1\n${providerNote}\n`) : pinned
   const correction = /^when_to_use: '(.*)'\n/m.exec(annotated)
   if (correction === null) return annotated
   return annotated
@@ -95,6 +96,10 @@ export function nativeWorkflowSkill(source: string, name: string): string {
       /^description: (.*)$/m,
       (_, description: string) => `description: ${JSON.stringify(`${description} ${correction[1]}`)}`,
     )
+}
+
+export function piWorkflowSkill(source: string, name: string): string {
+  return nativeWorkflowSkill(source, name, "pi").replace(/\$rulecast-(setup|add-rule)/g, "/skill:rulecast-$1")
 }
 
 export async function generateWorkflowAssets(): Promise<{ target: string; source: string }[]> {
@@ -109,7 +114,22 @@ export async function generateWorkflowAssets(): Promise<{ target: string; source
     }),
   )
   const embedded = `export const CODEX_WORKFLOW_FILES = [\n${skills.map(({ file, content }) => `  {\n    file: ${JSON.stringify(file)},\n    content:\n      ${JSON.stringify(content)},\n    protected: true,\n  },`).join("\n")}\n]\n`
+  const piSkills = await Promise.all(
+    ["setup", "add-rule"].map(async (name) => ({
+      file: `.pi/skills/rulecast-${name}/SKILL.md`,
+      content: piWorkflowSkill(
+        withPinnedDocs(
+          await readFile(path.join(repoRoot, `plugins/rulecast/skills/${name}/SKILL.md`), "utf8"),
+          version,
+        ),
+        name,
+      ),
+    })),
+  )
+  const piEmbedded = `export const PI_WORKFLOW_FILES = [\n${piSkills.map(({ file, content }) => `  {\n    file: ${JSON.stringify(file)},\n    content:\n      ${JSON.stringify(content)},\n    protected: true,\n  },`).join("\n")}\n]\n`
   return [
+    ...piSkills.map(({ file, content }) => ({ target: path.join(repoRoot, file), source: content })),
+    { target: path.join(packageDir, "src/core/pi-workflow-assets.ts"), source: piEmbedded },
     ...skills.map(({ file, content }) => ({ target: path.join(repoRoot, file), source: content })),
     { target: path.join(packageDir, "src/core/workflow-assets.ts"), source: embedded },
   ]

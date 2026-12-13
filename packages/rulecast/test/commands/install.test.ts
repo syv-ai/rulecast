@@ -702,24 +702,24 @@ describe("native agent shared installation", () => {
     expect(existsSync(path.join(pi, ".pi/rulecast.ts"))).toBe(false)
   })
 
-  test.each([[], ["--agent", "claude-code", "--agent", "pi"], ["--agent", "codex"]])(
-    "unsupported personal scope preflights every agent: %j",
-    async (...args: string[]) => {
-      const url = await createRuleRepo([{ tag: "v1.0.0", files: { ".rulecast-rules.yaml": "[]\n" } }])
-      const root = await createProject({
-        ".rulecast-config.yaml": repoConfig(url),
-        ".pi/settings.json": '{"extensions":["./foreign.ts"]}',
-        "CLAUDE.md": "# Claude",
-      })
-      const result = await runCli(root, ["install", "--scope", "personal", ...args])
-      expect(result.code).toBe(2)
-      expect(existsSync(repoDir(TEST_HOME, url, "v1.0.0"))).toBe(false)
-      expect(existsSync(path.join(root, ".claude"))).toBe(false)
-      expect(existsSync(path.join(root, ".codex"))).toBe(false)
-      expect(existsSync(path.join(root, ".pi/rulecast.ts"))).toBe(false)
-      expect(await settingsOf(root, ".pi/settings.json")).toEqual({ extensions: ["./foreign.ts"] })
-    },
-  )
+  test.each([
+    ["--agent", "claude-code", "--agent", "codex"],
+    ["--agent", "codex"],
+  ])("unsupported personal scope preflights every agent: %j", async (...args: string[]) => {
+    const url = await createRuleRepo([{ tag: "v1.0.0", files: { ".rulecast-rules.yaml": "[]\n" } }])
+    const root = await createProject({
+      ".rulecast-config.yaml": repoConfig(url),
+      ".pi/settings.json": '{"extensions":["./foreign.ts"]}',
+      "CLAUDE.md": "# Claude",
+    })
+    const result = await runCli(root, ["install", "--scope", "personal", ...args])
+    expect(result.code).toBe(2)
+    expect(existsSync(repoDir(TEST_HOME, url, "v1.0.0"))).toBe(false)
+    expect(existsSync(path.join(root, ".claude"))).toBe(false)
+    expect(existsSync(path.join(root, ".codex"))).toBe(false)
+    expect(existsSync(path.join(root, ".pi/rulecast.ts"))).toBe(false)
+    expect(await settingsOf(root, ".pi/settings.json")).toEqual({ extensions: ["./foreign.ts"] })
+  })
 
   test("uninstall retains a Pi script still referenced by foreign settings", async () => {
     const root = await createProject({ ".rulecast-config.yaml": "repos: []\n" })

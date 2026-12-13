@@ -1,3 +1,4 @@
+import { PI_WORKFLOW_FILES } from "../../core/pi-workflow-assets"
 import type { AdapterInstall } from "../../core/types"
 import { PI_EXTENSION } from "./extension"
 
@@ -19,11 +20,22 @@ const owned = (value: unknown) => value === reference || value === "rulecast.ts"
 export const piInstall: AdapterInstall = {
   markers: [".pi/"],
   projectDiscovery: "launch",
-  activationNotice: "Approve the project-local Pi extension when Pi asks, then reload or restart Pi.",
-  scopes: [{ scope: "shared", file: ".pi/settings.json", referenceMode: "value" }],
+  activationNotice: "Approve the Pi extension when Pi asks, then reload or restart Pi.",
+  scopes: [
+    { scope: "shared", file: ".pi/settings.json", referenceMode: "value" },
+    {
+      scope: "personal",
+      file: ".pi/settings.json",
+      referenceMode: "value",
+      at: "user",
+      userDir: { env: "PI_CODING_AGENT_DIR", fallback: ".pi/agent" },
+      filesPrefix: ".pi/",
+    },
+  ],
   command: reference,
-  files: [{ file: ".pi/rulecast.ts", content: PI_EXTENSION }],
-  supportsWriteGuard: false,
+  files: [{ file: ".pi/rulecast.ts", content: PI_EXTENSION }, ...PI_WORKFLOW_FILES],
+  ownershipFile: ".pi/rulecast-owned-files.json",
+  supportsWriteGuard: true,
   merge(settings, command, _verifyMs, options) {
     const object = settingsObject(settings)
     const extensions = (object.extensions ?? []) as unknown[]

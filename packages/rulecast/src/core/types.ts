@@ -567,7 +567,9 @@ export interface AdapterInstall {
   scopes: {
     scope: InstallScope
     file: string
-    at?: "checkout" | "launch"
+    at?: "checkout" | "launch" | "user"
+    userDir?: { env: string; fallback: string }
+    filesPrefix?: string
     referenceMode?: "command" | "value"
   }[]
   /** The command every hook entry runs, unless `commandFor` says otherwise for a scope. */

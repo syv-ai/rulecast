@@ -530,11 +530,18 @@ export async function initCommand(args: string[], registry: DetectorRegistry, io
     verifyMs: reached.verifyMs,
     dir: root,
     guard,
-    personalDirOf: (adapter: Adapter) => scopeRoot(root, adapter, "personal"),
+    env: io.env,
+    personalDirOf: (adapter: Adapter) => scopeRoot(root, adapter, "personal", io.env),
     conflict: async (adapter: Adapter, scope: InstallScope) =>
       (await scopeConflict(root, adapter, scope))?.reason ?? null,
     readText: (file: string) => readSourceFile(root, file),
   }
+  if (
+    agents.some(
+      ({ adapter, scope }) => scope === "personal" && adapter.install?.scopes.some((entry) => entry.at === "user"),
+    )
+  )
+    notes.push("Pi personal installation is user-wide, for sessions in every project.")
   const changes = await planInit(selections, planContext)
   const alsoCommit = await uncommittedHookFiles(agents, planContext, (file) => isTracked(root, file))
   if (agents.length === 0) {

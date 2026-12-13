@@ -302,7 +302,8 @@ export async function doctorCommand(
           dir,
           adapter,
           verifyMs,
-          await judgedGuard(dir, adapter, verifyMs, guardRoots, unfetched),
+          await judgedGuard(dir, adapter, verifyMs, guardRoots, unfetched, io.env),
+          io.env,
         )
         return { adapter, state }
       } catch (error) {
@@ -377,7 +378,7 @@ export async function doctorCommand(
         ? `${runsLabel(runs)}, older than minimum_rulecast_version ${minimum}; ${updateRemedy(runs, minimum!, installDir(io.env))}`
         : null
     // The remedy for the hooks found: personal ones are upgraded by a personal install.
-    const reinstall = await installRemedy(dir, adapter, file)
+    const reinstall = await installRemedy(dir, adapter, file, io.env)
     const detail =
       file === null
         ? `not installed (run ${reinstall})`
@@ -393,7 +394,7 @@ export async function doctorCommand(
               ? `${file} — but ${outOfDate}; run ${reinstall}${oldVersion === null ? "" : `. Also: it runs ${oldVersion}`}`
               : `${file} — runs ${oldVersion ?? runsLabel(runs)}`
     io.stdout(line(level, adapter.label, detail))
-    for (const check of await agentHookChecks(dir, adapter, verifyMs, guardRoots, unfetched)) {
+    for (const check of await agentHookChecks(dir, adapter, verifyMs, guardRoots, unfetched, io.env)) {
       count(check.level)
       io.stdout(line(check.level, check.what, check.detail))
     }
@@ -1257,7 +1258,8 @@ async function reportHooksWithoutProject(io: CliIo): Promise<void> {
   const lines: string[] = []
   for (const adapter of ADAPTERS) {
     if (adapter.install === null) continue
-    for (const check of await hooksWithoutProject(dir, adapter)) lines.push(line(check.level, check.what, check.detail))
+    for (const check of await hooksWithoutProject(dir, adapter, io.env))
+      lines.push(line(check.level, check.what, check.detail))
   }
   if (lines.length > 0) io.stdout(`\nhooks in ${dir}\n${lines.join("")}`)
 }
