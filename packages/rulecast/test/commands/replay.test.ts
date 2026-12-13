@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises"
+import { mkdir, readdir, readFile, realpath, utimes, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 
@@ -6,7 +6,7 @@ import { runCli } from "../helpers/cli"
 import { localConfig } from "../helpers/config"
 import { createFixture, fixtureFiles, fixtureRules } from "../helpers/fixture"
 import { createRepo } from "../helpers/git"
-import { testEnv } from "../helpers/home"
+import { TEST_HOME, testEnv } from "../helpers/home"
 import { stubAgentCli } from "../helpers/llm"
 import { transcriptsFor } from "../helpers/transcripts"
 
@@ -115,7 +115,6 @@ describe("rulecast replay claude-code", () => {
     const root = await createFixture()
     for (const argv of [
       [],
-      ["codex"],
       ["claude-code", "--yes"],
       ["claude-code", "--sessions", "0"],
       ["claude-code", "--rule", "nope"],
@@ -138,4 +137,80 @@ test("a container rule is named, not run: it judges against ranges measured befo
   const root = await createRepo({ ...fixtureFiles, ".rulecast-config.yaml": localConfig([...fixtureRules, container]) })
   const document = JSON.parse((await replay(root, "--format", "json")).stdout)
   expect(document.skippedRules).toEqual(["local/container"])
+})
+
+describe("rulecast replay codex", () => {
+  test("judges native rollout successes and prompt turns, excludes failed and unknown edits, filters cwd and limits sessions", async () => {
+    const root = await createFixture()
+    const home = path.join(root, "codex-home")
+    const sessions = path.join(home, "sessions/2026/12/13")
+    const archived = path.join(home, "archived_sessions")
+    await mkdir(sessions, { recursive: true })
+    await mkdir(archived, { recursive: true })
+    const transcript = (
+      await readFile(path.join(import.meta.dirname, "../fixtures/codex-rollout.jsonl"), "utf8")
+    ).replaceAll("/project", await realpath(root))
+    const latest = path.join(sessions, "native.jsonl")
+    await writeFile(latest, transcript)
+    await utimes(latest, 20, 20)
+    const old = path.join(archived, "old.jsonl")
+    await writeFile(old, transcript.replaceAll("11111111-1111-4111-8111-111111111111", "older"))
+    await utimes(old, 10, 10)
+    await writeFile(path.join(sessions, "foreign.jsonl"), transcript.replaceAll(await realpath(root), `${root}-other`))
+    const before = await readdir(TEST_HOME, { recursive: true })
+    const env = { ...testEnv, CODEX_HOME: home }
+    const result = await runCli(root, ["replay", "codex", "--sessions", "1", "--format", "json"], "", env)
+    expect(result).toMatchObject({ code: 0, stderr: "", warmed: [] })
+    const document = JSON.parse(result.stdout)
+    expect(document).toMatchObject({ sessions: 1, edits: 3, turns: 2, unknownEdits: 1, errors: [] })
+    expect(document.rules).toEqual([
+      {
+        rule: "backend/no-httpexception",
+        severity: "error",
+        edits: 3,
+        editsFired: 2,
+        turns: 2,
+        turnsFired: 1,
+        wouldBlock: 1,
+      },
+    ])
+    expect(document.findings.map((finding: { file: string }) => finding.file)).toEqual([
+      "app/services/orders.py",
+      "app/services/orders.py",
+      "app/services/orders.py",
+    ])
+    const all = await runCli(root, ["replay", "codex", "--format", "json"], "", env)
+    expect(JSON.parse(all.stdout)).toMatchObject({ sessions: 2, edits: 6, turns: 4, unknownEdits: 2 })
+    expect((await readdir(TEST_HOME, { recursive: true })).sort()).toEqual(before.sort())
+  })
+
+  test("requires explicit consent before metered replay and leaves it out by default", async () => {
+    const root = await createRepo({
+      ...fixtureFiles,
+      ".rulecast-config.yaml": localConfig([
+        {
+          id: "backend/judgement",
+          name: "Judgement",
+          files: "^app/services/.*\\.py$",
+          detect: { llm: { model: "haiku", question: "Report offending lines." } },
+          message: "{{file}}:{{line}} {{reason}}",
+        },
+      ]),
+    })
+    const home = path.join(root, "codex-home")
+    await mkdir(path.join(home, "sessions"), { recursive: true })
+    await writeFile(
+      path.join(home, "sessions/native.jsonl"),
+      (await readFile(path.join(import.meta.dirname, "../fixtures/codex-rollout.jsonl"), "utf8")).replaceAll(
+        "/project",
+        await realpath(root),
+      ),
+    )
+    const env = { ...testEnv, CODEX_HOME: home }
+    const without = await runCli(root, ["replay", "codex", "--format", "json"], "", env)
+    expect(JSON.parse(without.stdout).rules).toEqual([])
+    const estimate = await runCli(root, ["replay", "codex", "--llm", "--format", "json"], "", env)
+    expect(estimate).toMatchObject({ code: 0, stderr: "" })
+    expect(JSON.parse(estimate.stdout)).toEqual({ estimate: { calls: 2 } })
+  })
 })
