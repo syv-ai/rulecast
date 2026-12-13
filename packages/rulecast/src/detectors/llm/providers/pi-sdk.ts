@@ -1,13 +1,16 @@
 export const PI_SDK_WORKER = `
 const [root, provider, id, systemPrompt] = process.argv.slice(1);
 let session;
+const respond = response => new Promise((resolve, reject) => {
+  process.stdout.write(JSON.stringify(response), error => error ? reject(error) : resolve());
+});
 try {
   const sdk = await import(root);
   const modelRuntime = await sdk.ModelRuntime.create({ allowModelNetwork: false });
   const available = await modelRuntime.getAvailable();
   const model = available.find(model => model.provider === provider && model.id === id);
   if (!model) {
-    process.stdout.write(JSON.stringify({ unavailable: true, error: 'Pi exact model ' + provider + '/' + id + ' is unavailable; inference was not started. Check native Pi authentication; extension-only providers are unavailable.' }));
+    await respond({ unavailable: true, error: 'Pi exact model ' + provider + '/' + id + ' is unavailable; inference was not started. Check native Pi authentication; extension-only providers are unavailable.' });
     process.exit(0);
   }
   const resourceLoader = {
@@ -70,9 +73,9 @@ try {
     throw new Error('Pi assistant failed (' + final.stopReason + '): ' + (final.errorMessage || 'incomplete response'));
   }
   const text = final.content.filter(block => block.type === 'text').map(block => block.text).join('');
-  process.stdout.write(JSON.stringify({ text }));
+  await respond({ text });
 } catch (error) {
-  process.stdout.write(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+  await respond({ error: error instanceof Error ? error.message : String(error) });
 } finally {
   session?.dispose();
 }
