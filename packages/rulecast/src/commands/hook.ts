@@ -48,7 +48,7 @@ export async function hookCommand(args: string[], registry: DetectorRegistry, io
   // Everything from here can throw — an unwritable cache home, a root that vanished — and the hook
   // still exits 0. Each project's own failures go to its own debug log (runProject).
   try {
-    const parsed = adapter.parse(input, io.env)
+    const parsed = await adapter.parse(input, io.env)
     if (!parsed) return 0
     const home = cacheHome(io.env)
     // The agent moved into a worktree: its projects are the agent's before it edits anything there.
