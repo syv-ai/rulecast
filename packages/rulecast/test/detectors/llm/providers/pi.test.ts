@@ -33,6 +33,7 @@ async function fixture(
     code?: number
     delay?: boolean
     version?: string
+    nodeVersion?: string
     models?: { provider: string; id: string }[]
     listing?: string
     listError?: string
@@ -75,6 +76,8 @@ fs.writeFileSync(${JSON.stringify("RECORD")}, JSON.stringify({args, input, profi
 ${options.delay ? "setInterval(() => {}, 1000);" : `process.stdout.write(${JSON.stringify(options.stdout ?? stream(ended(), settled))}); process.stderr.write(${JSON.stringify(options.stderr ?? "")}); process.exitCode = ${options.code ?? 0};`}
 }
 `,
+    "runtime/node":
+      '#!/bin/sh\nif [ "$1" = "--version" ]; then\n  printf "%s\\n" "$RULECAST_TEST_NODE_VERSION"\nelse\n  exec "$RULECAST_TEST_NODE" "$@"\nfi\n',
     "native-agent/profile-sentinel": "native profile",
     "AGENTS.md": "PROJECT CONTEXT SENTINEL",
     "SYSTEM.md": "SYSTEM SENTINEL",
@@ -89,13 +92,16 @@ ${options.delay ? "setInterval(() => {}, 1000);" : `process.stdout.write(${JSON.
       .replace("'PREFLIGHT'", JSON.stringify(path.join(root, "preflight.json"))),
   )
   await chmod(entry, 0o755)
+  await chmod(path.join(root, "runtime/node"), 0o755)
   const request: LlmRequest = {
     cwd: root,
     model: "anthropic/claude-sonnet-5",
     prompt: "Check only the supplied file.\n",
     settings: { ...defaultDetectorSettings().llm, provider: "pi" },
     env: {
-      PATH: process.env.PATH,
+      PATH: `${path.join(root, "runtime")}${path.delimiter}${process.env.PATH}`,
+      RULECAST_TEST_NODE: process.execPath,
+      RULECAST_TEST_NODE_VERSION: options.nodeVersion ?? "v22.19.0",
       HOME: root,
       PI_CODING_AGENT_DIR: path.join(root, "native-agent"),
       PI_TEST_AUTH: "native-auth-sentinel",
@@ -330,6 +336,17 @@ describe("Pi public CLI provider", () => {
     expect(record).toBeDefined()
     await expect(access(record!.cwd)).rejects.toThrow()
   })
+
+  test.each(["v20.19.0", "v22.18.0"])(
+    "rejects an unsupported external Node runtime %s before inference",
+    async (nodeVersion) => {
+      const f = await fixture({ nodeVersion })
+      await expect(f.provider.ask(f.request)).rejects.toThrow(/Node >=22\.19\.0/)
+      expect(await f.provider.available(f.request)).toMatchObject({ ok: false })
+      await expect(f.preflight()).rejects.toThrow()
+      await expect(f.record()).rejects.toThrow()
+    },
+  )
 
   test("fails closed for missing executables, wrappers and unsupported Pi versions", async () => {
     for (const version of ["1.9.9", "unknown"]) {
