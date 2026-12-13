@@ -127,3 +127,19 @@ test("--check exits 1 when version.ts is stale, and 0 when it is not", async () 
   }
   await expect(run(script)).resolves.toBe(0)
 })
+
+test("--check rejects an edited native skill without overwriting it", async () => {
+  const script = path.join(packageDir, "scripts/sync-version.ts")
+  const target = path.resolve(packageDir, "../../.agents/skills/rulecast-add-rule/SKILL.md")
+  const original = await readFile(target, "utf8")
+  const edited = `${original}\nLocal modification\n`
+  try {
+    await writeFile(target, edited)
+    await expect(run(script)).resolves.toBe(1)
+    expect(await readFile(target, "utf8")).toBe(edited)
+    await expect(run(script, [])).resolves.toBe(0)
+    expect(await readFile(target, "utf8")).toBe(original)
+  } finally {
+    await writeFile(target, original)
+  }
+})

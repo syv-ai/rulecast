@@ -583,7 +583,8 @@ export interface AdapterInstall {
    * Files the hooks need beside the settings, relative to the settings' directory, with the content
    * install writes. Generated: one that differs is rewritten.
    */
-  files: { file: string; content: string }[]
+  files: { file: string; content: string; protected?: boolean }[]
+  ownershipFile?: string
   /**
    * Adds the hooks. `updated` (optional, for adapters that can tell): the adapter's own hooks whose
    * command differed from `command` and were rewritten — an older install upgraded in place.
