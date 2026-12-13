@@ -50,11 +50,12 @@ Where things live:
 
 - `adapters/` knows about one agent each (`claude-code`, `pi`, `codex`, `cli`). The core is agent-neutral: shell and session-start events are mapped by the adapter, but the working-tree comparison and the sweep live in `core/session/tree.ts`.
 - `detectors/` holds `regex`, `path`, `ast-grep`, `command`, `hook` (pre-commit and lefthook hooks), `linter` (ruff, oxlint, eslint, gitleaks) and `llm`. Tool output is read in one place, `core/detection/outputs/`.
-- Pi uses a generated native extension; Codex uses native command hooks. Both are
-  support native prewrite guards. Read [ADR 0004](docs/adr/0004-pi-native-workflows-and-judging.md)
+- Pi uses a generated native extension; Codex uses native command hooks. Both support native prewrite guards. Read [ADR 0004](docs/adr/0004-pi-native-workflows-and-judging.md)
   before changing bridge capabilities, workflow ownership, judging isolation or
-  activation assumptions. Personal Pi settings are user-wide; isolate `HOME` and
-  `PI_CODING_AGENT_DIR` in every installation test.
+  activation assumptions, [ADR 0006](docs/adr/0006-pi-atomic-sdk-judging.md) before
+  changing Pi judging, and [ADR 0007](docs/adr/0007-codex-personal-hook-ownership.md)
+  before changing Codex scope ownership. Personal Pi and Codex hooks are user-wide;
+  isolate `HOME`, `CODEX_HOME` and `PI_CODING_AGENT_DIR` in installation tests.
 - `testing/` holds the exported detector and adapter contract suites.
 - `commands/` has one file per CLI command. `init/` is the interactive setup.
 - Catalog rules live in `packages/rules-general`, `rules-loop-safety` and `rules-python`, each with `rules.yaml` and the docs its rules cite.
