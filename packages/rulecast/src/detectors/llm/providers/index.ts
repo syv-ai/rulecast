@@ -3,11 +3,13 @@ import { anthropicProvider } from "./anthropic"
 import { claudeCodeProvider } from "./claude-code"
 import { openaiCompatibleProvider } from "./openai"
 import { opencodeProvider } from "./opencode"
+import { piProvider } from "./pi"
 import { type LlmProvider, LlmUnavailableError } from "./types"
 
 const PROVIDERS: Record<LlmProviderName, LlmProvider> = {
   "claude-code": claudeCodeProvider,
   opencode: opencodeProvider,
+  pi: piProvider,
   anthropic: anthropicProvider,
   "openai-compatible": openaiCompatibleProvider,
 }
