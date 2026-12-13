@@ -625,11 +625,13 @@ export function requireScopes(adapters: readonly Adapter[], scope: InstallScope)
   }
 }
 
+export function detectedAdapters(dir: string): Adapter[] {
+  return ADAPTERS.filter((adapter) => adapter.install?.markers.some((marker) => existsSync(path.join(dir, marker))))
+}
+
 function selectAdapters(names: string[] | undefined, dir: string): Adapter[] {
   if (names === undefined) {
-    const detected = ADAPTERS.filter((adapter) =>
-      adapter.install?.markers.some((marker) => existsSync(path.join(dir, marker))),
-    )
+    const detected = detectedAdapters(dir)
     return detected.length > 0 ? detected : [adapterByName("claude-code")!]
   }
   const known = ADAPTERS.filter((adapter) => adapter.install !== null).map((adapter) => adapter.name)

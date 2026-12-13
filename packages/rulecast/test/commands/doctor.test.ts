@@ -259,6 +259,51 @@ describe("rulecast doctor", () => {
     expect(result.code).toBe(0)
   })
 
+  test.each([
+    { marker: "AGENTS.md", label: "Claude Code" },
+    { marker: ".claude/CLAUDE.md", label: "Claude Code" },
+    { marker: ".pi/settings.json", label: "Pi" },
+    { marker: ".codex/config.toml", label: "Codex" },
+  ])("diagnoses only the relevant uninstalled agent for $marker", async ({ marker, label }) => {
+    const root = await createRepo({
+      ".rulecast-config.yaml": localConfig([]),
+      [marker]: marker.endsWith(".json") ? "{}" : "",
+    })
+    const result = await doctor(root)
+    expect(result.code).toBe(0)
+    expect(result.stdout).toContain(`warning  ${label} — not installed`)
+    for (const other of ["Claude Code", "Pi", "Codex"].filter((agent) => agent !== label)) {
+      expect(result.stdout).not.toContain(`${other} —`)
+    }
+    expect(result.stdout.trimEnd().split("\n").at(-1)).toBe("0 errors, 1 warning")
+  })
+
+  test("finds Codex ancestor hooks and malformed settings in a linked worktree's main checkout", async () => {
+    const root = await createRepo({
+      ".rulecast-config.yaml": localConfig([]),
+      "packages/app/.rulecast-config.yaml": localConfig([]),
+      "node_modules/.bin/rulecast": "#!/bin/sh\necho 0.8.2\n",
+    })
+    await chmod(path.join(root, "node_modules/.bin/rulecast"), 0o755)
+    expect(await runCli(root, ["install", "--agent", "codex"])).toMatchObject({ code: 0 })
+    const linked = await createProject({})
+    await git(root, "worktree", "add", "-b", "linked", linked)
+    const cwd = path.join(linked, "packages/app")
+    const installed = await doctor(cwd)
+    expect(installed.code).toBe(0)
+    expect(installed.stdout).toContain("Codex —")
+    expect(installed.stdout).toContain(path.relative(cwd, path.join(root, ".codex/hooks.json")))
+    expect(installed.stdout).not.toContain("Codex — not installed")
+    expect(installed.stdout).not.toContain("Claude Code —")
+    expect(installed.stdout).not.toContain("Pi —")
+    await writeFile(path.join(root, ".codex/hooks.json"), "{broken")
+    const malformed = await runCli(cwd, ["doctor", "--ci"])
+    expect(malformed.code).toBe(2)
+    expect(malformed.stdout).toContain("error    Codex — cannot read the hooks")
+    expect(malformed.stdout).not.toContain("Claude Code —")
+    expect(malformed.stdout).not.toContain("Pi —")
+  })
+
   test("installed hooks are reported with the file they are in", async () => {
     const root = await createRepo({
       ".rulecast-config.yaml": localConfig([RULE("a")]),

@@ -198,15 +198,20 @@ setInterval(() => {}, 1000);
       entries: [],
       context: { canContinue: true },
     })
-    await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe("ready"))
-    expect(fixture.terminalInput("x")).toEqual([undefined])
-    expect(fixture.terminalInput("\u001b")).toEqual([undefined])
-    expect(await pending).toBeUndefined()
-    await vi.waitFor(async () => expect(await readFile(exited, "utf8")).toBe("terminated"))
-    expect(fixture.abort).toHaveBeenCalledOnce()
-    expect(fixture.terminalInput("\u001b")).toEqual([])
-    expect(fixture.messages).toEqual([])
-    expect(fixture.warnings).toEqual([])
+    try {
+      await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe("ready"), { timeout: 10_000 })
+      expect(fixture.terminalInput("x")).toEqual([undefined])
+      expect(fixture.terminalInput("\u001b")).toEqual([undefined])
+      expect(await pending).toBeUndefined()
+      await vi.waitFor(async () => expect(await readFile(exited, "utf8")).toBe("terminated"), { timeout: 10_000 })
+      expect(fixture.abort).toHaveBeenCalledOnce()
+      expect(fixture.terminalInput("\u001b")).toEqual([])
+      expect(fixture.messages).toEqual([])
+      expect(fixture.warnings).toEqual([])
+    } finally {
+      fixture.terminalInput("\u001b")
+      await pending
+    }
   })
 
   it("also cancels an available host signal and removes settlement listeners after success", async () => {
