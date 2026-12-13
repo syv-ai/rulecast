@@ -21,6 +21,9 @@ afterEach(async () => {
 async function extensionFixture(existingRoot?: string) {
   const root = existingRoot ?? (await mkdtemp(path.join(tmpdir(), "rulecast-pi-")))
   roots.push(root)
+  vi.stubEnv("HOME", path.join(root, "home"))
+  vi.stubEnv("PI_CODING_AGENT_DIR", path.join(root, "home/pi-agent"))
+  vi.stubEnv("RULECAST_INSTALL_DIR", path.join(root, "home/bin"))
   await mkdir(path.join(root, ".pi"))
   await installHooks(root, piAdapter, "shared", 10000)
   const settings = JSON.parse(await readFile(path.join(root, ".pi/settings.json"), "utf8"))
@@ -55,13 +58,19 @@ process.stdin.on("end", () => {
   const warnings: string[] = []
   const module = await import(pathToFileURL(file).href)
   const pi = {
-    on: (name: string, handler: Handler) => {
+    on: (name: string, handler: Handler): void => {
       const registered = handlers.get(name) ?? new Set<Handler>()
       registered.add(handler)
       handlers.set(name, registered)
-      return () => registered.delete(handler)
     },
     sendMessage: (message: Payload) => messages.push(message),
+  }
+  async function loadCopy(location: string, replace = false) {
+    await mkdir(path.dirname(location), { recursive: true })
+    await copyFile(installed, location)
+    const loaded = await import(pathToFileURL(location).href)
+    if (replace) handlers.clear()
+    loaded.default({ ...pi })
   }
   module.default(pi)
   const controller = new AbortController()
@@ -93,6 +102,13 @@ process.stdin.on("end", () => {
       ctx.signal = controller.signal
     },
     reload: () => module.default(pi),
+    loadCopy,
+    replaceContext: () => {
+      ctx.sessionManager = { getSessionId: () => "replacement-session" }
+    },
+    changeCwd: (cwd: string) => {
+      ctx.cwd = cwd
+    },
     headless: () => {
       ctx.hasUI = false
     },
@@ -101,7 +117,9 @@ process.stdin.on("end", () => {
       const registered = handlers.get(name)
       if (!registered) throw new Error(`Missing handler: ${name}`)
       let result: Payload | undefined
-      for (const handler of registered) result = (await handler({ ...event, type: name }, ctx)) ?? result
+      for (const handler of [...registered]) {
+        result = (await handler({ ...event, ...result, type: name }, ctx)) ?? result
+      }
       return result
     },
     reply: (value: string) => writeFile(response, value),
@@ -127,6 +145,81 @@ describe("installed Pi extension", () => {
     expect(fixture.messages).toHaveLength(3)
     expect(fixture.messages.every((message) => message.content === "Check the convention")).toBe(true)
     expect(fixture.warnings).toHaveLength(3)
+  })
+
+  it.each(["project", "personal"])(
+    "shares one runtime owner when %s loads first through distinct host interfaces",
+    async (first) => {
+      const fixture = await extensionFixture()
+      await fixture.loadCopy(
+        path.join(process.env.PI_CODING_AGENT_DIR!, "extensions/rulecast.mjs"),
+        first === "personal",
+      )
+      if (first === "personal") await fixture.loadCopy(path.join(fixture.root, ".pi/shared.mjs"))
+      await fixture.emit("session_start")
+      await fixture.reply('{"block":true,"reason":"Forbidden insertion"}')
+      expect(
+        await fixture.emit("tool_call", { toolName: "write", input: { path: "source.ts", content: "forbidden" } }),
+      ).toEqual({
+        block: true,
+        reason: "Forbidden insertion",
+      })
+      await fixture.reply('{"context":"Repair this finding","continue":true}')
+      const content = [{ type: "text", text: "original" }]
+      expect(await fixture.emit("tool_result", { toolName: "write", content })).toMatchObject({
+        content: [...content, { type: "text", text: "Repair this finding" }],
+      })
+      expect(
+        await fixture.emit("agent_before_settle", {
+          outcome: "completed",
+          entries: [],
+          context: { canContinue: true },
+        }),
+      ).toEqual({
+        continue: true,
+        entries: [{ type: "custom_message", customType: "rulecast", content: "Repair this finding", display: false }],
+      })
+      expect((await fixture.events()).map((event) => event.event)).toEqual([
+        "session_start",
+        "tool_call",
+        "tool_result",
+        "agent_before_settle",
+      ])
+      expect(fixture.messages).toHaveLength(1)
+      expect(fixture.warnings).toHaveLength(1)
+    },
+  )
+
+  it("keeps independent session managers active in the same JavaScript runtime", async () => {
+    const first = await extensionFixture()
+    const second = await extensionFixture()
+    await first.emit("session_start")
+    await second.emit("session_start")
+    await first.emit("input", { source: "interactive" })
+    await second.emit("input", { source: "interactive" })
+    expect(first.messages).toHaveLength(2)
+    expect(second.messages).toHaveLength(2)
+    expect(await first.events()).toHaveLength(2)
+    expect(await second.events()).toHaveLength(2)
+  })
+
+  it("discovers the project CLI from a personal module and a nested working directory", async () => {
+    const fixture = await extensionFixture()
+    const personal = path.join(process.env.PI_CODING_AGENT_DIR!, "extensions/rulecast.mjs")
+    await fixture.loadCopy(personal, true)
+    const agentBin = path.join(process.env.PI_CODING_AGENT_DIR!, "node_modules/.bin")
+    await mkdir(agentBin, { recursive: true })
+    await writeFile(
+      path.join(agentBin, "rulecast"),
+      `#!${process.execPath}\nprocess.stdout.write('{"context":"wrong agent directory"}');\n`,
+    )
+    await chmod(path.join(agentBin, "rulecast"), 0o755)
+    const nested = path.join(fixture.root, "packages/nested")
+    await mkdir(nested, { recursive: true })
+    fixture.changeCwd(nested)
+    await fixture.emit("session_start")
+    expect(fixture.messages).toMatchObject([{ content: "Check the convention" }])
+    expect((await fixture.events())[0].cwd).toBe(nested)
   })
 
   it("denies the entire native edit call before the host mutates any region", async () => {
@@ -341,6 +434,57 @@ process.stdout.write("{}");
     expect(fixture.warnings).toEqual([])
   })
 
+  it.each(["reload", "context replacement"])(
+    "cancels pending settlement and transfers ownership on %s",
+    async (replacement) => {
+      const fixture = await extensionFixture()
+      await fixture.loadCopy(path.join(process.env.PI_CODING_AGENT_DIR!, "extensions/personal.mjs"))
+      const ready = path.join(fixture.root, "ready")
+      await writeFile(
+        fixture.executable,
+        `#!${process.execPath}
+require("node:fs").writeFileSync(${JSON.stringify(ready)}, "ready");
+setInterval(() => {}, 1000);
+`,
+      )
+      const pending = fixture.emit("agent_before_settle", {
+        outcome: "completed",
+        entries: [],
+        context: { canContinue: true },
+      })
+      await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe("ready"))
+      expect(fixture.listenerCount()).toBe(1)
+      await writeFile(
+        fixture.executable,
+        `#!${process.execPath}
+process.stdout.write('{"context":"live handler","continue":true}');
+`,
+      )
+      if (replacement === "reload") {
+        await fixture.loadCopy(path.join(fixture.root, ".pi/reloaded.mjs"), true)
+        await fixture.loadCopy(path.join(process.env.PI_CODING_AGENT_DIR!, "extensions/reloaded.mjs"))
+      } else {
+        fixture.replaceContext()
+      }
+      await fixture.emit("session_start", { reason: "reload" })
+      expect(await pending).toBeUndefined()
+      expect(fixture.listenerCount()).toBe(0)
+      expect(fixture.messages).toMatchObject([{ content: "live handler" }])
+      expect(
+        await fixture.emit("agent_before_settle", {
+          outcome: "completed",
+          entries: [],
+          context: { canContinue: true },
+        }),
+      ).toMatchObject({
+        continue: true,
+        entries: [{ content: "live handler" }],
+      })
+      expect(fixture.listenerCount()).toBe(0)
+      expect(fixture.warnings).toEqual([])
+    },
+  )
+
   it("also cancels an available host signal and removes settlement listeners after success", async () => {
     const fixture = await extensionFixture()
     const event = { outcome: "completed", entries: [], context: { canContinue: true } }
@@ -359,8 +503,12 @@ setInterval(() => {}, 1000);
     expect(fixture.terminalInput("\u001b")).toEqual([])
   })
 
-  it("finds the main checkout executable from a linked worktree", async () => {
+  it("finds the main checkout executable from a personal module in a nested linked worktree directory", async () => {
     const fixture = await extensionFixture()
+    await fixture.loadCopy(path.join(process.env.PI_CODING_AGENT_DIR!, "extensions/rulecast.mjs"), true)
+    const nested = path.join(fixture.root, "packages/nested")
+    await mkdir(nested, { recursive: true })
+    fixture.changeCwd(nested)
     const main = path.join(fixture.root, "main")
     const gitdir = path.join(main, ".git/worktrees/linked")
     await mkdir(gitdir, { recursive: true })

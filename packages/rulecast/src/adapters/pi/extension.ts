@@ -3,40 +3,79 @@ import { access, readFile } from "node:fs/promises"
 import { constants } from "node:fs"
 import { dirname, resolve, join, delimiter } from "node:path"
 import { homedir } from "node:os"
-import { fileURLToPath } from "node:url"
 
 export default function rulecast(pi) {
   const key = Symbol.for("rulecast.extension.dispose")
+  const runtimeKey = Symbol.for("rulecast.extension.runtimes")
+  const coordination = globalThis[runtimeKey] ??= { runtimes: new WeakMap(), generation: 0 }
+  const generation = ++coordination.generation
   pi[key]?.()
   const pending = new Set()
-  const listeners = new Set()
   const cleanups = new Set()
+  let disposed = false
+  let sessionManager
+  let runtime
+  const owner = { cancel }
   function cancel() {
     for (const controller of pending) controller.abort()
     for (const cleanup of cleanups) cleanup()
     cleanups.clear()
   }
-  pi[key] = () => {
+  function release() {
     cancel()
-    for (const unsubscribe of listeners) unsubscribe?.()
-    listeners.clear()
+    if (runtime?.owner === owner) runtime.owner = undefined
   }
-  function on(name, handler) { listeners.add(pi.on(name, handler)) }
-  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..")
+  pi[key] = () => {
+    disposed = true
+    release()
+  }
+  function on(name, handler) {
+    pi.on(name, async (event, ctx) => {
+      if (disposed) return
+      if (sessionManager !== ctx.sessionManager) {
+        release()
+        sessionManager = ctx.sessionManager
+        runtime = coordination.runtimes.get(sessionManager)
+        if (!runtime) {
+          runtime = { owner: undefined, generation: 0 }
+          coordination.runtimes.set(sessionManager, runtime)
+        }
+      }
+      if (name === "session_shutdown") {
+        release()
+        return
+      }
+      if (!runtime.owner || generation > runtime.generation) {
+        runtime.owner?.cancel()
+        runtime.owner = owner
+        runtime.generation = coordination.generation
+      }
+      if (runtime.owner !== owner) return
+      return handler(event, ctx)
+    })
+  }
   function warn(ctx, message) {
     if (ctx.hasUI) ctx.ui.notify("rulecast: " + message, "warning")
     else process.stderr.write("rulecast: " + message + "\n")
   }
-  async function candidates() {
-    const paths = [join(root, "node_modules/.bin/rulecast")]
-    try {
-      const marker = await readFile(join(root, ".git"), "utf8")
-      if (marker.startsWith("gitdir: ")) {
-        const gitdir = resolve(root, marker.slice(8).trim())
-        const common = resolve(gitdir, (await readFile(join(gitdir, "commondir"), "utf8")).trim())
-        paths.push(resolve(common, "../node_modules/.bin/rulecast"))
-      }
-    } catch {}
+  async function candidates(cwd) {
+    const paths = []
+    const ancestors = []
+    for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+      ancestors.push(dir)
+      paths.push(join(dir, "node_modules/.bin/rulecast"))
+      if (dirname(dir) === dir) break
+    }
+    for (const dir of ancestors) {
+      try {
+        const marker = await readFile(join(dir, ".git"), "utf8")
+        if (marker.startsWith("gitdir: ")) {
+          const gitdir = resolve(dir, marker.slice(8).trim())
+          const common = resolve(gitdir, (await readFile(join(gitdir, "commondir"), "utf8")).trim())
+          paths.push(resolve(common, "../node_modules/.bin/rulecast"))
+        }
+      } catch {}
+    }
     for (const dir of (process.env.PATH || "").split(delimiter).filter(Boolean)) paths.push(resolve(dir, "rulecast"))
     paths.push(join(process.env.RULECAST_INSTALL_DIR || process.env.XDG_BIN_HOME || join(homedir(), ".local/bin"), "rulecast"))
     return [...new Set(paths)]
@@ -51,9 +90,10 @@ export default function rulecast(pi) {
     try {
       if (signal.aborted) return {}
       let executable
-      for (const candidate of await candidates()) {
+      for (const candidate of await candidates(ctx.cwd)) {
         try { await access(candidate, constants.X_OK); executable = candidate; break } catch {}
       }
+      if (signal.aborted) return {}
       if (!executable) throw new Error("not installed; no rules ran. Install rulecast and run rulecast doctor.")
       const payload = JSON.stringify({
         event: event.type, cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId(),
@@ -76,13 +116,13 @@ export default function rulecast(pi) {
         child.stderr.on("data", (data) => { if (stderr.length < 65536) stderr += data })
         child.on("close", (code) => {
           clearTimeout(timer)
-          if (stderr.trim()) warn(ctx, stderr.trim())
+          if (!signal.aborted && stderr.trim()) warn(ctx, stderr.trim())
           if (code !== 0) reject(new Error("hook failed (exit " + code + "); checks may be incomplete."))
           else accept(stdout)
         })
         child.stdin.end(payload)
       })
-      if (signal.aborted || !output.trim()) return {}
+      if (signal.aborted || runtime?.owner !== owner || !output.trim()) return {}
       const result = JSON.parse(output)
       if (!result || typeof result !== "object" || Array.isArray(result) ||
           Object.keys(result).some((key) => !["context", "continue", "notice", "block", "reason"].includes(key)) ||
@@ -132,25 +172,29 @@ export default function rulecast(pi) {
     }
   })
   on("agent_before_settle", async (event, ctx) => {
-    if (event.outcome !== "completed" || ctx.signal?.aborted) return
+    const hostSignal = ctx.signal
+    if (event.outcome !== "completed" || hostSignal?.aborted) return
     const controller = new AbortController()
     const abort = () => controller.abort()
-    ctx.signal?.addEventListener("abort", abort, { once: true })
+    hostSignal?.addEventListener("abort", abort, { once: true })
     const unsubscribe = ctx.hasUI ? ctx.ui.onTerminalInput((data) => {
       if (data === "\u001b" || data === "\u001b[27u") {
         controller.abort()
         ctx.abort()
       }
     }) : () => {}
+    let cleaned = false
     const cleanup = () => {
+      if (cleaned) return
+      cleaned = true
       controller.abort()
       unsubscribe()
-      ctx.signal?.removeEventListener("abort", abort)
+      hostSignal?.removeEventListener("abort", abort)
     }
     cleanups.add(cleanup)
     try {
       const result = await invoke(event, ctx, controller.signal)
-      if (controller.signal.aborted || ctx.signal?.aborted) return
+      if (controller.signal.aborted || hostSignal?.aborted) return
       const response = {}
       if (result.context) response.entries = [...event.entries, { type: "custom_message", customType: "rulecast", content: result.context, display: false }]
       if (result.continue === true && (result.context || event.context.canContinue)) response.continue = true
