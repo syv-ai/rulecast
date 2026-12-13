@@ -570,6 +570,7 @@ export interface AdapterInstall {
     at?: "checkout" | "launch" | "user"
     userDir?: { env: string; fallback: string }
     filesPrefix?: string
+    files?: AdapterInstall["files"]
     referenceMode?: "command" | "value"
   }[]
   /** The command every hook entry runs, unless `commandFor` says otherwise for a scope. */

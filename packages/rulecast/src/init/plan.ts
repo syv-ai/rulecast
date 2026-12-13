@@ -123,7 +123,9 @@ async function planAgent(choice: AgentChoice, context: PlanContext): Promise<Pla
   if (install === null) return []
   // Where the agent reads the personal file for sessions here (install's scopeRoot): maybe above.
   const target = resolveInstallTarget(
-    choice.scope === "personal" ? (context.personalDirOf?.(choice.adapter) ?? context.dir) : context.dir,
+    choice.scope === "personal" && !install.scopes.some((entry) => entry.scope === choice.scope && entry.at === "user")
+      ? (context.personalDirOf?.(choice.adapter) ?? context.dir)
+      : context.dir,
     choice.adapter,
     choice.scope,
     context.env,
@@ -229,7 +231,9 @@ function realOr(dir: string): string {
   try {
     return realpathSync(dir)
   } catch {
-    return path.resolve(dir)
+    const absolute = path.resolve(dir)
+    const parent = path.dirname(absolute)
+    return parent === absolute ? absolute : path.join(realOr(parent), path.basename(absolute))
   }
 }
 
