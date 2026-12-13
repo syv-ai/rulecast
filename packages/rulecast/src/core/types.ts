@@ -614,7 +614,11 @@ export interface Adapter {
   restoredFiles: number
   /** null: not an input this adapter handles. */
   parse(input: unknown, env?: NodeJS.ProcessEnv): AdapterInput | null | Promise<AdapterInput | null>
-  format(delivery: Delivery, event: Event, options: { maxMatchesPerRule: number }): { stdout: string; exitCode: number }
+  format(
+    delivery: Delivery,
+    event: Event,
+    options: { maxMatchesPerRule: number },
+  ): { stdout: string; exitCode: number; modelText?: string }
   /** null: the agent has no hooks to install. */
   install: AdapterInstall | null
 }

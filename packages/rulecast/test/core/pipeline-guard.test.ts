@@ -1,8 +1,8 @@
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
-
 import { codexAdapter } from "../../src/adapters/codex/adapter"
+import { piAdapter } from "../../src/adapters/pi/adapter"
 import type { Event, WriteIntent } from "../../src/core/types"
 import { localConfig } from "../helpers/config"
 import { createRepo } from "../helpers/git"
@@ -306,5 +306,60 @@ describe("pipeline: reconstructed batch guards", () => {
     const root = await createRepo({ ...files, [SERVICE]: "raise HTTPException(500)\nold\n" })
     const event = await parse(root, [`*** Update File: ${SERVICE}`, "@@", " raise HTTPException(500)", "-old", "+safe"])
     expect((await run(root, event)).findings).toEqual([])
+  })
+})
+
+describe("Pi prewrite edit calls", () => {
+  test("refuses the whole edits array before any mutation, retaining the existing refusal cap", async () => {
+    const before = "def get(x):\n    return x\n"
+    const root = await createRepo({ ...files, [SERVICE]: before })
+    const parsed = await piAdapter.parse({
+      event: "tool_call",
+      cwd: root,
+      sessionId: "pi-batch",
+      toolName: "edit",
+      input: {
+        path: SERVICE,
+        edits: [
+          { oldText: "def get(x)", newText: "def get(y)" },
+          { oldText: "return x", newText: "raise HTTPException(404)" },
+        ],
+      },
+    })
+    expect(parsed?.event?.kind).toBe("guard")
+    const event = { ...parsed!.event!, files: [SERVICE] }
+    const delivery = await run(root, event)
+    expect(JSON.parse(piAdapter.format(delivery, event, { maxMatchesPerRule: 5 }).stdout)).toMatchObject({
+      block: true,
+    })
+    expect(await readFile(path.join(root, SERVICE), "utf8")).toBe(before)
+    expect((await run(root, event)).findings).toEqual([])
+  })
+
+  test("stale reconstructed snapshots fail open instead of refusing a different file version", async () => {
+    const root = await createRepo(files)
+    const parsed = await piAdapter.parse({
+      event: "tool_call",
+      cwd: root,
+      sessionId: "pi-stale",
+      toolName: "edit",
+      input: { path: SERVICE, edits: [{ oldText: "return x", newText: "raise HTTPException(404)" }] },
+    })
+    expect(parsed?.event?.kind).toBe("guard")
+    await writeFile(path.join(root, SERVICE), "def get(x):\n    return x + 1\n")
+    expect((await run(root, { ...parsed!.event!, files: [SERVICE] })).findings).toEqual([])
+  })
+
+  test("fuzzy rewritten context is not inserted evidence", async () => {
+    const root = await createRepo({ ...files, [SERVICE]: "raise HTTPException(404) # ‘old’  \n" })
+    const parsed = await piAdapter.parse({
+      event: "tool_call",
+      cwd: root,
+      sessionId: "pi-context",
+      toolName: "edit",
+      input: { path: SERVICE, edits: [{ oldText: "'old'", newText: "'new'" }] },
+    })
+    expect(parsed?.event?.kind).toBe("guard")
+    expect((await run(root, { ...parsed!.event!, files: [SERVICE] })).findings).toEqual([])
   })
 })

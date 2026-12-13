@@ -1,10 +1,14 @@
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { piAdapter } from "../../../src/adapters/pi/adapter"
 import { installHooks } from "../../../src/commands/install"
+import { localConfig } from "../../helpers/config"
+import { createRepo } from "../../helpers/git"
+import { testEnv } from "../../helpers/home"
 
 type Payload = Record<string, unknown>
 type Handler = (event: Payload, ctx: object) => Promise<Payload | undefined>
@@ -14,8 +18,8 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-async function extensionFixture() {
-  const root = await mkdtemp(path.join(tmpdir(), "rulecast-pi-"))
+async function extensionFixture(existingRoot?: string) {
+  const root = existingRoot ?? (await mkdtemp(path.join(tmpdir(), "rulecast-pi-")))
   roots.push(root)
   await mkdir(path.join(root, ".pi"))
   await installHooks(root, piAdapter, "shared", 10000)
@@ -46,14 +50,20 @@ process.stdin.on("end", () => {
 `,
   )
   await chmod(executable, 0o755)
-  const handlers = new Map<string, Handler>()
+  const handlers = new Map<string, Set<Handler>>()
   const messages: Payload[] = []
   const warnings: string[] = []
   const module = await import(pathToFileURL(file).href)
-  module.default({
-    on: (name: string, handler: Handler) => handlers.set(name, handler),
+  const pi = {
+    on: (name: string, handler: Handler) => {
+      const registered = handlers.get(name) ?? new Set<Handler>()
+      registered.add(handler)
+      handlers.set(name, registered)
+      return () => registered.delete(handler)
+    },
     sendMessage: (message: Payload) => messages.push(message),
-  })
+  }
+  module.default(pi)
   const controller = new AbortController()
   const terminalHandlers = new Set<(data: string) => unknown>()
   const abort = vi.fn()
@@ -82,10 +92,17 @@ process.stdin.on("end", () => {
     streaming: () => {
       ctx.signal = controller.signal
     },
-    emit: (name: string, event: Payload = {}) => {
-      const handler = handlers.get(name)
-      if (!handler) throw new Error(`Missing handler: ${name}`)
-      return handler({ ...event, type: name }, ctx)
+    reload: () => module.default(pi),
+    headless: () => {
+      ctx.hasUI = false
+    },
+    listenerCount: () => terminalHandlers.size,
+    emit: async (name: string, event: Payload = {}) => {
+      const registered = handlers.get(name)
+      if (!registered) throw new Error(`Missing handler: ${name}`)
+      let result: Payload | undefined
+      for (const handler of registered) result = (await handler({ ...event, type: name }, ctx)) ?? result
+      return result
     },
     reply: (value: string) => writeFile(response, value),
     events: async () =>
@@ -99,16 +116,95 @@ process.stdin.on("end", () => {
 describe("installed Pi extension", () => {
   it("runs fresh hook processes with native lifecycle payloads and ignores injected prompts", async () => {
     const fixture = await extensionFixture()
-    await fixture.emit("session_start")
+    await fixture.emit("session_start", { reason: "resume" })
     await fixture.emit("input", { source: "extension", text: "generated continuation" })
     await fixture.emit("input", { source: "interactive", text: "user request" })
     await fixture.emit("session_compact")
     const events = await fixture.events()
     expect(events.map((event) => event.event)).toEqual(["session_start", "input", "session_compact"])
+    expect(events[0].reason).toBe("resume")
     expect(events.every((event) => event.cwd === fixture.root && event.sessionId === "test-session")).toBe(true)
     expect(fixture.messages).toHaveLength(3)
     expect(fixture.messages.every((message) => message.content === "Check the convention")).toBe(true)
     expect(fixture.warnings).toHaveLength(3)
+  })
+
+  it("denies the entire native edit call before the host mutates any region", async () => {
+    const before = "first\nsecond\n"
+    const root = await createRepo({
+      ".rulecast-config.yaml": localConfig([
+        {
+          id: "no-forbidden",
+          name: "No forbidden text",
+          files: "^source\\.ts$",
+          detect: { regex: { pattern: "forbidden" } },
+          refuse_write: true,
+          message: "Forbidden insertion.",
+        },
+      ]),
+      "source.ts": before,
+    })
+    const fixture = await extensionFixture(root)
+    const tsx = createRequire(import.meta.url).resolve("tsx/cli")
+    const cli = path.resolve("src/cli.ts")
+    await writeFile(
+      fixture.executable,
+      `#!${process.execPath}
+const { spawn } = require("node:child_process");
+const child = spawn(process.execPath, ${JSON.stringify([tsx, cli])}.concat(process.argv.slice(2)), {
+  stdio: "inherit", env: { ...process.env, ...${JSON.stringify(testEnv)} }
+});
+child.on("exit", code => process.exit(code ?? 1));
+`,
+    )
+    const result = await fixture.emit("tool_call", {
+      toolName: "edit",
+      toolCallId: "batch",
+      input: {
+        path: "source.ts",
+        edits: [
+          { oldText: "first", newText: "safe" },
+          { oldText: "second", newText: "forbidden" },
+        ],
+      },
+    })
+    if (!result?.block) await writeFile(path.join(root, "source.ts"), "safe\nforbidden\n")
+    expect(result).toMatchObject({ block: true })
+    expect(result?.reason).toContain("Forbidden insertion.")
+    expect(await readFile(path.join(root, "source.ts"), "utf8")).toBe(before)
+    expect(fixture.warnings).toEqual([])
+  })
+
+  it("fails open visibly on invalid block responses and never calls hooks for reads before execution", async () => {
+    const fixture = await extensionFixture()
+    const event = { toolName: "write", input: { path: "file", content: "text" } }
+    for (const reply of ['{"block":"true","reason":"no"}', '{"block":true}', '{"block":true,"reason":4}']) {
+      await fixture.reply(reply)
+      expect(await fixture.emit("tool_call", event)).toBeUndefined()
+    }
+    expect(fixture.warnings).toHaveLength(3)
+    await fixture.emit("tool_call", { toolName: "read", input: { path: "file" } })
+    expect(await fixture.events()).toHaveLength(3)
+  })
+
+  it("continues completed print/RPC runs without a UI and reloads handlers without duplicates", async () => {
+    const fixture = await extensionFixture()
+    fixture.headless()
+    await fixture.reply('{"context":"Resolve the finding","continue":true}')
+    fixture.reload()
+    fixture.reload()
+    for (const reason of ["startup", "resume", "new", "fork", "reload"]) {
+      await fixture.emit("session_start", { reason })
+    }
+    const result = await fixture.emit("agent_before_settle", {
+      outcome: "completed",
+      entries: [],
+      context: { canContinue: false },
+    })
+    expect(result).toMatchObject({ continue: true, entries: [{ content: "Resolve the finding" }] })
+    expect(await fixture.events()).toHaveLength(6)
+    expect(fixture.messages).toHaveLength(5)
+    expect(fixture.listenerCount()).toBe(0)
   })
 
   it("appends context without losing tool images, details, structured output or failure state", async () => {
@@ -212,6 +308,37 @@ setInterval(() => {}, 1000);
       fixture.terminalInput("\u001b")
       await pending
     }
+  })
+
+  it.each(["session_start", "session_shutdown"])("disposes pending settlement on %s", async (name) => {
+    const fixture = await extensionFixture()
+    const ready = path.join(fixture.root, "ready")
+    await writeFile(
+      fixture.executable,
+      `#!${process.execPath}
+require("node:fs").writeFileSync(${JSON.stringify(ready)}, "ready");
+setInterval(() => {}, 1000);
+`,
+    )
+    const pending = fixture.emit("agent_before_settle", {
+      outcome: "completed",
+      entries: [],
+      context: { canContinue: true },
+    })
+    await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe("ready"))
+    expect(fixture.listenerCount()).toBe(1)
+    await fixture.reply("{}")
+    await writeFile(
+      fixture.executable,
+      `#!${process.execPath}
+process.stdout.write("{}");
+`,
+    )
+    await fixture.emit(name, { reason: "reload" })
+    expect(await pending).toBeUndefined()
+    expect(fixture.listenerCount()).toBe(0)
+    expect(fixture.messages).toEqual([])
+    expect(fixture.warnings).toEqual([])
   })
 
   it("also cancels an available host signal and removes settlement listeners after success", async () => {
