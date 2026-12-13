@@ -792,30 +792,40 @@ describe("rulecast init", () => {
   })
 })
 
-test.each(["codex"])("init rejects %s personal scope before writing config or hooks", async (agent) => {
+test("init personal collision rejects all selected agents before catalog loading or writes", async () => {
   const root = await createRepo({ "AGENTS.md": "# Shared instructions" })
-  const result = await init(
+  const home = await createProject({ ".codex/hooks/rulecast.sh": "foreign script" })
+  const personalEnv = {
+    ...env,
+    HOME: home,
+    PI_CODING_AGENT_DIR: path.join(home, ".pi/agent"),
+    CODEX_HOME: path.join(home, ".codex"),
+  }
+  const result = await runCli(
     root,
-    "--agent",
-    "claude-code",
-    "--agent",
-    agent,
-    "--scope",
-    "personal",
-    "--catalog",
-    "missing-rule",
+    ["init", "--agent", "claude-code", "--agent", "codex", "--scope", "personal", "--catalog", "missing-rule"],
+    "",
+    personalEnv,
   )
   expect(result.code).toBe(2)
-  expect(result.stderr).toContain(`${agent} has no personal settings`)
+  expect(result.stderr).toContain("protected file collision")
   for (const file of [CONFIG_FILE, ".claude", ".pi", ".codex"]) expect(existsSync(path.join(root, file))).toBe(false)
 })
 
-test("detected native agents with default personal scope do not partially initialize Claude", async () => {
+test("detected native agents initialize personal hooks without changing project Codex settings", async () => {
   const root = await createRepo({ "CLAUDE.md": "# Claude", ".codex/hooks.json": '{"hooks":{}}' })
-  const result = await init(root, "--scope", "personal")
-  expect(result.code).toBe(2)
-  expect(existsSync(path.join(root, CONFIG_FILE))).toBe(false)
-  expect(existsSync(path.join(root, ".claude"))).toBe(false)
+  const home = await createProject({})
+  const personalEnv = {
+    ...env,
+    HOME: home,
+    PI_CODING_AGENT_DIR: path.join(home, ".pi/agent"),
+    CODEX_HOME: path.join(home, ".codex"),
+  }
+  const result = await runCli(root, ["init", "--scope", "personal"], "", personalEnv)
+  expect(result.code, result.stderr).toBe(0)
+  expect(existsSync(path.join(root, CONFIG_FILE))).toBe(true)
+  expect(existsSync(path.join(root, ".claude/settings.local.json"))).toBe(true)
+  expect(existsSync(path.join(home, ".codex/hooks.json"))).toBe(true)
   expect(JSON.parse(await read(root, ".codex/hooks.json"))).toEqual({ hooks: {} })
 })
 

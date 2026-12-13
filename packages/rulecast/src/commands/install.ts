@@ -23,7 +23,7 @@ import {
   resolveInstallTarget,
   ScopeError,
 } from "../core/hook-plan"
-import { planOwnedFiles, removableOwnedFiles } from "../core/owned-files"
+import { removableOwnedFiles } from "../core/owned-files"
 import { configRootsAbove, configRootsBelow, displayPath } from "../core/projects"
 import { cachedRepo, ensureRepo } from "../core/repos/fetch"
 import { repoLabel } from "../core/repos/layout"
@@ -301,8 +301,14 @@ export function nativeHookSource(dir: string, adapter: Adapter): string {
   return main === null ? dir : path.resolve(main, path.relative(checkout.top, realpathOr(dir)))
 }
 
-export function requireInstallLocation(adapters: readonly Adapter[], dir: string): void {
+export function requireInstallLocation(
+  adapters: readonly Adapter[],
+  dir: string,
+  scope: InstallScope = "shared",
+): void {
   for (const adapter of adapters) {
+    if (scope === "personal" && installOf(adapter).scopes.some((entry) => entry.scope === scope && entry.at === "user"))
+      continue
     const source = nativeHookSource(dir, adapter)
     if (source !== dir) {
       throw new UsageError(
@@ -339,10 +345,10 @@ function linkedWorktreeTops(top: string): string[] {
 }
 
 /** The settings file of `scope` that sessions started in `dir` read, as an absolute real path. */
-function scopeFile(dir: string, adapter: Adapter, scope: InstallScope): string | null {
+function scopeFile(dir: string, adapter: Adapter, scope: InstallScope, env: Env = process.env): string | null {
   const entry = installOf(adapter).scopes.find((each) => each.scope === scope)
   if (!entry) return null
-  const target = resolveInstallTarget(scopeRoot(dir, adapter, scope), adapter, scope)
+  const target = resolveInstallTarget(dir, adapter, scope, env)
   return path.join(realpathOr(target.root), installOf(target.adapter).scopes.find((each) => each.scope === scope)!.file)
 }
 
@@ -403,16 +409,37 @@ function personalReaders(dir: string): string {
  * the agent reads for it, with a command the shared file does not also run (Claude Code merges
  * identical ones). The two files as `dir` names them, or null.
  */
-export async function hooksTwice(dir: string, adapter: Adapter): Promise<{ shared: string; personal: string } | null> {
-  if (installOf(adapter).scopes.some((each) => each.at === "user")) return null
+export async function hooksTwice(
+  dir: string,
+  adapter: Adapter,
+  env: Env = process.env,
+): Promise<{ shared: string; personal: string } | null> {
+  if (adapter.name === "pi") return null
   const shared = installOf(adapter).scopes.find((each) => each.scope === "shared")
-  const personal = scopeFile(dir, adapter, "personal")
+  const personal = scopeFile(dir, adapter, "personal", env)
   if (shared === undefined || personal === null) return null
-  const sharedFile = path.join(realpathOr(dir), shared.file)
-  if (personal === sharedFile) return null
-  const commands = await hookCommands(sharedFile, adapter)
-  if (commands.length === 0 || !(await runsBeside(personal, commands, adapter))) return null
-  return { shared: shared.file, personal: fromDir(dir, personal) }
+  const sources = [dir]
+  if (adapter.name === "codex") {
+    const top = checkoutOf(dir)?.top
+    for (let at = realpathOr(dir); top && at !== top && path.dirname(at) !== at; ) {
+      at = path.dirname(at)
+      sources.push(at)
+    }
+  }
+  for (const source of sources) {
+    const sharedFile = scopeFile(nativeHookSource(source, adapter), adapter, "shared", env)!
+    if (personal === sharedFile) continue
+    const commands = await hookCommands(sharedFile, adapter)
+    if (commands.length === 0) continue
+    if (
+      adapter.name === "codex"
+        ? !(await holdsHooks(personal, adapter))
+        : !(await runsBeside(personal, commands, adapter))
+    )
+      continue
+    return { shared: fromDir(dir, sharedFile), personal: fromDir(dir, personal) }
+  }
+  return null
 }
 
 /** Why installing a scope would make sessions run rulecast twice, and the commands that would clear it. */
@@ -453,9 +480,44 @@ async function settingsDirsIn(top: string, file: string): Promise<string[]> {
  * every session in the checkout and its worktrees. Install never removes hooks from a file it was
  * not asked about, so the answer is a refusal, with the uninstall commands that clear it and where.
  */
-export async function scopeConflict(dir: string, adapter: Adapter, scope: InstallScope): Promise<ScopeConflict | null> {
+export async function scopeConflict(
+  dir: string,
+  adapter: Adapter,
+  scope: InstallScope,
+  env: Env = process.env,
+): Promise<ScopeConflict | null> {
   const install = installOf(adapter)
-  if (install.scopes.some((each) => each.at === "user")) return null
+  if (adapter.name === "pi") return null
+  if (adapter.name === "codex") {
+    const personal = scopeFile(dir, adapter, "personal", env)
+    if (personal === null) return null
+    const checkout = checkoutOf(dir)
+    const top = checkout?.top ?? dir
+    const starts = new Set([dir, top, ...(await settingsDirsIn(top, ".codex/hooks.json"))])
+    for (let at = realpathOr(dir); ; at = path.dirname(at)) {
+      starts.add(at)
+      if (at === realpathOr(top) || path.dirname(at) === at) break
+    }
+    const shared = [
+      ...new Set([...starts].map((at) => scopeFile(nativeHookSource(at, adapter), adapter, "shared", env)!)),
+    ]
+    const found: string[] = []
+    if (scope === "shared") {
+      if (await holdsHooks(personal, adapter)) found.push(personal)
+    } else {
+      for (const file of shared) if (await holdsHooks(file, adapter)) found.push(file)
+    }
+    if (found.length === 0) return null
+    const other = scope === "shared" ? "personal" : "shared"
+    const clear = found.map(
+      (file) =>
+        `rulecast uninstall --agent codex --scope ${other} ${other === "personal" ? "here" : runIn(dir, path.dirname(path.dirname(file)))}`,
+    )
+    return {
+      reason: `Known Codex shared/personal hooks would run rulecast twice: ${found.join(", ")}. Remove the other scope first: ${clear.join("; ")}. User-wide inventory cannot discover hooks in all other projects.`,
+      clear,
+    }
+  }
   const shared = install.scopes.find((each) => each.scope === "shared")
   const personal = install.scopes.find((each) => each.scope === "personal")
   if (shared === undefined || personal === undefined) return null
@@ -491,6 +553,14 @@ export async function scopeConflict(dir: string, adapter: Adapter, scope: Instal
   }
 }
 
+export async function preflightInstall(root: string, adapter: Adapter, scope: InstallScope, env: Env): Promise<void> {
+  requireInstallLocation([adapter], root, scope)
+  const conflict = await scopeConflict(root, adapter, scope, env)
+  if (conflict !== null) throw new Error(conflict.reason)
+  const target = resolveInstallTarget(root, adapter, scope, env)
+  await planHooks(reader(target.root), target.adapter, scope, 0, { dir: target.root, only: scope })
+}
+
 /**
  * Adds the adapter's hooks to its settings file for `scope`, and writes the files they need: the
  * shared file in `root`, or the personal file at the checkout's top (scopeRoot). Only that file
@@ -507,8 +577,8 @@ export async function installHooks(
   env: Env = process.env,
 ): Promise<InstallResult> {
   requireScopes([adapter], scope)
-  requireInstallLocation([adapter], root)
-  const conflict = await scopeConflict(root, adapter, scope)
+  requireInstallLocation([adapter], root, scope)
+  const conflict = await scopeConflict(root, adapter, scope, env)
   if (conflict !== null) throw new Error(conflict.reason)
   const target = resolveInstallTarget(root, adapter, scope, env)
   const at = target.root
@@ -631,9 +701,9 @@ export async function uninstallHooks(
  * The personal file sessions in `dir` read, when it is not in `dir` and holds the adapter's hooks:
  * what `uninstall --scope personal` here would not touch, said with where to run it instead.
  */
-export async function personalElsewhere(dir: string, adapter: Adapter): Promise<string | null> {
+export async function personalElsewhere(dir: string, adapter: Adapter, env: Env = process.env): Promise<string | null> {
   if (installOf(adapter).scopes.some((entry) => entry.at === "user")) return null
-  const file = scopeFile(dir, adapter, "personal")
+  const file = scopeFile(dir, adapter, "personal", env)
   if (file === null || path.dirname(path.dirname(file)) === realpathOr(dir)) return null
   if (!(await holdsHooks(file, adapter))) return null
   return `the personal hooks sessions here run are in ${fromDir(dir, file)}: run rulecast uninstall --scope personal ${runIn(dir, path.dirname(path.dirname(file)))}`
@@ -810,11 +880,8 @@ export async function installCommand(args: string[], registry: DetectorRegistry,
   const dir = settingsDir(io.cwd)
   const adapters = selectAdapters(values.agent, dir)
   requireScopes(adapters, scope)
-  requireInstallLocation(adapters, dir)
-  for (const adapter of adapters) {
-    const target = resolveInstallTarget(dir, adapter, scope, io.env)
-    await planOwnedFiles(reader(target.root), installOf(target.adapter))
-  }
+  requireInstallLocation(adapters, dir, scope)
+  for (const adapter of adapters) await preflightInstall(dir, adapter, scope, io.env)
   const { roots, configs, verifyMs } = await hookConfigs(dir, "install")
   if (roots.length === 0) {
     throw new Error(`no ${CONFIG_FILE} in ${io.cwd}, its parents or below it (run rulecast init)`)
@@ -826,8 +893,13 @@ export async function installCommand(args: string[], registry: DetectorRegistry,
   const fetched = await fetchHookRepos(configs, io)
   const guard = (await refuseWriteRoots(roots, registry, cacheHome(io.env))).length > 0
   for (const adapter of adapters) {
-    if (scope === "personal" && installOf(adapter).scopes.some((each) => each.at === "user"))
+    if (scope === "personal" && installOf(adapter).scopes.some((each) => each.at === "user")) {
       io.stdout(`${adapter.label} personal installation is user-wide, for sessions in every project.\n`)
+      if (adapter.name === "codex")
+        io.stdout(
+          "Workflow skills remain project-scoped. Known project conflicts are checked; user-wide inventory cannot discover hooks in all other projects.\n",
+        )
+    }
     printInstall(io, adapter, await installHooks(dir, adapter, scope, verifyMs, guard, io.env))
   }
   // A config whose repos are missing here would have its rules disabled.

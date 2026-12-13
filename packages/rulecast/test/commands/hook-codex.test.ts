@@ -52,7 +52,6 @@ describe("rulecast native Codex hooks", () => {
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
       hooks: { Stop: [{ hooks: [{ type: "command", command: "notify-user" }] }] },
     })
-    expect((await runCli(root, ["install", ...args, "--scope", "personal"])).code).not.toBe(0)
   })
 
   test("patch findings include cited docs, Stop blocks natively, and only a new prompt renews the attended gate", async () => {

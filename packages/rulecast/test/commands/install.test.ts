@@ -705,14 +705,21 @@ describe("native agent shared installation", () => {
   test.each([
     ["--agent", "claude-code", "--agent", "codex"],
     ["--agent", "codex"],
-  ])("unsupported personal scope preflights every agent: %j", async (...args: string[]) => {
+  ])("personal script collision preflights every agent before fetching: %j", async (...args: string[]) => {
     const url = await createRuleRepo([{ tag: "v1.0.0", files: { ".rulecast-rules.yaml": "[]\n" } }])
     const root = await createProject({
       ".rulecast-config.yaml": repoConfig(url),
       ".pi/settings.json": '{"extensions":["./foreign.ts"]}',
       "CLAUDE.md": "# Claude",
     })
-    const result = await runCli(root, ["install", "--scope", "personal", ...args])
+    const home = await createProject({ ".codex/hooks/rulecast.sh": "foreign script" })
+    const env = {
+      ...testEnv,
+      HOME: home,
+      PI_CODING_AGENT_DIR: path.join(home, ".pi/agent"),
+      CODEX_HOME: path.join(home, ".codex"),
+    }
+    const result = await runCli(root, ["install", "--scope", "personal", ...args], "", env)
     expect(result.code).toBe(2)
     expect(existsSync(repoDir(TEST_HOME, url, "v1.0.0"))).toBe(false)
     expect(existsSync(path.join(root, ".claude"))).toBe(false)

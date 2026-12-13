@@ -2,7 +2,14 @@ import { renderAgentText, repeatedLine } from "../../core/delivery/render-agent"
 import { disabledText } from "../../core/disabled"
 import type { Adapter } from "../../core/types"
 import { CODEX_WORKFLOW_FILES } from "../../core/workflow-assets"
-import { HOOK_COMMAND, HOOK_SCRIPT, HOOK_SCRIPT_FILE } from "./hook-script"
+import {
+  HOOK_COMMAND,
+  HOOK_SCRIPT,
+  HOOK_SCRIPT_FILE,
+  PERSONAL_HOOK_SCRIPT,
+  personalCommand,
+  personalCommandDir,
+} from "./hook-script"
 import { parseCodexGuard } from "./parse"
 import { mergeHooks, removeHooks } from "./settings"
 
@@ -76,7 +83,19 @@ export const codexAdapter: Adapter = {
     projectDiscovery: "ancestors",
     activationNotice:
       "Codex hooks are configured, not verified as enabled. Open /hooks in Codex to review and trust them.",
-    scopes: [{ scope: "shared", file: ".codex/hooks.json" }],
+    scopes: [
+      { scope: "shared", file: ".codex/hooks.json" },
+      {
+        scope: "personal",
+        file: ".codex/hooks.json",
+        at: "user",
+        userDir: { env: "CODEX_HOME", fallback: ".codex" },
+        filesPrefix: ".codex/",
+        files: [{ file: HOOK_SCRIPT_FILE, content: PERSONAL_HOOK_SCRIPT, protected: true }],
+      },
+    ],
+    commandFor: (scope, dir) => (scope === "personal" ? personalCommand(dir) : HOOK_COMMAND),
+    dirOf: personalCommandDir,
     command: HOOK_COMMAND,
     files: [{ file: HOOK_SCRIPT_FILE, content: HOOK_SCRIPT }, ...CODEX_WORKFLOW_FILES],
     ownershipFile: ".codex/rulecast-owned-files.json",
