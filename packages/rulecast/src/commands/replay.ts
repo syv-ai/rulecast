@@ -5,6 +5,7 @@ import { parseArgs } from "node:util"
 
 import { claudeConfigDir, listSessions, projectTranscriptDirs, readSession } from "../adapters/claude-code/transcript"
 import { codexSessionsDir, listCodexSessions, readCodexSession } from "../adapters/codex/transcript"
+import { listPiSessions, piSessionsDir, readPiSession } from "../adapters/pi/transcript"
 import { compile, diagnosticText } from "../core/compile/project"
 import { CONFIG_FILE } from "../core/config/load"
 import { createReferenceResolver } from "../core/delivery/resolve"
@@ -17,12 +18,13 @@ import type { CliIo } from "./main"
 import { hasProject } from "./project"
 import { UsageError } from "./usage"
 
-const ADAPTERS = ["claude-code", "codex"]
+const ADAPTERS = ["claude-code", "codex", "pi"]
 const DEFAULT_SESSIONS = 20
 
 interface ReplayArgs {
   adapter: string
   sessions: number
+  sessionDir?: string
   rules: string[]
   llm: boolean
   yes: boolean
@@ -35,6 +37,7 @@ function parseReplayArgs(args: string[]): ReplayArgs {
     allowPositionals: true,
     options: {
       sessions: { type: "string" },
+      "session-dir": { type: "string" },
       rule: { type: "string", multiple: true },
       llm: { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
@@ -45,15 +48,24 @@ function parseReplayArgs(args: string[]): ReplayArgs {
   if (adapter === undefined) throw new UsageError(`name the agent whose sessions to replay: ${ADAPTERS.join(", ")}`)
   if (!ADAPTERS.includes(adapter)) throw new UsageError(`no replay for "${adapter}" (use ${ADAPTERS.join(", ")})`)
   if (rest.length > 0) throw new UsageError(`unexpected arguments: ${rest.join(" ")}`)
+  if (values["session-dir"] !== undefined && adapter !== "pi") throw new UsageError("--session-dir needs pi")
   if (values.format !== "terminal" && values.format !== "json") {
     throw new UsageError(`unknown format "${values.format}" (use terminal or json)`)
   }
   if (values.yes && !values.llm) throw new UsageError("--yes needs --llm")
   const sessions = values.sessions === undefined ? DEFAULT_SESSIONS : Number(values.sessions)
-  if (!Number.isInteger(sessions) || sessions < 1) {
+  if (!Number.isSafeInteger(sessions) || sessions < 1) {
     throw new UsageError(`--sessions takes a number of sessions, not "${values.sessions}"`)
   }
-  return { adapter, sessions, rules: values.rule ?? [], llm: values.llm, yes: values.yes, format: values.format }
+  return {
+    adapter,
+    sessions,
+    sessionDir: values["session-dir"],
+    rules: values.rule ?? [],
+    llm: values.llm,
+    yes: values.yes,
+    format: values.format,
+  }
 }
 
 /** What `rulecast replay --format json` prints (agents/reference/stats.md). */
@@ -105,7 +117,9 @@ function terminal(result: ReplayResult, adapter: string): string {
   out.push(
     adapter === "codex"
       ? "Recorded successful apply_patch edits, including supported shell-invoked patches, can be judged when their prior content is known. Other shell edits cannot be reconstructed."
-      : "Edits made through Bash are not in a transcript, so they are not judged.",
+      : adapter === "pi"
+        ? "Recorded successful native write/edit calls on the active session branch are judged only when their prior content is known. Shell edits and incomplete reads cannot be reconstructed."
+        : "Edits made through Bash are not in a transcript, so they are not judged.",
     "",
   )
   return `${out.join("\n").trimEnd()}\n`
@@ -117,7 +131,7 @@ export async function replayCommand(
   registry: DetectorRegistry,
   io: CliIo,
 ): Promise<number> {
-  const { adapter, sessions: limit, rules, llm, yes, format } = parseReplayArgs(args)
+  const { adapter, sessions: limit, sessionDir, rules, llm, yes, format } = parseReplayArgs(args)
   if (!hasProject(root)) throw new Error(`no ${CONFIG_FILE} in ${io.cwd} or its parents`)
   const project = await compile({ root, registry, repos: fetchingRepos(cacheHome(io.env)) })
   const fatal = project.diagnostics.find((diagnostic) => diagnostic.fatal === true)
@@ -136,6 +150,11 @@ export async function replayCommand(
   if (adapter === "codex") {
     for (const entry of await listCodexSessions(codexSessionsDir(io.env), root, limit)) {
       sessions.push(await readCodexSession(entry, root))
+    }
+  }
+  if (adapter === "pi") {
+    for (const entry of await listPiSessions(await piSessionsDir(root, io.env, sessionDir), root, limit)) {
+      sessions.push(await readPiSession(entry, root))
     }
   }
   const metered = new Set(registry.kinds().filter((kind) => registry.get(kind)?.metered === true))
