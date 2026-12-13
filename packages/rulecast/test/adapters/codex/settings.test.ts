@@ -19,6 +19,19 @@ describe("Codex hook installation transforms", () => {
     expect(install.remove(settings)).toEqual({ settings, removed: [] })
   })
 
+  test("subscribes every agent role and allows child verification the same deadline as Stop", () => {
+    const result = install.merge({}, install.command, 90500)
+    const hooks = (result.settings as { hooks: Record<string, { matcher?: string; hooks: { timeout: number }[] }[]> })
+      .hooks
+    const start = hooks.SubagentStart![0]!
+    const stop = hooks.SubagentStop![0]!
+    expect(start.matcher).toBeUndefined()
+    expect(stop.matcher).toBeUndefined()
+    expect(stop.hooks[0]!.timeout * 1000).toBeGreaterThan(90500)
+    expect(stop.hooks[0]!.timeout).toBe(hooks.Stop![0]!.hooks[0]!.timeout)
+    expect(install.remove(result.settings).settings).toEqual({})
+  })
+
   test("upgrades owned hooks without deleting foreign handlers in the same group", () => {
     const foreign = { type: "command", command: "notify-user" }
     const old = {
