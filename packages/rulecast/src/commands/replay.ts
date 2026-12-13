@@ -4,6 +4,7 @@ import path from "node:path"
 import { parseArgs } from "node:util"
 
 import { claudeConfigDir, listSessions, projectTranscriptDirs, readSession } from "../adapters/claude-code/transcript"
+import { codexSessionsDir, listCodexSessions, readCodexSession } from "../adapters/codex/transcript"
 import { compile, diagnosticText } from "../core/compile/project"
 import { CONFIG_FILE } from "../core/config/load"
 import { createReferenceResolver } from "../core/delivery/resolve"
@@ -16,10 +17,11 @@ import type { CliIo } from "./main"
 import { hasProject } from "./project"
 import { UsageError } from "./usage"
 
-const ADAPTERS = ["claude-code"]
+const ADAPTERS = ["claude-code", "codex"]
 const DEFAULT_SESSIONS = 20
 
 interface ReplayArgs {
+  adapter: string
   sessions: number
   rules: string[]
   llm: boolean
@@ -51,7 +53,7 @@ function parseReplayArgs(args: string[]): ReplayArgs {
   if (!Number.isInteger(sessions) || sessions < 1) {
     throw new UsageError(`--sessions takes a number of sessions, not "${values.sessions}"`)
   }
-  return { sessions, rules: values.rule ?? [], llm: values.llm, yes: values.yes, format: values.format }
+  return { adapter, sessions, rules: values.rule ?? [], llm: values.llm, yes: values.yes, format: values.format }
 }
 
 /** What `rulecast replay --format json` prints (agents/reference/stats.md). */
@@ -105,9 +107,9 @@ function terminal(result: ReplayResult): string {
 }
 
 /**
- * `rulecast replay claude-code [--sessions N] [--rule ID]... [--llm [--yes]] [--format terminal|json]`:
+ * `rulecast replay <claude-code|codex> [--sessions N] [--rule ID]... [--llm [--yes]] [--format terminal|json]`:
  * what the configured rules would have told the agent in its recent sessions in this project, judged
- * from Claude Code's transcripts (adapters/claude-code/transcript.ts, core/replay.ts). Reads local
+ * from the selected agent's transcripts (adapters/*/transcript.ts, core/replay.ts). Reads local
  * files only; an llm rule sends what it judges to the model it names, and runs only with --llm --yes.
  */
 export async function replayCommand(
@@ -116,7 +118,7 @@ export async function replayCommand(
   registry: DetectorRegistry,
   io: CliIo,
 ): Promise<number> {
-  const { sessions: limit, rules, llm, yes, format } = parseReplayArgs(args)
+  const { adapter, sessions: limit, rules, llm, yes, format } = parseReplayArgs(args)
   if (!hasProject(root)) throw new Error(`no ${CONFIG_FILE} in ${io.cwd} or its parents`)
   const project = await compile({ root, registry, repos: fetchingRepos(cacheHome(io.env)) })
   const fatal = project.diagnostics.find((diagnostic) => diagnostic.fatal === true)
@@ -124,8 +126,9 @@ export async function replayCommand(
   const known = new Set(project.rules.map((rule) => rule.id))
   for (const rule of rules) if (!known.has(rule)) throw new UsageError(`no rule "${rule}" (see rulecast validate)`)
 
-  const dirs = await projectTranscriptDirs(root, claudeConfigDir(io.env))
-  const sessions = await Promise.all((await listSessions(dirs, limit)).map((entry) => readSession(entry, root)))
+  const sessions = adapter === "claude-code"
+    ? await Promise.all((await listSessions(await projectTranscriptDirs(root, claudeConfigDir(io.env)), limit)).map((entry) => readSession(entry, root)))
+    : await Promise.all((await listCodexSessions(codexSessionsDir(io.env), root, limit)).map((entry) => readCodexSession(entry, root)))
   const metered = new Set(registry.kinds().filter((kind) => registry.get(kind)?.metered === true))
   const onlyRules = rules.length === 0 ? undefined : new Set(rules)
 

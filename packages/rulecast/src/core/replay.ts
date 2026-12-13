@@ -1,4 +1,4 @@
-import type { TranscriptEdit, TranscriptSession } from "../adapters/claude-code/transcript"
+import type { TranscriptEdit, TranscriptSession } from "./replay-types"
 import { computeChanges, isNew } from "./baseline/baseline"
 import { snapshotOf } from "./baseline/hash"
 import type { CompiledProject } from "./compile/project"
