@@ -1,4 +1,4 @@
-rulecast replay claude-code [--sessions N] [--rule ID]... [--llm [--yes]] [--format terminal|json]
+rulecast replay <claude-code|codex> [--sessions N] [--rule ID]... [--llm [--yes]] [--format terminal|json]
 
 What your rules would have told the agent in its recent sessions, from their transcripts
 
