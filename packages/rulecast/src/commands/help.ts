@@ -48,7 +48,7 @@ export const COMMANDS: CommandHelp[] = [
       ["--generated path,path", "Cover these generated paths with generated-code (--dry-run lists them)"],
       ["--vendored path,path", "Cover these vendored paths with vendored-code (--dry-run lists them)"],
       ["--llm-model <name>", "Allow llm rules, and run those that name no model on this one (e.g. haiku)"],
-      ["--llm-provider <name>", "claude-code (default), opencode, anthropic or openai-compatible"],
+      ["--llm-provider <name>", "claude-code (default), pi, opencode, anthropic or openai-compatible"],
       ["--conventions <path>", "The file or folder where new conventions are written"],
       ["--weekly-summary", "Keep 26 weeks of per-week counts for rulecast stats beside this config's findings log"],
       [

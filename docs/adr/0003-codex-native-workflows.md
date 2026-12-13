@@ -1,6 +1,6 @@
 # 0003: Codex guards, workflows and isolated judging
 
-- Status: Accepted
+- Status: Superseded by [ADR 0004](0004-pi-native-workflows-and-judging.md)
 - Date: 2026-12-13
 
 ## Context

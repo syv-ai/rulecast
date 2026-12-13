@@ -86,8 +86,24 @@ export function nativeWorkflowSkill(source: string, name: string, harness: "code
       /The developer asked for: \$ARGUMENTS/,
       "Use the convention supplied after $rulecast-add-rule in the developer's message. With no convention supplied, use what this session showed, as described below.",
     )
-  const annotated =
-    harness === "codex" ? pinned.replace(/^(---\r?\n[\s\S]*?\r?\n---\r?\n)/, `$1\n${providerNote}\n`) : pinned
+  const piProviderNote = [
+    "## Pi judging provider",
+    "",
+    "Only enable --llm-provider pi after developer approval. Choose an exact native",
+    "provider/model identifier for --llm-model; Claude aliases such as haiku are not",
+    "mapped to Pi models. Reuse native Pi authentication without reading credentials.",
+    "The judge requires the public Pi CLI >=1.10.0 and Node >=22.19.0. If pi is a",
+    "custom launcher, configure RULECAST_PI_CLI to the installed package public entry",
+    "dist/bundle/cli.js rather than loading launcher extensions. Extension-only",
+    "providers are unavailable with discovery disabled. If judging is unavailable,",
+    "keep deterministic rules and explain the limitation; never invent credentials",
+    "or silently substitute a provider. Nothing is written before developer approval.",
+    "",
+  ].join("\n")
+  const annotated = pinned.replace(
+    /^(---\r?\n[\s\S]*?\r?\n---\r?\n)/,
+    `$1\n${harness === "codex" ? providerNote : piProviderNote}\n`,
+  )
   const correction = /^when_to_use: '(.*)'\n/m.exec(annotated)
   if (correction === null) return annotated
   return annotated

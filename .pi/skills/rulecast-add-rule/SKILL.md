@@ -3,6 +3,19 @@ name: rulecast-add-rule
 description: "Turns one convention into a rulecast rule, with the developer approving every change. The convention is the one the developer names, or, with nothing named, the one the session just showed. Use when the developer asks to add a rulecast rule, to make rulecast catch something, or to stop a mistake from recurring. Also when, in a rulecast project with the developer there to answer, they correct you and the correction says how code here should always or never be written. Then do not start this skill. Finish the fix and end that reply with one line: Want me to add a rulecast rule for this? \"<the convention, in one sentence about the code>\". Offer once per convention per session, never again for that convention after a no, and at most once per reply. Do not offer for a change of mind about this task, a one-off bug, or a mistake a rulecast finding already caught. Start this skill only after a yes, passing that sentence."
 ---
 
+## Pi judging provider
+
+Only enable --llm-provider pi after developer approval. Choose an exact native
+provider/model identifier for --llm-model; Claude aliases such as haiku are not
+mapped to Pi models. Reuse native Pi authentication without reading credentials.
+The judge requires the public Pi CLI >=1.10.0 and Node >=22.19.0. If pi is a
+custom launcher, configure RULECAST_PI_CLI to the installed package public entry
+dist/bundle/cli.js rather than loading launcher extensions. Extension-only
+providers are unavailable with discovery disabled. If judging is unavailable,
+keep deterministic rules and explain the limitation; never invent credentials
+or silently substitute a provider. Nothing is written before developer approval.
+
+
 # Add a rulecast rule
 
 Turn one convention into a rulecast rule. The developer decides what the convention is, where it is written down, and whether the rule stays. Ask at each step below, and wait for the answer.

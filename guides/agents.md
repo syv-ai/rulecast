@@ -27,15 +27,21 @@ rulecast install --agent pi
 rulecast install --agent codex
 ```
 
-Choose the command for your agent. Both support project-shared scope only; personal
-scope is rejected before fetching repositories or writing files. `rulecast init
---agent pi` or `rulecast init --agent codex` creates the config and bridge together.
+Choose the command for your agent. Codex supports project-shared scope only. Pi
+also supports user-wide personal scope: `rulecast install --agent pi --scope
+personal` writes the native agent directory's settings and workflows, affecting
+all Pi sessions for that user. It honors `PI_CODING_AGENT_DIR`, otherwise
+`~/.pi/agent`; it does not create `settings.local.json`. `rulecast init --agent pi`
+or `rulecast init --agent codex` creates the config and bridge together.
 Without `--agent`, init and install select detected agents, falling back to Claude
 Code when none is detected. A shared `AGENTS.md` does not identify Codex.
 
 Pi uses `.pi/settings.json` and a generated `.pi/rulecast.ts` extension. Approve the
 project-local extension when Pi asks, then reload or restart Pi. Project settings
-are read in the launch directory. The bridge targets Pi 1.10.0. During turn-end
+are read in the launch directory. Project and personal installations coordinate
+so only one bridge handles each native event; CLI lookup follows the session's
+working directory, not the extension's installation directory. The bridge targets
+Pi 1.10.0. During turn-end
 verification, Escape cancels the hook child through Pi's interactive terminal-input
 listener without consuming the key or replacing shortcuts. Streaming abort signals
 are also honored when available, but Pi provides no streaming signal at settlement.
@@ -59,7 +65,9 @@ written. Any refused file blocks the whole call. Proposals are reconstructed in
 memory and checked against their original snapshots; ambiguous, stale or
 unreconstructable proposals are allowed and checked after writing. Shell commands
 are checked afterward, including failed commands; arbitrary shell writes cannot
-be refused beforehand. Pi remains post-write only in this increment.
+be refused beforehand. Pi guards native `write` and complete `edit` batches before
+mutation, including supported fuzzy edits and line-ending handling. It applies
+the same snapshot validation and conservative allow/postcheck policy.
 
 Codex installation includes `$rulecast-setup` and `$rulecast-add-rule` skills in
 `.agents/skills/`. The latter accepts an explicit convention or a correction from
@@ -84,24 +92,25 @@ as unknown; arbitrary shell edits are not replayed. LLM replay still requires
 This is not a claim of full parity. Issues [#51][codex-issue] and [#52][pi-issue]
 remain open for upstream gaps and live validation.
 
-| Capability | Claude Code | Codex |
-|---|---|---|
-| First-read guidance | Native Read | No general native read event |
-| First-edit guidance and cited findings | Native | Native post-write |
-| Protected writes | Write/Edit guards | Native patch batches only |
-| Successful and failed shell writes | Tree comparison | Tree comparison |
-| Bounded turn-end verification | Native | Stop/SubagentStop |
-| Baselines, classification and ignores | Shared core | Shared core |
-| Config changes and external sweeps | Shared core | Shared core |
-| Unattended mode and multi-config routing | Shared core | Shared core |
-| Startup, resume, clear and fork | Native | SessionStart |
-| Compaction | Native reset | SessionStart compact |
-| Subagent ownership and combined checks | Native | Thread-spawned agents |
-| Parallel and worktree state | Per-checkout | Per-checkout; install in main |
-| Setup and add-rule workflows | Plugin commands | Native skills |
-| Project/personal hook scope | Both | Project only |
-| Replay and statistics | Native transcripts | Native JSONL; unknowns reported |
-| Authenticated CLI-backed judging | Claude print mode | Blocked upstream |
+| Capability | Claude Code | Codex | Pi |
+|---|---|---|---|
+| First-read guidance | Read | No general read event | Read |
+| Edit findings and cited docs | Native | PostToolUse | tool_result |
+| Protected writes | Write/Edit | Patch batches | Write/edit batches |
+| Shell writes, including failures | Shared tree checks | Shared | Shared |
+| Bounded turn-end verification | Native | Stop/SubagentStop | Settlement |
+| Baselines, classification, ignores | Shared core | Shared | Shared |
+| Config changes and external sweeps | Shared core | Shared | Shared |
+| Unattended and multi-config routing | Shared core | Shared | Shared |
+| Startup, resume, clear, fork | Native | SessionStart | session_start |
+| Compaction | Reset | compact source | session_compact |
+| Reload and session replacement | Host lifecycle | Fresh processes | Native cleanup |
+| Subagent ownership/combined checks | Native | Thread-spawned | Upstream gap |
+| Parallel/worktree state | Per-checkout | Main hook source | Per-checkout |
+| Setup/add-rule | Plugin | Skills | Skills |
+| Project/personal scope | Both | Project | Both |
+| Replay and statistics | Transcripts | JSONL | JSONL trees |
+| Authenticated CLI judging | Print mode | Upstream gap | Isolated print |
 
 Codex thread-spawned children share the root session identity and carry native agent
 metadata. Hosted-worker tool hooks omit child metadata, so child-scoped ownership
@@ -116,10 +125,63 @@ a supported no-tools contract plus disabled hooks/plugins/MCP and instructions;
 `codex exec` alone does not provide that isolation. No separate API key workaround
 is substituted. See [ADR 0003](../docs/adr/0003-codex-native-workflows.md).
 
-Pi tracks native reads, but its remaining guards, native workflows, replay, personal
-scope and CLI-backed judging are handled in the separate Pi follow-up. Neither
-bridge silently invents missing native events. Native activation, interactive
-end-to-end behavior and hosted-worker ownership remain unverified.
+### Pi workflows and CLI-backed judging
+
+Pi discovers `/skill:rulecast-setup` and `/skill:rulecast-add-rule` from installed
+project or personal skills. They reuse the same developer approval, session
+correction, catalog, grounding and measurement workflow as Claude Code. Upgrades
+and removal use the same protected-file ownership rules as Codex.
+
+Enable model checks only after approving their cost and choosing an exact native
+model identifier, not a Claude alias such as `haiku`:
+
+```yaml
+llm:
+  provider: pi
+  model: your-provider/your-model
+```
+
+Replace the model with one available in your native Pi installation. Rulecast
+reuses native authentication and provider billing, including subscription-backed
+providers where configured. It never reads or copies credentials and does not
+require another API key or install Pi. Extension-only providers are unavailable
+because judging explicitly disables extensions.
+
+The judge requires the public Pi CLI at least 1.10.0 and Node at least 22.19.0.
+If `pi` on PATH is a custom launcher rather than the public package entry, set
+`RULECAST_PI_CLI` to that installed package's `dist/bundle/cli.js`. Wrappers fail
+closed: they could inject explicit extensions despite discovery-disable flags.
+
+Each invocation uses a disposable working directory, no tools, MCP, extensions,
+skills, prompt templates, themes, context documents or persistent session. It
+replaces the system prompt and clears appended system instructions. Native agent
+settings remain available for authentication/model access. `--offline` disables
+startup network operations, not the inference request. Only the settled final
+assistant text is parsed as findings; error, aborted and incomplete results fail
+visibly even when the CLI exits zero. Cancellation and verification deadlines
+terminate the child. Pre-commit still skips LLM rules unless `--llm` is requested.
+
+```sh
+rulecast replay pi --sessions 20
+rulecast replay pi --session-dir /path/to/sessions --format json
+```
+
+Pi replay reads plain JSONL version 2 or 3 and follows the last persisted leaf's
+ancestry, excluding abandoned branches. Forks are independent sessions, not
+subagents. Session storage comes from `--session-dir`, the native
+`PI_CODING_AGENT_SESSION_DIR`, project/global `sessionDir`, or the native encoded
+working-directory location. Only exact matching project sessions count toward the
+limit. Complete recorded reads seed baselines; unknown overwrites are not treated
+as new files. Shell edits and incomplete/failed tool calls are not reconstructed.
+
+Pi's public lifecycle does not establish general subagent ownership. Custom
+launcher extensions are not a portable substitute. RPC settlement cancellation
+retains the limitation above. Native discovery/isolation was checked using
+synthetic public-runtime fixtures without model calls; paid interactive and
+unattended enforcement sessions have not been run. Neither bridge silently invents
+missing events or claims complete parity. See [ADR 0004][pi-adr].
+
+[pi-adr]: ../docs/adr/0004-pi-native-workflows-and-judging.md
 
 Use `rulecast uninstall --agent pi` or `rulecast uninstall --agent codex` to remove
 Rulecast's bridge and unmodified owned workflow files.
