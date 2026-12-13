@@ -199,6 +199,7 @@ describe.skipIf(!enabled)("published Codex with installed Rulecast", () => {
           throw new Error(`${error}\n${output.stdout}\n${output.stderr}`, { cause: error })
         }
         expect(output.code, output.stderr + output.stdout).toBe(0)
+        expect(output.stderr).not.toContain("additionalContextLimit")
         expect(step, output.stderr + output.stdout).toBe(9)
         expect(output.stdout).toContain("NATIVE_CODEX_SETTLED")
         expect(await readFile(path.join(box.cwd, "write.ts"), "utf8")).toBe("first\n")

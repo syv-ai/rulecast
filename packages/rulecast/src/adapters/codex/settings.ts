@@ -60,7 +60,14 @@ export function mergeHooks(
     if (options.upgradeOnly && !existing) continue
     const group = {
       ...(matcher === undefined ? {} : { matcher }),
-      hooks: [{ type: "command", command, timeout, additionalContextLimit: 10000 }],
+      hooks: [
+        {
+          type: "command",
+          command,
+          timeout,
+          ...(event === "Stop" || event === "SubagentStop" ? {} : { additionalContextLimit: 10000 }),
+        },
+      ],
     }
     const next = [...strip(groups), group]
     if (JSON.stringify(groups) === JSON.stringify(next)) continue
