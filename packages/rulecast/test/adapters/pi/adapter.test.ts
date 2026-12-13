@@ -5,18 +5,21 @@ import { emptyDelivery } from "../../../src/core/types"
 const input = (event: string, extra = {}) => ({ event, cwd: "/project", sessionId: "session", ...extra })
 
 describe("Pi adapter", () => {
-  it("keeps starts, compactions and real user prompts distinct", () => {
-    expect(piAdapter.parse(input("session_start"))).toMatchObject({ event: { kind: "start" }, warmup: true })
-    expect(piAdapter.parse(input("session_compact"))).toMatchObject({ event: { kind: "reset" } })
-    expect(piAdapter.parse(input("input", { source: "rpc" }))).toMatchObject({ event: { kind: "prompt" } })
-    expect(piAdapter.parse(input("input", { source: "extension" }))?.event).toBeNull()
-    expect(piAdapter.parse(input("agent_before_settle", { outcome: "aborted" }))?.event).toBeNull()
+  it("keeps starts, compactions and real user prompts distinct", async () => {
+    expect(await piAdapter.parse(input("session_start"))).toMatchObject({ event: { kind: "start" }, warmup: true })
+    expect(await piAdapter.parse(input("session_compact"))).toMatchObject({ event: { kind: "reset" } })
+    expect(await piAdapter.parse(input("input", { source: "rpc" }))).toMatchObject({ event: { kind: "prompt" } })
+    expect((await piAdapter.parse(input("input", { source: "extension" })))?.event).toBeNull()
+    expect((await piAdapter.parse(input("agent_before_settle", { outcome: "aborted" })))?.event).toBeNull()
   })
 
-  it("pairs shell calls even when the command fails after changing files", () => {
+  it("pairs shell calls even when the command fails after changing files", async () => {
     const call = { toolName: "bash", toolCallId: "call", input: { command: "echo changed > file; false" } }
-    expect(piAdapter.parse(input("tool_call", call))?.event).toMatchObject({ kind: "shell-before", toolUseId: "call" })
-    expect(piAdapter.parse(input("tool_result", { ...call, isError: true }))?.event).toMatchObject({
+    expect((await piAdapter.parse(input("tool_call", call)))?.event).toMatchObject({
+      kind: "shell-before",
+      toolUseId: "call",
+    })
+    expect((await piAdapter.parse(input("tool_result", { ...call, isError: true })))?.event).toMatchObject({
       kind: "shell-after",
       toolUseId: "call",
       failed: true,
@@ -24,20 +27,20 @@ describe("Pi adapter", () => {
     })
   })
 
-  it("only acknowledges a complete successful text read", () => {
+  it("only acknowledges a complete successful text read", async () => {
     const read = {
       toolName: "read",
       input: { path: "guide.md" },
       isError: false,
       content: [{ type: "text", text: "whole file" }],
     }
-    const parse = (extra = {}) => piAdapter.parse(input("tool_result", { ...read, ...extra }))?.event
-    expect(parse()).toMatchObject({ kind: "touch", completeRead: true })
-    expect(parse({ input: { path: "guide.md", limit: 1 } })).toMatchObject({ completeRead: false })
-    expect(parse({ input: { path: "guide.md", offset: 2 } })).toMatchObject({ completeRead: false })
-    expect(parse({ details: { truncation: { truncated: true } } })).toMatchObject({ completeRead: false })
-    expect(parse({ isError: true })).toMatchObject({ completeRead: false, failed: true })
-    expect(parse({ content: [{ type: "image" }] })).toMatchObject({ completeRead: false })
+    const parse = async (extra = {}) => (await piAdapter.parse(input("tool_result", { ...read, ...extra })))?.event
+    expect(await parse()).toMatchObject({ kind: "touch", completeRead: true })
+    expect(await parse({ input: { path: "guide.md", limit: 1 } })).toMatchObject({ completeRead: false })
+    expect(await parse({ input: { path: "guide.md", offset: 2 } })).toMatchObject({ completeRead: false })
+    expect(await parse({ details: { truncation: { truncated: true } } })).toMatchObject({ completeRead: false })
+    expect(await parse({ isError: true })).toMatchObject({ completeRead: false, failed: true })
+    expect(await parse({ content: [{ type: "image" }] })).toMatchObject({ completeRead: false })
   })
 
   it("separates operator warnings from model context and lets the core cap continuations", () => {

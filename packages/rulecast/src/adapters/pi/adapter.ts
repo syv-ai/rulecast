@@ -1,16 +1,34 @@
+import { readFile } from "node:fs/promises"
+import { homedir } from "node:os"
+import { resolve } from "node:path"
+import { fileURLToPath } from "node:url"
 import { renderAgentText, repeatedLine } from "../../core/delivery/render-agent"
 import type { Adapter, AdapterInput, Event } from "../../core/types"
+import { reconstructPiEdit } from "./proposal"
 import { piInstall } from "./settings"
 
 const objectOf = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 
-export const piAdapter: Omit<Adapter, "parse"> & { parse(input: unknown): AdapterInput | null } = {
+function toolPath(value: unknown, cwd: string): string | null {
+  if (typeof value !== "string") return null
+  let file = value.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ")
+  if (file.startsWith("@")) file = file.slice(1)
+  if (file === "~" || file.startsWith("~/")) file = resolve(homedir(), file.slice(2))
+  try {
+    if (file.startsWith("file://")) file = fileURLToPath(file)
+    return resolve(cwd, file)
+  } catch {
+    return null
+  }
+}
+
+export const piAdapter: Omit<Adapter, "parse"> & { parse(input: unknown): Promise<AdapterInput | null> } = {
   name: "pi",
   label: "Pi",
   maxContextChars: null,
   restoredFiles: 0,
-  parse(input) {
+  async parse(input) {
     const value = objectOf(input)
     const cwd = typeof value.cwd === "string" ? value.cwd : ""
     const eventName = typeof value.event === "string" ? value.event : ""
@@ -25,6 +43,7 @@ export const piAdapter: Omit<Adapter, "parse"> & { parse(input: unknown): Adapte
     }
     if (eventName === "agent_before_settle" && value.outcome === "completed") event = { ...base, kind: "verify" }
     const params = objectOf(value.input)
+    const file = toolPath(params.path, cwd)
     if ((eventName === "tool_call" || eventName === "tool_result") && value.toolName === "bash") {
       event = {
         ...base,
@@ -34,8 +53,25 @@ export const piAdapter: Omit<Adapter, "parse"> & { parse(input: unknown): Adapte
         ...(eventName === "tool_result" ? { failed: value.isError === true } : {}),
       }
     }
+    if (eventName === "tool_call" && file !== null) {
+      if (value.toolName === "write" && typeof params.content === "string") {
+        event = { ...base, files: [file], kind: "guard", intent: { content: params.content } }
+      }
+      if (value.toolName === "edit") {
+        try {
+          const before = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile(file))
+          const proposal = reconstructPiEdit(before, params)
+          if (proposal !== null)
+            event = {
+              ...base,
+              files: [file],
+              kind: "guard",
+              intent: { reconstructed: { ...proposal, snapshots: [{ file, content: before }] } },
+            }
+        } catch {}
+      }
+    }
     if (eventName === "tool_result") {
-      const file = typeof params.path === "string" ? params.path : null
       if (value.toolName === "read" && file) {
         const details = objectOf(value.details)
         const complete =
@@ -75,9 +111,12 @@ export const piAdapter: Omit<Adapter, "parse"> & { parse(input: unknown): Adapte
       if (delivery.stop === "capReached")
         notices.push("The rulecast stop limit was reached; remaining findings did not hold the agent.")
     }
+    const blocked = event.kind === "guard" && delivery.findings.length > 0
     return {
+      modelText: context,
       stdout: JSON.stringify({
-        ...(context ? { context } : {}),
+        ...(blocked ? { block: true, reason: context } : {}),
+        ...(!blocked && context ? { context } : {}),
         ...(continuation ? { continue: true } : {}),
         ...(notices.length ? { notice: notices.join("\n") } : {}),
       }),
