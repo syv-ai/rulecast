@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises"
 import path from "node:path"
 
 import { CONFIG_FILE } from "../core/config/load"
-import { commandsIn } from "../core/hook-plan"
+import { commandsIn, installOf, resolveInstallTarget } from "../core/hook-plan"
 import { configRootsAbove } from "../core/projects"
 import { cachedRepo } from "../core/repos/fetch"
 import { repoLabel } from "../core/repos/layout"
@@ -25,12 +25,27 @@ import {
  * The install command that upgrades the hooks in `file` where they are: a personal file's need
  * `--scope personal`, since a plain install there would ask for shared ones and be refused.
  */
-export async function installRemedy(dir: string, adapter: Adapter, file: string | null): Promise<string> {
+export async function installRemedy(
+  dir: string,
+  adapter: Adapter,
+  file: string | null,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
   const source = nativeHookSource(dir, adapter)
   if (source !== dir) return `rulecast install --agent codex in ${source}`
   const personal = adapter.install?.scopes.find((each) => each.scope === "personal")
   // Said where doctor runs: a personal install from here writes the file sessions here read.
-  const scope = personal !== undefined && file?.endsWith(personal.file) === true ? "personal" : "shared"
+  const target = personal === undefined ? null : resolveInstallTarget(dir, adapter, "personal", env)
+  const scope =
+    personal !== undefined &&
+    file !== null &&
+    (personal.at === "user"
+      ? target !== null &&
+        path.resolve(dir, file) ===
+          path.join(target.root, installOf(target.adapter).scopes.find((entry) => entry.scope === "personal")!.file)
+      : file.endsWith(personal.file))
+      ? "personal"
+      : "shared"
   const command = adapter.name === "claude-code" ? "rulecast install" : `rulecast install --agent ${adapter.name}`
   const install = scope === "personal" ? `${command} --scope personal here` : `${command} here`
   // Never a command that would be refused: what clears the refusal comes first.
@@ -57,17 +72,29 @@ export async function agentHookChecks(
   guardRoots: readonly string[],
   /** Rule repos a config here pins that are not in the cache (unfetchedRepos). */
   unfetched: readonly string[] = [],
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<HookCheck[]> {
   const checks = await Promise.all([
     unfetched.length > 0
-      ? unjudgedCheck(adapter, unfetched, await remedyFor(dir, adapter, verifyMs))
-      : guardCheck(dir, adapter, verifyMs, guardRoots),
-    launchDirCheck(dir, adapter, verifyMs),
+      ? unjudgedCheck(adapter, unfetched, await remedyFor(dir, adapter, verifyMs, env))
+      : guardCheck(dir, adapter, verifyMs, guardRoots, env),
+    launchDirCheck(dir, adapter, verifyMs, env),
     twiceCheck(dir, adapter),
     leftoverCheck(dir, adapter),
   ])
+  if (adapter.install?.scopes.some((entry) => entry.at === "user")) {
+    const target = resolveInstallTarget(dir, adapter, "personal", env)
+    const file = installOf(target.adapter).scopes.find((entry) => entry.scope === "personal")!.file
+    const settings = await readJson(path.join(target.root, file))
+    if (settings !== null && adapter.install.remove(settings).removed.length > 0)
+      checks.push({
+        level: "info",
+        what: `${adapter.label} personal scope`,
+        detail: "Personal installation is user-wide, for sessions in every project.",
+      })
+  }
   const notice = adapter.install?.activationNotice
-  if (notice && (await hookState(dir, adapter, verifyMs).catch(() => null)) !== null) {
+  if (notice && (await hookState(dir, adapter, verifyMs, true, env).catch(() => null)) !== null) {
     checks.push({ level: "warning", what: `${adapter.label} activation`, detail: notice })
   }
   return checks.filter((check): check is HookCheck => check !== null)
@@ -98,20 +125,31 @@ export async function judgedGuard(
   verifyMs: number,
   guardRoots: readonly string[],
   unfetched: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<boolean> {
   if (unfetched.length === 0) return guardRoots.length > 0
   if (guardRoots.length > 0) return true
   const [kept, dropped] = await Promise.all([
-    hookState(dir, adapter, verifyMs, true).catch(() => null),
-    hookState(dir, adapter, verifyMs, false).catch(() => null),
+    hookState(dir, adapter, verifyMs, true, env).catch(() => null),
+    hookState(dir, adapter, verifyMs, false, env).catch(() => null),
   ])
   // Installed now when leaving it out would change the file.
   return kept !== null && dropped !== null && dropped.stale.length > kept.stale.length
 }
 
 /** installRemedy for the hooks sessions in `dir` run. */
-async function remedyFor(dir: string, adapter: Adapter, verifyMs: number): Promise<string> {
-  return installRemedy(dir, adapter, (await hookState(dir, adapter, verifyMs).catch(() => null))?.file ?? null)
+async function remedyFor(
+  dir: string,
+  adapter: Adapter,
+  verifyMs: number,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  return installRemedy(
+    dir,
+    adapter,
+    (await hookState(dir, adapter, verifyMs, true, env).catch(() => null))?.file ?? null,
+    env,
+  )
 }
 
 function unjudgedCheck(adapter: Adapter, unfetched: readonly string[], remedy: string): HookCheck {
@@ -133,10 +171,15 @@ const configsText = (dir: string, roots: readonly string[]) =>
  * Hooks are installed in `dir`, and the write guard is not among them: a refuse_write rule there
  * refuses nothing until `rulecast install` adds it.
  */
-export async function guardMissing(dir: string, adapter: Adapter, verifyMs: number): Promise<boolean> {
+export async function guardMissing(
+  dir: string,
+  adapter: Adapter,
+  verifyMs: number,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
   const [needed, without] = await Promise.all([
-    hookState(dir, adapter, verifyMs, true).catch(() => null),
-    hookState(dir, adapter, verifyMs, false).catch(() => null),
+    hookState(dir, adapter, verifyMs, true, env).catch(() => null),
+    hookState(dir, adapter, verifyMs, false, env).catch(() => null),
   ])
   return needed !== null && without !== null && needed.missing.length > without.missing.length
 }
@@ -146,6 +189,7 @@ async function guardCheck(
   adapter: Adapter,
   verifyMs: number,
   guardRoots: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<HookCheck | null> {
   if (guardRoots.length === 0) return null
   if (adapter.install?.supportsWriteGuard === false) {
@@ -155,14 +199,14 @@ async function guardCheck(
       detail: `${adapter.label} hooks cannot refuse writes before they reach disk; refuse_write rules can only report edits afterward.`,
     }
   }
-  if (!(await guardMissing(dir, adapter, verifyMs))) return null
+  if (!(await guardMissing(dir, adapter, verifyMs, env))) return null
   const configs = configsText(dir, guardRoots)
   return {
     level: "error",
     what: `${adapter.label} write guard`,
     detail:
       `${configs} ${guardRoots.length === 1 ? "has" : "have"} refuse_write rules, but no hook runs rulecast before an edit, ` +
-      `so no write is refused; run ${await remedyFor(dir, adapter, verifyMs)}`,
+      `so no write is refused; run ${await remedyFor(dir, adapter, verifyMs, env)}`,
   }
 }
 
@@ -173,9 +217,19 @@ async function guardCheck(
  * own settings have its hooks. A directory that is a checkout's top with its own settings (a linked
  * worktree under `.claude/worktrees`, say) is judged by those, like any other.
  */
-async function launchDirCheck(dir: string, adapter: Adapter, verifyMs: number): Promise<HookCheck | null> {
+async function launchDirCheck(
+  dir: string,
+  adapter: Adapter,
+  verifyMs: number,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<HookCheck | null> {
   const install = adapter.install
   if (install === null || install.projectDiscovery === "ancestors") return null
+  if (
+    install.scopes.some((entry) => entry.at === "user") &&
+    (await hookState(dir, adapter, verifyMs, true, env).catch(() => null))
+  )
+    return null
   const here = await ownHookState(dir, adapter, verifyMs).catch(() => null)
   if (here !== null) return null
   const start = path.resolve(dir)
@@ -186,7 +240,9 @@ async function launchDirCheck(dir: string, adapter: Adapter, verifyMs: number): 
   // checkoutOf answers in real paths: compared and named from this directory's real path.
   const real = realpathSync(start)
   // Where the agent reads the personal file for sessions here: the checkout's top, or the main checkout's.
-  const top = realpathSync(scopeRoot(start, adapter, "personal"))
+  const top = install.scopes.some((entry) => entry.at === "user")
+    ? start
+    : realpathSync(scopeRoot(start, adapter, "personal"))
   const personal = install.scopes.find((scope) => scope.scope === "personal")
   if (top !== real && personal !== undefined) {
     const local = await readJson(path.join(top, personal.file))
@@ -279,9 +335,13 @@ async function readJson(file: string): Promise<unknown | null> {
  * Doctor where no config is at or above `dir`: the hooks sessions started here still run, and what
  * is wrong with them, so a directory whose configs are all below it is not left unexplained.
  */
-export async function hooksWithoutProject(dir: string, adapter: Adapter): Promise<HookCheck[]> {
+export async function hooksWithoutProject(
+  dir: string,
+  adapter: Adapter,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<HookCheck[]> {
   const verifyMs = (await hookConfigs(dir, "doctor", undefined, () => {}).catch(() => null))?.verifyMs ?? 60_000
-  const state = await hookState(dir, adapter, verifyMs).catch(() => null)
+  const state = await hookState(dir, adapter, verifyMs, true, env).catch(() => null)
   const checks = await Promise.all([twiceCheck(dir, adapter), leftoverCheck(dir, adapter)])
   return [
     ...(state === null

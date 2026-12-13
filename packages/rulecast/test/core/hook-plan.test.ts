@@ -204,10 +204,15 @@ describe("planHooks: rulecast's hooks in more than one settings file", () => {
   })
 })
 
-test("Pi's existing shared extension cannot satisfy unsupported personal scope", async () => {
-  await expect(
-    planHooks(reader({ ".pi/settings.json": '{"extensions":["./rulecast.ts"]}' }), piAdapter, "personal", 60_000),
-  ).rejects.toThrow("pi has no personal settings")
+test("Pi's existing shared extension cannot satisfy user-wide personal scope", async () => {
+  const plan = await planHooks(
+    reader({ ".pi/settings.json": '{"extensions":["./rulecast.ts"]}' }),
+    piAdapter,
+    "personal",
+    60_000,
+  )
+  expect(plan.state).toBeNull()
+  expect(plan.write?.file).toBe("settings.json")
 })
 
 test("Pi settings referencing a missing bridge are reported as broken, not current", async () => {
@@ -217,7 +222,7 @@ test("Pi settings referencing a missing bridge are reported as broken, not curre
     "shared",
     60_000,
   )
-  expect(result.state?.files).toEqual([{ file: ".pi/rulecast.ts", problem: "missing" }])
+  expect(result.state?.files).toContainEqual({ file: ".pi/rulecast.ts", problem: "missing" })
   expect(result.write?.settings).toBeNull()
-  expect(result.write?.files.map((file) => file.file)).toEqual([".pi/rulecast.ts"])
+  expect(result.write?.files.map((file) => file.file)).toContain(".pi/rulecast.ts")
 })

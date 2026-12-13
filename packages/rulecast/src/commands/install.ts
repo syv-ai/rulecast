@@ -20,6 +20,7 @@ import {
   inFile,
   installOf,
   planHooks,
+  resolveInstallTarget,
   ScopeError,
 } from "../core/hook-plan"
 import { planOwnedFiles, removableOwnedFiles } from "../core/owned-files"
@@ -208,6 +209,7 @@ export async function hookState(
   adapter: Adapter,
   verifyMs: number,
   guard = true,
+  env: Env = process.env,
 ): Promise<HookState | null> {
   const own = await ownHookState(root, adapter, verifyMs, guard)
   if (own !== null) return own
@@ -222,7 +224,7 @@ export async function hookState(
       }
     }
   }
-  return personalHookState(root, adapter, verifyMs, guard)
+  return personalHookState(root, adapter, verifyMs, guard, env)
 }
 
 /** The shared hooks in `root` alone. */
@@ -250,11 +252,24 @@ async function personalHookState(
   adapter: Adapter,
   verifyMs: number,
   guard: boolean,
+  env: Env,
 ): Promise<HookState | null> {
   if (!installOf(adapter).scopes.some((each) => each.scope === "personal")) return null
-  const at = scopeRoot(root, adapter, "personal")
-  const state = (await planHooks(reader(at), adapter, "personal", verifyMs, { guard, dir: at, only: "personal" })).state
-  return state === null ? null : { ...state, file: fromDir(root, path.join(realpathOr(at), state.file)) }
+  const resolved = resolveInstallTarget(root, adapter, "personal", env)
+  const at = resolved.root
+  const state = (
+    await planHooks(reader(at), resolved.adapter, "personal", verifyMs, { guard, dir: at, only: "personal" })
+  ).state
+  return state === null
+    ? null
+    : {
+        ...state,
+        file: fromDir(root, path.join(realpathOr(at), state.file)),
+        files: state.files.map((artifact) => ({
+          ...artifact,
+          file: fromDir(root, path.join(realpathOr(at), artifact.file)),
+        })),
+      }
 }
 
 /** What installHooks did: the settings file, the hooks added and rewritten there, and the files written beside it. */
@@ -273,16 +288,9 @@ export interface InstallResult {
  * a linked worktree the main checkout's. Read from git's files, without git. A directory other than
  * `dir` is a real path.
  */
-export function scopeRoot(dir: string, adapter: Adapter, scope: InstallScope): string {
-  const entry = installOf(adapter).scopes.find((each) => each.scope === scope)
-  if (entry?.at === "launch") return dir
-  if (entry?.at !== "checkout") return dir
-  const checkout = checkoutOf(dir)
-  if (checkout === null) return dir
-  const main = mainCheckoutOf(checkout)
-  if (main !== null) return main
-  // `dir` as it was spelled when it is the top itself, so its commands keep that spelling.
-  return checkout.top === realpathOr(dir) ? dir : checkout.top
+export function scopeRoot(dir: string, adapter: Adapter, scope: InstallScope, env: Env = process.env): string {
+  if (!installOf(adapter).scopes.some((each) => each.scope === scope)) return dir
+  return resolveInstallTarget(dir, adapter, scope, env).root
 }
 
 export function nativeHookSource(dir: string, adapter: Adapter): string {
@@ -333,7 +341,9 @@ function linkedWorktreeTops(top: string): string[] {
 /** The settings file of `scope` that sessions started in `dir` read, as an absolute real path. */
 function scopeFile(dir: string, adapter: Adapter, scope: InstallScope): string | null {
   const entry = installOf(adapter).scopes.find((each) => each.scope === scope)
-  return entry === undefined ? null : path.join(realpathOr(scopeRoot(dir, adapter, scope)), entry.file)
+  if (!entry) return null
+  const target = resolveInstallTarget(scopeRoot(dir, adapter, scope), adapter, scope)
+  return path.join(realpathOr(target.root), installOf(target.adapter).scopes.find((each) => each.scope === scope)!.file)
 }
 
 /** The adapter's hook commands in a settings file; empty when it has none or does not exist. */
@@ -394,6 +404,7 @@ function personalReaders(dir: string): string {
  * identical ones). The two files as `dir` names them, or null.
  */
 export async function hooksTwice(dir: string, adapter: Adapter): Promise<{ shared: string; personal: string } | null> {
+  if (installOf(adapter).scopes.some((each) => each.at === "user")) return null
   const shared = installOf(adapter).scopes.find((each) => each.scope === "shared")
   const personal = scopeFile(dir, adapter, "personal")
   if (shared === undefined || personal === null) return null
@@ -444,6 +455,7 @@ async function settingsDirsIn(top: string, file: string): Promise<string[]> {
  */
 export async function scopeConflict(dir: string, adapter: Adapter, scope: InstallScope): Promise<ScopeConflict | null> {
   const install = installOf(adapter)
+  if (install.scopes.some((each) => each.at === "user")) return null
   const shared = install.scopes.find((each) => each.scope === "shared")
   const personal = install.scopes.find((each) => each.scope === "personal")
   if (shared === undefined || personal === undefined) return null
@@ -492,13 +504,15 @@ export async function installHooks(
   verifyMs: number,
   /** A config the hooks serve has a refuse_write rule (refuseWriteRoots). */
   guard = true,
+  env: Env = process.env,
 ): Promise<InstallResult> {
   requireScopes([adapter], scope)
   requireInstallLocation([adapter], root)
   const conflict = await scopeConflict(root, adapter, scope)
   if (conflict !== null) throw new Error(conflict.reason)
-  const at = scope === "shared" ? root : scopeRoot(root, adapter, scope)
-  const plan = await planHooks(reader(at), adapter, scope, verifyMs, { guard, dir: at, only: scope }).catch(
+  const target = resolveInstallTarget(root, adapter, scope, env)
+  const at = target.root
+  const plan = await planHooks(reader(at), target.adapter, scope, verifyMs, { guard, dir: at, only: scope }).catch(
     (error: unknown) => {
       throw error instanceof ScopeError ? new UsageError(error.message) : error
     },
@@ -549,7 +563,30 @@ export async function uninstallHooks(
   root: string,
   adapter: Adapter,
   scope?: InstallScope,
+  env: Env = process.env,
 ): Promise<{ settings: { file: string; removed: string[] }[]; files: string[] }> {
+  const original = installOf(adapter)
+  if (original.scopes.some((each) => each.at === "user")) {
+    const settings: { file: string; removed: string[] }[] = []
+    const files: string[] = []
+    for (const entry of original.scopes.filter((each) => scope === undefined || each.scope === scope)) {
+      const target = resolveInstallTarget(root, adapter, entry.scope, env)
+      const scoped = {
+        ...target.adapter,
+        install: {
+          ...installOf(target.adapter),
+          scopes: installOf(target.adapter)
+            .scopes.filter((each) => each.scope === entry.scope)
+            .map((each) => ({ ...each, at: "launch" as const })),
+        },
+      }
+      const removed = await uninstallHooks(target.root, scoped, entry.scope, env)
+      const shown = (file: string) => (target.root === root ? file : fromDir(root, path.join(target.root, file)))
+      settings.push(...removed.settings.map((each) => ({ ...each, file: shown(each.file) })))
+      files.push(...removed.files.map(shown))
+    }
+    return { settings, files }
+  }
   const install = installOf(adapter)
   if (scope !== undefined) requireScopes([adapter], scope)
   const results: { file: string; removed: string[] }[] = []
@@ -595,6 +632,7 @@ export async function uninstallHooks(
  * what `uninstall --scope personal` here would not touch, said with where to run it instead.
  */
 export async function personalElsewhere(dir: string, adapter: Adapter): Promise<string | null> {
+  if (installOf(adapter).scopes.some((entry) => entry.at === "user")) return null
   const file = scopeFile(dir, adapter, "personal")
   if (file === null || path.dirname(path.dirname(file)) === realpathOr(dir)) return null
   if (!(await holdsHooks(file, adapter))) return null
@@ -774,8 +812,8 @@ export async function installCommand(args: string[], registry: DetectorRegistry,
   requireScopes(adapters, scope)
   requireInstallLocation(adapters, dir)
   for (const adapter of adapters) {
-    const at = scope === "shared" ? dir : scopeRoot(dir, adapter, scope)
-    await planOwnedFiles(reader(at), installOf(adapter))
+    const target = resolveInstallTarget(dir, adapter, scope, io.env)
+    await planOwnedFiles(reader(target.root), installOf(target.adapter))
   }
   const { roots, configs, verifyMs } = await hookConfigs(dir, "install")
   if (roots.length === 0) {
@@ -788,7 +826,9 @@ export async function installCommand(args: string[], registry: DetectorRegistry,
   const fetched = await fetchHookRepos(configs, io)
   const guard = (await refuseWriteRoots(roots, registry, cacheHome(io.env))).length > 0
   for (const adapter of adapters) {
-    printInstall(io, adapter, await installHooks(dir, adapter, scope, verifyMs, guard))
+    if (scope === "personal" && installOf(adapter).scopes.some((each) => each.at === "user"))
+      io.stdout(`${adapter.label} personal installation is user-wide, for sessions in every project.\n`)
+    printInstall(io, adapter, await installHooks(dir, adapter, scope, verifyMs, guard, io.env))
   }
   // A config whose repos are missing here would have its rules disabled.
   return fetched ? 0 : 2
@@ -807,7 +847,7 @@ export async function uninstallCommand(args: string[], io: CliIo): Promise<numbe
   const adapters = selectAdapters(values.agent, dir)
   if (scope !== undefined) requireScopes(adapters, scope)
   for (const adapter of adapters) {
-    const { settings, files } = await uninstallHooks(dir, adapter, scope)
+    const { settings, files } = await uninstallHooks(dir, adapter, scope, io.env)
     if (settings.length === 0 && files.length === 0) {
       const elsewhere = scope === "shared" ? null : await personalElsewhere(dir, adapter)
       io.stdout(`no ${adapter.label} hooks to remove here${elsewhere === null ? "" : `; ${elsewhere}`}\n`)
