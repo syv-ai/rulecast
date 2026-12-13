@@ -67,7 +67,7 @@ interface ShellCall {
 /** One variant per kind, so each carries only what its kind has (plan 21, #11). */
 export type Event = EventBase &
   (
-    | { kind: "guard" /** What the agent is about to write to `files[0]`. */; intent: WriteIntent }
+    | { kind: "guard"; intent: WriteIntent; intents?: { file: string; intent: WriteIntent }[] }
     | {
         kind: "touch"
         /** From a read: the whole file was read. */
