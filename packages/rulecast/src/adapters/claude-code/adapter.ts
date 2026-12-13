@@ -1,7 +1,7 @@
 import { TAG } from "../../core/delivery/combine"
 import { renderAgentText, repeatedLine } from "../../core/delivery/render-agent"
 import { disabledText } from "../../core/disabled"
-import { type Adapter, type Delivery, type Event, emptyDelivery } from "../../core/types"
+import { type Adapter, type AdapterInput, type Delivery, type Event, emptyDelivery } from "../../core/types"
 import { HOOK_COMMAND, HOOK_SCRIPT, HOOK_SCRIPT_FILE, personalHookCommand, personalHookDir } from "./hook-script"
 import { parseClaudeCode } from "./parse"
 import { mergeHooks, removeHooks } from "./settings"
@@ -158,7 +158,9 @@ function chrome(level: "note" | "warning" | "error", text: string): string {
   return `RC ${level}${tagged ? ` [${tagged[1]}]` : ""}: ${body}`
 }
 
-export const claudeCodeAdapter: Adapter = {
+export const claudeCodeAdapter: Omit<Adapter, "parse"> & {
+  parse(input: unknown, env?: NodeJS.ProcessEnv): AdapterInput | null
+} = {
   name: "claude-code",
   label: "Claude Code",
   maxContextChars: CONTEXT_BUDGET,

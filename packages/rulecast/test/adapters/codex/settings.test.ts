@@ -42,6 +42,17 @@ describe("Codex hook installation transforms", () => {
     expect(install.remove(result.settings).removed).toEqual([])
   })
 
+  test("only guard installation subscribes apply_patch before execution and disabling guard removes it", () => {
+    const ordinary = install.merge({}, install.command, 60000)
+    const guarded = install.merge(ordinary.settings, install.command, 60000, { guard: true })
+    const matcher = (settings: unknown) =>
+      (settings as { hooks: { PreToolUse: { matcher: string }[] } }).hooks.PreToolUse[0]!.matcher
+    expect(new RegExp(matcher(ordinary.settings)).test("apply_patch")).toBe(false)
+    expect(new RegExp(matcher(guarded.settings)).test("apply_patch")).toBe(true)
+    expect(new RegExp(matcher(guarded.settings)).test("Bash")).toBe(true)
+    expect(install.merge(guarded.settings, install.command, 60000).settings).toEqual(ordinary.settings)
+  })
+
   test("invalid settings are rejected rather than overwritten", () => {
     for (const settings of [[], null, { hooks: [] }, { hooks: { Stop: {} } }]) {
       expect(() => install.merge(settings, install.command, 60000)).toThrow()

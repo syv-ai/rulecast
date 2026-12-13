@@ -33,6 +33,11 @@ export interface WriteIntent {
   content?: string
   /** A replacement inside the current file (Edit). */
   edit?: { find: string; replace: string; all: boolean }
+  reconstructed?: {
+    content: string
+    inserts: [number, number][]
+    snapshots: { file: string; content: string | null }[]
+  }
 }
 
 /**
@@ -607,7 +612,7 @@ export interface Adapter {
   /** Recently read or edited files the agent re-attaches to its context after compaction; reset re-delivers their touch context (§9). 0 = none. */
   restoredFiles: number
   /** null: not an input this adapter handles. */
-  parse(input: unknown, env?: NodeJS.ProcessEnv): AdapterInput | null
+  parse(input: unknown, env?: NodeJS.ProcessEnv): AdapterInput | null | Promise<AdapterInput | null>
   format(delivery: Delivery, event: Event, options: { maxMatchesPerRule: number }): { stdout: string; exitCode: number }
   /** null: the agent has no hooks to install. */
   install: AdapterInstall | null

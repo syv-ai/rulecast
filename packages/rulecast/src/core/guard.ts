@@ -73,7 +73,11 @@ async function guardSingle(input: GuardInput): Promise<Delivery> {
   if (rules.length === 0) return emptyDelivery()
 
   const current = await readSourceFile(input.detection.root, file)
-  const proposal = propose(current, intent)
+  const snapshots = new Map<string, string | null>()
+  for (const snapshot of intent.reconstructed?.snapshots ?? []) {
+    snapshots.set(snapshot.file, await readSourceFile(input.detection.root, snapshot.file))
+  }
+  const proposal = propose(current, intent, snapshots)
   if (proposal === null) {
     input.log(`guard: ${file} could not be reconstructed from the tool call; allowing the write`)
     return emptyDelivery()

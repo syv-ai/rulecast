@@ -2,7 +2,7 @@ import { renderAgentText, repeatedLine } from "../../core/delivery/render-agent"
 import { disabledText } from "../../core/disabled"
 import type { Adapter } from "../../core/types"
 import { HOOK_COMMAND, HOOK_SCRIPT, HOOK_SCRIPT_FILE } from "./hook-script"
-import { parseCodex } from "./parse"
+import { parseCodexGuard } from "./parse"
 import { mergeHooks, removeHooks } from "./settings"
 
 export const codexAdapter: Adapter = {
@@ -10,7 +10,7 @@ export const codexAdapter: Adapter = {
   label: "Codex",
   maxContextChars: 9000,
   restoredFiles: 0,
-  parse: parseCodex,
+  parse: parseCodexGuard,
   format(delivery, event, options) {
     const text = renderAgentText(delivery, { ...options, notices: false, warnings: false })
     const disabled = (delivery.disabled ?? []).map(disabledText)
@@ -20,7 +20,15 @@ export const codexAdapter: Adapter = {
       ...(disabled.length > 0 ? [`Rules that did not run: ${disabled.join("; ")}`] : []),
     ]
     const output: Record<string, unknown> = {}
-    if (event.kind === "verify") {
+    if (event.kind === "guard") {
+      if (delivery.findings.length > 0) {
+        output.hookSpecificOutput = {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: text,
+        }
+      }
+    } else if (event.kind === "verify") {
       if (delivery.stop === "block" || delivery.stop === "report" || delivery.stop === "incomplete") {
         const preamble =
           delivery.stop === "incomplete"
@@ -70,6 +78,6 @@ export const codexAdapter: Adapter = {
     files: [{ file: HOOK_SCRIPT_FILE, content: HOOK_SCRIPT }],
     merge: mergeHooks,
     remove: removeHooks,
-    supportsWriteGuard: false,
+    supportsWriteGuard: true,
   },
 }

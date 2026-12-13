@@ -1,13 +1,12 @@
 import { describe, expect, test } from "vitest"
 
 import { ADAPTERS } from "../../src/adapters"
+import { claudeCodeAdapter } from "../../src/adapters/claude-code/adapter"
 import type { Event } from "../../src/core/types"
 import { type AdapterFixture, adapterContract } from "../../src/testing/adapter-contract"
 import { claudeCodePayload } from "../helpers/payloads"
 
 const editEvent: Event = { kind: "edit", files: ["src/math.ts"], cwd: "/project", session: { id: "s1" } }
-
-const claudeCodeAdapter = ADAPTERS.find((adapter) => adapter.name === "claude-code")!
 
 const claudeCode: AdapterFixture = {
   payloads: [

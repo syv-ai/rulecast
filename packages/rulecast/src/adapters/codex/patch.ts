@@ -22,6 +22,7 @@ export interface CodexPatchProposal {
   proposal: Proposal
   sourceFile?: string
   destinationBefore?: string | null
+  snapshots?: { file: string; content: string | null }[]
 }
 
 function parsePatch(patch: string): Operation[] | null {
@@ -139,14 +140,19 @@ function locate(lines: string[], pattern: string[], start: number, eof: boolean)
   return null
 }
 
-function update(before: string, chunks: Chunk[]): Proposal | null {
+function update(before: string, chunks: Chunk[], prior?: Proposal): Proposal | null {
   const source: { text: string; ending: string; added: boolean }[] = []
   const expression = /([^\r\n]*)(\r\n|\r|\n|$)/g
   let preferred = ""
   for (const match of before.matchAll(expression)) {
     if (match[0] === "") continue
     if (preferred === "" && match[2] !== "") preferred = match[2]!
-    source.push({ text: match[1]!, ending: match[2]!, added: false })
+    source.push({
+      text: match[1]!,
+      ending: match[2]!,
+      added:
+        prior?.inserts.some(([start, end]) => match.index! < end && match.index! + match[0].length > start) ?? false,
+    })
   }
   if (preferred === "") preferred = "\n"
   const texts = source.map((line) => line.text)
@@ -210,11 +216,17 @@ function update(before: string, chunks: Chunk[]): Proposal | null {
   return { content, inserts }
 }
 
-export async function reconstructCodexPatch(patch: string, cwd: string): Promise<CodexPatchProposal[] | null> {
+export async function reconstructCodexPatch(
+  patch: string,
+  cwd: string,
+  grouped = false,
+): Promise<CodexPatchProposal[] | null> {
   try {
     const operations = parsePatch(patch)
     if (operations === null) return null
     const state = new Map<string, string | null>()
+    const originals = new Map<string, string | null>()
+    const proposals = new Map<string, Proposal>()
     const read = async (file: string): Promise<string | null> => {
       if (state.has(file)) return state.get(file)!
       let content: string | null
@@ -226,6 +238,7 @@ export async function reconstructCodexPatch(patch: string, cwd: string): Promise
         content = null
       }
       state.set(file, content)
+      originals.set(file, content)
       return content
     }
     const results: CodexPatchProposal[] = []
@@ -240,13 +253,15 @@ export async function reconstructCodexPatch(patch: string, cwd: string): Promise
           proposal: { content, inserts: content === "" ? [] : [[0, content.length]] },
         })
         state.set(sourceFile, content)
+        proposals.set(sourceFile, results.at(-1)!.proposal)
       } else if (operation.kind === "delete") {
         if (before === null) return null
         results.push({ file: sourceFile, before, proposal: { content: "", inserts: [] } })
         state.set(sourceFile, null)
+        proposals.delete(sourceFile)
       } else {
         if (before === null) return null
-        const proposal = update(before, operation.chunks)
+        const proposal = update(before, operation.chunks, grouped ? proposals.get(sourceFile) : undefined)
         if (proposal === null) return null
         const file = resolve(cwd, operation.destination ?? operation.file)
         if (operation.destination !== undefined) {
@@ -254,9 +269,20 @@ export async function reconstructCodexPatch(patch: string, cwd: string): Promise
           const destinationBefore = await read(file)
           results.push({ file, before, proposal, sourceFile, destinationBefore })
           state.set(sourceFile, null)
+          proposals.delete(sourceFile)
         } else results.push({ file, before, proposal })
         state.set(file, proposal.content)
+        proposals.set(file, proposal)
       }
+    }
+    if (grouped) {
+      const snapshots = [...originals].map(([file, content]) => ({ file, content }))
+      return [...proposals].map(([file, proposal]) => ({
+        file,
+        before: originals.get(file) ?? null,
+        proposal,
+        snapshots,
+      }))
     }
     return results
   } catch {
