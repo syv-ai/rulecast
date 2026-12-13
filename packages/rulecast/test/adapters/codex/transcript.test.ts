@@ -22,12 +22,11 @@ test("reconstructs successful recorded edits, not failed attempts, shell reads, 
   expect(session.agents).toEqual([
     {
       agent: "main",
-      unknown: 1,
+      unknown: 2,
       turns: [
         {
           index: 0,
           edits: [
-            { file: "app/services/orders.py", before: null, after: "raise HTTPException(400)\n" },
             {
               file: "app/services/orders.py",
               before: "raise HTTPException(400)\n",
@@ -66,6 +65,24 @@ test("discovers nested and archived sessions for the exact cwd, limits newest se
     }),
   )
   await utimes(child, 20, 20)
+  for (const [index, source] of [
+    { subagent: "compact" },
+    { subagent: "review" },
+    { subagent: "memory_consolidation" },
+    { subagent: { other: "synthetic" } },
+    { internal: "guardian" },
+    { internal: "memory_consolidation" },
+  ].entries()) {
+    const synthetic = path.join(sessions, `synthetic-${index}.jsonl`)
+    await writeFile(
+      synthetic,
+      JSON.stringify({
+        type: "session_meta",
+        payload: { id: `synthetic-${index}`, cwd: await realpath(root), source },
+      }),
+    )
+    await utimes(synthetic, 100 + index, 100 + index)
+  }
   await rollout(await createProject({}), sessions, "foreign.jsonl")
   await writeFile(path.join(sessions, "broken.jsonl"), '{"type":')
   const listed = await listCodexSessions(sessions, root, 1)
@@ -89,6 +106,7 @@ test("tracks recorded moves, deletes and recreation without loading a baseline f
     "*** Update File: a.py\n*** Move to: b.py\n@@\n-one\n+two",
     "*** Delete File: b.py",
     "*** Add File: b.py\n+three",
+    "*** Add File: a.py\n+recreated",
     "*** Update File: a.py\n@@\n-one\n+bad",
   ]
   const lines = patches.flatMap((patch, index) => [
@@ -112,21 +130,20 @@ test("tracks recorded moves, deletes and recreation without loading a baseline f
   ])
   await writeFile(file, lines.map((line) => JSON.stringify(line)).join("\n"))
   const session = await readCodexSession({ session: "moves", file, modified: 1 }, root)
-  expect(session.agents[0]?.unknown).toBe(1)
+  expect(session.agents[0]?.unknown).toBe(3)
   expect(session.agents[0]?.turns[0]?.edits).toEqual([
-    { file: "a.py", before: null, after: "one\n" },
-    { file: "b.py", before: null, after: "old\n" },
     { file: "a.py", before: "one\n", after: "" },
     { file: "b.py", before: "old\n", after: "two\n" },
     { file: "b.py", before: "two\n", after: "" },
     { file: "b.py", before: null, after: "three\n" },
+    { file: "a.py", before: null, after: "recreated\n" },
   ])
 })
 
 test("correlates shell variants and output types, preserves patch whitespace, and resolves recorded workdirs", async () => {
   const root = await createProject({})
   const file = path.join(root, "recorded.jsonl")
-  const patch = "*** Begin Patch\n*** Add File: a.py\n+one  \n*** End Patch"
+  const patch = "*** Begin Patch\n*** Add File: a.py\n+one  \n*** Update File: a.py\n@@\n-one  \n+two  \n*** End Patch"
   const calls = [
     { name: "shell", arguments: JSON.stringify({ command: ["apply_patch", patch], workdir: "first" }) },
     {
@@ -180,17 +197,32 @@ test("correlates shell variants and output types, preserves patch whitespace, an
   expect(result.agents).toEqual([
     {
       agent: "main",
-      unknown: 0,
+      unknown: 3,
       turns: [
         {
           index: 0,
           edits: [
-            { file: "first/a.py", before: null, after: "one  \n" },
-            { file: "second/a.py", before: null, after: "one  \n" },
-            { file: "third/a.py", before: null, after: "one  \n" },
+            { file: "first/a.py", before: "one  \n", after: "two  \n" },
+            { file: "second/a.py", before: "one  \n", after: "two  \n" },
+            { file: "third/a.py", before: "one  \n", after: "two  \n" },
           ],
         },
       ],
     },
   ])
+})
+
+test("retains real root session sources", async () => {
+  const root = await createProject({})
+  const sessions = await createProject({})
+  const sources = ["cli", "vscode", "exec", "mcp", { custom: "integration" }, "unknown"]
+  for (const [index, source] of sources.entries()) {
+    await writeFile(
+      path.join(sessions, `${index}.jsonl`),
+      JSON.stringify({ type: "session_meta", payload: { id: String(index), cwd: await realpath(root), source } }),
+    )
+  }
+  expect((await listCodexSessions(sessions, root, 20)).map((entry) => entry.session).sort()).toEqual(
+    sources.map((_, index) => String(index)),
+  )
 })

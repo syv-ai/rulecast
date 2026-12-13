@@ -40,6 +40,35 @@ describe("Codex native workflow distribution", () => {
     expect(ruleText).toContain("Never commit")
     expect(ruleText).not.toContain("$ARGUMENTS")
     expect(ruleText).not.toContain("/rulecast:")
+    for (const text of [setupText, ruleText]) {
+      const policy = text.replace(/\s+/g, " ")
+      expect(policy).toMatch(/Codex judging provider is unavailable/i)
+      expect(policy).toMatch(/overrides.*select the current harness as judge/i)
+      expect(policy).toMatch(/Do not pass unsupported --llm-provider flags or invent authentication/i)
+      expect(policy).toMatch(
+        /Omit LLM configuration unless the user explicitly approves a supported alternate existing provider/i,
+      )
+      for (const provider of ["claude-code", "opencode", "anthropic", "openai-compatible"]) {
+        expect(policy).toContain(provider)
+      }
+      expect(policy).toMatch(/only its already-configured authentication/i)
+      expect(policy).toMatch(/deterministic rules available without LLM configuration/i)
+      expect(policy).toMatch(/nothing is written until the user approves/i)
+    }
+    for (const provider of ["claude-code", "opencode", "anthropic", "openai-compatible"]) {
+      const candidate = await createFixture()
+      const preview = await runCli(candidate, [
+        "init",
+        "--agent",
+        "codex",
+        "--llm-provider",
+        provider,
+        "--llm-model",
+        "chosen-model",
+        "--dry-run",
+      ])
+      expect(preview.code, preview.stderr).toBe(0)
+    }
     const before = await read(root, manifest)
     const repeat = await install(root)
     expect(repeat.code).toBe(0)

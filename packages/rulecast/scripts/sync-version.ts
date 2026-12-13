@@ -62,6 +62,18 @@ export async function generateSkillFiles(): Promise<{ target: string; source: st
 }
 
 export function nativeWorkflowSkill(source: string, name: string): string {
+  const providerNote = [
+    "## Codex judging provider",
+    "",
+    "The Codex judging provider is unavailable. This overrides any setup guide advice",
+    "to select the current harness as judge. Do not pass unsupported --llm-provider",
+    "flags or invent authentication. Omit LLM configuration unless the user explicitly",
+    "approves a supported alternate existing provider: claude-code, opencode, anthropic",
+    "or openai-compatible. Use only its already-configured authentication.",
+    "Keep deterministic rules available without LLM configuration and preserve the",
+    "preview-and-approval workflow: nothing is written until the user approves.",
+    "",
+  ].join("\n")
   const pinned = source
     .replace(/^name: (setup|add-rule)$/m, `name: rulecast-${name}`)
     .replace(/\/rulecast:(setup|add-rule)/g, (_, skill: string) => `$rulecast-${skill}`)
@@ -74,9 +86,10 @@ export function nativeWorkflowSkill(source: string, name: string): string {
       /The developer asked for: \$ARGUMENTS/,
       "Use the convention supplied after $rulecast-add-rule in the developer's message. With no convention supplied, use what this session showed, as described below.",
     )
-  const correction = /^when_to_use: '(.*)'\n/m.exec(pinned)
-  if (correction === null) return pinned
-  return pinned
+  const annotated = pinned.replace(/^(---\r?\n[\s\S]*?\r?\n---\r?\n)/, `$1\n${providerNote}\n`)
+  const correction = /^when_to_use: '(.*)'\n/m.exec(annotated)
+  if (correction === null) return annotated
+  return annotated
     .replace(correction[0], "")
     .replace(
       /^description: (.*)$/m,
