@@ -254,6 +254,7 @@ export interface InstallResult {
  */
 export function scopeRoot(dir: string, adapter: Adapter, scope: InstallScope): string {
   const entry = installOf(adapter).scopes.find((each) => each.scope === scope)
+  if (entry?.at === "launch") return dir
   if (entry?.at !== "checkout") return dir
   const checkout = checkoutOf(dir)
   if (checkout === null) return dir

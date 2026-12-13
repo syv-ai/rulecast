@@ -48,7 +48,7 @@ export async function hookCommand(args: string[], registry: DetectorRegistry, io
   // Everything from here can throw — an unwritable cache home, a root that vanished — and the hook
   // still exits 0. Each project's own failures go to its own debug log (runProject).
   try {
-    const parsed = adapter.parse(input)
+    const parsed = adapter.parse(input, io.env)
     if (!parsed) return 0
     const home = cacheHome(io.env)
     // The agent moved into a worktree: its projects are the agent's before it edits anything there.
@@ -56,7 +56,7 @@ export async function hookCommand(args: string[], registry: DetectorRegistry, io
     if (!parsed.event && !parsed.warmup) return 0
     if (parsed.event !== null && (await internalAgent(home, parsed))) return 0
     // The adapter reads only the payload; where the session started comes from the hook's environment.
-    const launchDir = io.env.CLAUDE_PROJECT_DIR || parsed.cwd
+    const launchDir = parsed.launchDir || parsed.cwd
     const event: Event | null = parsed.event ? { ...parsed.event, launchDir } : null
     const projects = await projectsFor(parsed, event, launchDir, home)
     // A subagent starting above packages the session start found: those are its projects too, as

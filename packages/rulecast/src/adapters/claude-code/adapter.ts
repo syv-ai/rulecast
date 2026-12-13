@@ -164,7 +164,12 @@ export const claudeCodeAdapter: Adapter = {
   maxContextChars: CONTEXT_BUDGET,
   /** Recorded from 2.1.278: /compact re-attaches the 5 most recently read, edited or written files. */
   restoredFiles: 5,
-  parse: parseClaudeCode,
+  parse(input, env) {
+    const parsed = parseClaudeCode(input)
+    if (!parsed) return null
+    const launchDir = env?.CLAUDE_PROJECT_DIR
+    return launchDir ? { ...parsed, launchDir } : parsed
+  },
   format(delivery, event, options) {
     if (event.kind === "agent-start") return conventionDocs(delivery.conventionDocs ?? [])
     const text = renderAgentText(delivery, { ...options, notices: false, warnings: false })
@@ -303,5 +308,6 @@ export const claudeCodeAdapter: Adapter = {
     files: [{ file: HOOK_SCRIPT_FILE, content: HOOK_SCRIPT }],
     merge: mergeHooks,
     remove: removeHooks,
+    supportsWriteGuard: true,
   },
 }
