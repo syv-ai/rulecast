@@ -71,4 +71,4 @@ through the public interface; timeout remains bounded at 120 seconds.
 
 Synthetic public-runtime fixtures verify discovery suppression without paid model
 calls. Live interactive/print enforcement with authenticated models remains
-unverified and tracked in #52, rather than described as full Claude Code parity.
+unverified and tracked in #104, rather than described as full Claude Code parity.

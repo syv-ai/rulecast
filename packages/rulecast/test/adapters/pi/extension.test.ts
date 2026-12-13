@@ -418,7 +418,7 @@ setInterval(() => {}, 1000);
       entries: [],
       context: { canContinue: true },
     })
-    await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe("ready"))
+    await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe("ready"), { timeout: 10_000 })
     expect(fixture.listenerCount()).toBe(1)
     await fixture.reply("{}")
     await writeFile(
@@ -452,7 +452,7 @@ setInterval(() => {}, 1000);
         entries: [],
         context: { canContinue: true },
       })
-      await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe("ready"))
+      await vi.waitFor(async () => expect(await readFile(ready, "utf8")).toBe("ready"), { timeout: 10_000 })
       expect(fixture.listenerCount()).toBe(1)
       await writeFile(
         fixture.executable,

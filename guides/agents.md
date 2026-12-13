@@ -90,7 +90,8 @@ as unknown; arbitrary shell edits are not replayed. LLM replay still requires
 ### Capability mapping
 
 This is not a claim of full parity. Issues [#51][codex-issue] and [#52][pi-issue]
-remain open for upstream gaps and live validation.
+track the delivered integrations. Remaining native parity and live-validation work
+is tracked separately in [#104](https://github.com/syv-ai/rulecast/issues/104).
 
 | Capability | Claude Code | Codex | Pi |
 |---|---|---|---|

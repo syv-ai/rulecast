@@ -51,7 +51,7 @@ user's native authentication, without reading or copying credentials.
 
 Codex gains native patch guards, workflows, replay and thread-spawned ownership
 without duplicating core evaluation. General first-read visibility, hosted-worker
-child metadata and no-tools CLI judging remain explicit upstream gaps under #51.
+child metadata and no-tools CLI judging remain explicit upstream gaps tracked separately in #104.
 Live activation and interactive parity are not established by fixture tests.
 
 Verified contracts target [Codex rust-v0.177.4][source]. Native descendants share the
