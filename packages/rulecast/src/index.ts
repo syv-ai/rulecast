@@ -7,6 +7,8 @@
  */
 
 export { claudeCodeAdapter } from "./adapters/claude-code/adapter"
+export { piAdapter } from "./adapters/pi/adapter"
+export { codexAdapter } from "./adapters/codex/adapter"
 export { type BacklogSummary, renderBacklog, summarise } from "./adapters/cli/backlog"
 export { ADAPTERS, adapterByName } from "./adapters/index"
 export type { CompiledDetector, CompiledRule, DetectorRule, TouchRule } from "./core/compile/rule"
