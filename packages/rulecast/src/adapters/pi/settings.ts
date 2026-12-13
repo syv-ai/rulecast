@@ -18,6 +18,8 @@ const owned = (value: unknown) => value === reference || value === "rulecast.ts"
 
 export const piInstall: AdapterInstall = {
   markers: [".pi/"],
+  projectDiscovery: "launch",
+  activationNotice: "Approve the project-local Pi extension when Pi asks, then reload or restart Pi.",
   scopes: [{ scope: "shared", file: ".pi/settings.json", referenceMode: "value" }],
   command: reference,
   files: [{ file: ".pi/rulecast.ts", content: PI_EXTENSION }],

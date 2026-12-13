@@ -23,6 +23,7 @@ describe("detectProject: docs", () => {
     const detection = await detect({ "AGENTS.md": "# Agents\n\n## Errors\n" })
     expect(docFiles(detection)).toEqual([["AGENTS.md", null]])
     expect(detection.primaryDoc).toBe("AGENTS.md")
+    expect(detection.agents).toEqual([])
     expect(detection.docs[0]!.headings.map((heading) => heading.slug)).toEqual(["agents", "errors"])
   })
 
@@ -103,7 +104,7 @@ describe("detectionSummary", () => {
       [".claude/", ".codex/"],
     )
     expect(detectionSummary(detection)).toBe(
-      "python · AGENTS.md (imported by CLAUDE.md) · 1 other doc · Claude Code (.claude/) · Codex (.codex/, not supported yet)",
+      "python · AGENTS.md (imported by CLAUDE.md) · 1 other doc · Claude Code (.claude/) · Codex (.codex/)",
     )
   })
 })

@@ -61,7 +61,10 @@ export const codexAdapter: Adapter = {
     return { stdout: Object.keys(output).length > 0 ? JSON.stringify(output) : "", exitCode: 0 }
   },
   install: {
-    markers: [".codex/", "AGENTS.md"],
+    markers: [".codex/"],
+    projectDiscovery: "ancestors",
+    activationNotice:
+      "Codex hooks are configured, not verified as enabled. Open /hooks in Codex to review and trust them.",
     scopes: [{ scope: "shared", file: ".codex/hooks.json" }],
     command: HOOK_COMMAND,
     files: [{ file: HOOK_SCRIPT_FILE, content: HOOK_SCRIPT }],

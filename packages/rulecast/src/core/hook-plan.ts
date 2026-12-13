@@ -80,11 +80,12 @@ export interface PlanOptions {
 }
 
 /** Every hook command in settings. */
-export function commandsIn(value: unknown): string[] {
-  if (Array.isArray(value)) return value.flatMap(commandsIn)
+export function commandsIn(value: unknown, mode: "command" | "value" = "command"): string[] {
+  if (typeof value === "string") return mode === "value" ? [value] : []
+  if (Array.isArray(value)) return value.flatMap((child) => commandsIn(child, mode))
   if (typeof value !== "object" || value === null) return []
   return Object.entries(value).flatMap(([key, child]) =>
-    key === "command" && typeof child === "string" ? [child] : commandsIn(child),
+    key === "command" && typeof child === "string" ? [child] : commandsIn(child, mode),
   )
 }
 
@@ -121,6 +122,9 @@ export async function planHooks(
   options: PlanOptions = {},
 ): Promise<HookPlan> {
   const install = installOf(adapter)
+  if (!install.scopes.some((entry) => entry.scope === scope)) {
+    throw new ScopeError(`${adapter.name} has no ${scope} settings`)
+  }
   const guard = options.guard ?? true
   const scopeOf = (file: string) => install.scopes.find((each) => each.file === file)?.scope
   /**

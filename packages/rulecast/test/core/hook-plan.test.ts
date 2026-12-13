@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest"
-
 import { claudeCodeAdapter } from "../../src/adapters/claude-code/adapter"
 import { HOOK_COMMAND, HOOK_SCRIPT, HOOK_SCRIPT_FILE } from "../../src/adapters/claude-code/hook-script"
 import { mergeHooks } from "../../src/adapters/claude-code/settings"
+import { piAdapter } from "../../src/adapters/pi/adapter"
 import { type FileReader, planHooks } from "../../src/core/hook-plan"
 
 const SHARED = ".claude/settings.json"
@@ -202,4 +202,22 @@ describe("planHooks: rulecast's hooks in more than one settings file", () => {
     const { state } = await plan({ [SHARED]: older, [PERSONAL]: current })
     expect(state?.files).toEqual([{ file: HOOK_SCRIPT_FILE, problem: "missing" }])
   })
+})
+
+test("Pi's existing shared extension cannot satisfy unsupported personal scope", async () => {
+  await expect(
+    planHooks(reader({ ".pi/settings.json": '{"extensions":["./rulecast.ts"]}' }), piAdapter, "personal", 60_000),
+  ).rejects.toThrow("pi has no personal settings")
+})
+
+test("Pi settings referencing a missing bridge are reported as broken, not current", async () => {
+  const result = await planHooks(
+    reader({ ".pi/settings.json": '{"extensions":["./rulecast.ts","./foreign.ts"]}' }),
+    piAdapter,
+    "shared",
+    60_000,
+  )
+  expect(result.state?.files).toEqual([{ file: ".pi/rulecast.ts", problem: "missing" }])
+  expect(result.write?.settings).toBeNull()
+  expect(result.write?.files.map((file) => file.file)).toEqual([".pi/rulecast.ts"])
 })

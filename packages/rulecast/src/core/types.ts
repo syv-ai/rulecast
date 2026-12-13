@@ -593,6 +593,8 @@ export interface AdapterInstall {
     options?: { upgradeOnly?: boolean; guard?: boolean },
   ): { settings: unknown; added: string[]; updated?: string[] }
   remove(settings: unknown): { settings: unknown; removed: string[] }
+  projectDiscovery?: "ancestors" | "launch"
+  activationNotice?: string
   supportsWriteGuard?: boolean
 }
 
