@@ -16,7 +16,7 @@ import { runCli } from "../helpers/cli"
 import { localConfig } from "../helpers/config"
 import { createFixture } from "../helpers/fixture"
 import { createRepo, git } from "../helpers/git"
-import { TEST_HOME } from "../helpers/home"
+import { TEST_HOME, testEnv } from "../helpers/home"
 import { createProject } from "../helpers/project"
 import { createRuleRepo } from "../helpers/rule-repo"
 
@@ -575,7 +575,7 @@ describe("rulecast install", () => {
 
     const agent = await runCli(root, ["install", "--agent", "cursor"])
     expect(agent.code).toBe(2)
-    expect(agent.stderr).toContain('unknown agent "cursor" (use claude-code)')
+    expect(agent.stderr).toContain('unknown agent "cursor" (use claude-code, pi, codex)')
     const scope = await runCli(root, ["install", "--scope", "team"])
     expect(scope.code).toBe(2)
     expect(scope.stderr).toContain('unknown scope "team" (use shared, personal)')
@@ -670,5 +670,69 @@ describe("rulecast uninstall", () => {
     await rm(path.join(root, SHARED))
     expect(await runCli(root, ["uninstall"])).toMatchObject({ code: 0, stdout: `removed ${HOOK_SCRIPT_FILE}\n` })
     expect(existsSync(path.join(root, HOOK_SCRIPT_FILE))).toBe(false)
+  })
+})
+
+describe("native agent shared installation", () => {
+  test.each(["pi", "codex"])("%s installs only itself despite ambient Claude project state", async (agent) => {
+    const root = await createProject({ ".rulecast-config.yaml": "repos: []\n" })
+    const elsewhere = await createProject({ "keep.txt": "unchanged" })
+    const result = await runCli(root, ["install", "--agent", agent], "", { ...testEnv, CLAUDE_PROJECT_DIR: elsewhere })
+    expect(result.code).toBe(0)
+    expect(existsSync(path.join(root, agent === "pi" ? ".pi/settings.json" : ".codex/hooks.json"))).toBe(true)
+    expect(existsSync(path.join(root, ".claude"))).toBe(false)
+    expect(existsSync(path.join(elsewhere, `.${agent}`))).toBe(false)
+    if (agent === "codex") expect(result.stdout).toContain("/hooks")
+  })
+
+  test("default installs the detected agent and falls back only to Claude", async () => {
+    const plain = await createProject({ ".rulecast-config.yaml": "repos: []\n", "AGENTS.md": "# Shared instructions" })
+    expect((await runCli(plain, ["install"])).code).toBe(0)
+    expect(existsSync(path.join(plain, SHARED))).toBe(true)
+    expect(existsSync(path.join(plain, ".pi"))).toBe(false)
+    expect(existsSync(path.join(plain, ".codex"))).toBe(false)
+    const pi = await createProject({
+      ".rulecast-config.yaml": "repos: []\n",
+      ".pi/settings.json": '{"extensions":["./foreign.ts"],"theme":"dark"}',
+    })
+    expect((await runCli(pi, ["install"])).code).toBe(0)
+    expect(existsSync(path.join(pi, ".claude"))).toBe(false)
+    expect((await runCli(pi, ["uninstall", "--agent", "pi"])).code).toBe(0)
+    expect(await settingsOf(pi, ".pi/settings.json")).toEqual({ extensions: ["./foreign.ts"], theme: "dark" })
+    expect(existsSync(path.join(pi, ".pi/rulecast.ts"))).toBe(false)
+  })
+
+  test.each([[], ["--agent", "claude-code", "--agent", "pi"], ["--agent", "codex"]])(
+    "unsupported personal scope preflights every agent: %j",
+    async (...args: string[]) => {
+      const url = await createRuleRepo([{ tag: "v1.0.0", files: { ".rulecast-rules.yaml": "[]\n" } }])
+      const root = await createProject({
+        ".rulecast-config.yaml": repoConfig(url),
+        ".pi/settings.json": '{"extensions":["./foreign.ts"]}',
+        "CLAUDE.md": "# Claude",
+      })
+      const result = await runCli(root, ["install", "--scope", "personal", ...args])
+      expect(result.code).toBe(2)
+      expect(existsSync(repoDir(TEST_HOME, url, "v1.0.0"))).toBe(false)
+      expect(existsSync(path.join(root, ".claude"))).toBe(false)
+      expect(existsSync(path.join(root, ".codex"))).toBe(false)
+      expect(existsSync(path.join(root, ".pi/rulecast.ts"))).toBe(false)
+      expect(await settingsOf(root, ".pi/settings.json")).toEqual({ extensions: ["./foreign.ts"] })
+    },
+  )
+
+  test("uninstall retains a Pi script still referenced by foreign settings", async () => {
+    const root = await createProject({ ".rulecast-config.yaml": "repos: []\n" })
+    await runCli(root, ["install", "--agent", "pi"])
+    await writeFile(
+      path.join(root, ".pi/settings.json"),
+      JSON.stringify({ extensions: ["./rulecast.ts", "./foreign.ts"], foreign: { extensions: ["./rulecast.ts"] } }),
+    )
+    expect((await runCli(root, ["uninstall", "--agent", "pi"])).code).toBe(0)
+    expect(await settingsOf(root, ".pi/settings.json")).toEqual({
+      extensions: ["./foreign.ts"],
+      foreign: { extensions: ["./rulecast.ts"] },
+    })
+    expect(existsSync(path.join(root, ".pi/rulecast.ts"))).toBe(true)
   })
 })

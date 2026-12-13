@@ -28,7 +28,8 @@ export async function installRemedy(dir: string, adapter: Adapter, file: string 
   const personal = adapter.install?.scopes.find((each) => each.scope === "personal")
   // Said where doctor runs: a personal install from here writes the file sessions here read.
   const scope = personal !== undefined && file?.endsWith(personal.file) === true ? "personal" : "shared"
-  const install = scope === "personal" ? "rulecast install --scope personal here" : "rulecast install here"
+  const command = adapter.name === "claude-code" ? "rulecast install" : `rulecast install --agent ${adapter.name}`
+  const install = scope === "personal" ? `${command} --scope personal here` : `${command} here`
   // Never a command that would be refused: what clears the refusal comes first.
   const conflict = await scopeConflict(dir, adapter, scope).catch(() => null)
   return conflict === null ? install : `${conflict.clear.join(", then ")}, then ${install}`
@@ -62,6 +63,10 @@ export async function agentHookChecks(
     twiceCheck(dir, adapter),
     leftoverCheck(dir, adapter),
   ])
+  const notice = adapter.install?.activationNotice
+  if (notice && (await hookState(dir, adapter, verifyMs).catch(() => null)) !== null) {
+    checks.push({ level: "warning", what: `${adapter.label} activation`, detail: notice })
+  }
   return checks.filter((check): check is HookCheck => check !== null)
 }
 
@@ -167,7 +172,7 @@ async function guardCheck(
  */
 async function launchDirCheck(dir: string, adapter: Adapter, verifyMs: number): Promise<HookCheck | null> {
   const install = adapter.install
-  if (install === null) return null
+  if (install === null || install.projectDiscovery === "ancestors") return null
   const here = await ownHookState(dir, adapter, verifyMs).catch(() => null)
   if (here !== null) return null
   const start = path.resolve(dir)
@@ -200,10 +205,11 @@ async function launchDirCheck(dir: string, adapter: Adapter, verifyMs: number): 
   for (const ancestor of ancestorsUpTo(start, above[above.length - 1]!)) {
     if ((await hookState(ancestor, adapter, verifyMs).catch(() => null)) !== null) withHooks.push(ancestor)
   }
+  const command = adapter.name === "claude-code" ? "rulecast install" : `rulecast install --agent ${adapter.name}`
   const remedy =
     withHooks.length > 0
-      ? `start it in ${configLabel(start, withHooks[0]!)}, or run rulecast install here`
-      : "run rulecast install here, or where sessions start"
+      ? `start it in ${configLabel(start, withHooks[0]!)}, or run ${command} here`
+      : `run ${command} here, or where sessions start`
   return {
     level: "warning",
     what,
@@ -281,7 +287,9 @@ export async function hooksWithoutProject(dir: string, adapter: Adapter): Promis
           {
             level: "info" as const,
             what: adapter.label,
-            detail: `${state.file} runs rulecast for sessions started here`,
+            detail: adapter.install?.activationNotice
+              ? `${state.file} is configured. ${adapter.install.activationNotice}`
+              : `${state.file} runs rulecast for sessions started here`,
           },
         ]),
     ...checks.filter((check): check is HookCheck => check !== null),

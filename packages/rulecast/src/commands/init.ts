@@ -50,6 +50,7 @@ import {
   hookConfigs,
   hooksInstalled,
   refuseWriteRoots,
+  requireScopes,
   scopeConflict,
   scopeRoot,
   settingsDir,
@@ -215,7 +216,7 @@ const HK_TIMEOUT_MS = 30_000
 
 /**
  * The agents `init` installs hooks for unless told otherwise: the detected ones, or — when nothing
- * marks any agent yet — every adapter rulecast has. A project with only an AGENTS.md is the common
+ * marks any agent yet — Claude Code. A project with only an AGENTS.md is the common
  * case, and installing nothing there is the one default that makes rulecast do nothing at all.
  */
 export function defaultAgents(detected: readonly string[], adapters: readonly Adapter[]): Adapter[] {
@@ -395,6 +396,7 @@ export interface InitReport {
  */
 export async function initCommand(args: string[], registry: DetectorRegistry, io: CliIo): Promise<number> {
   const flags = parseFlags(args)
+  requireScopes(flags.agents, flags.scope)
   // The project is where init runs: its config there, or a new one. Its hooks go there too, where
   // sessions start (install.ts settingsDir).
   const root = settingsDir(io.cwd)
@@ -408,6 +410,12 @@ export async function initCommand(args: string[], registry: DetectorRegistry, io
     exists: markerExists(root),
     adapters: ADAPTERS,
   })
+
+  const agents = chooseAgents(detection, flags)
+  requireScopes(
+    agents.map((choice) => choice.adapter),
+    flags.scope,
+  )
 
   const scan = await projectHooks(root, io.env)
   const local = config?.repos.find((repo) => repo.repo === "local")
@@ -436,7 +444,6 @@ export async function initCommand(args: string[], registry: DetectorRegistry, io
     .filter((linter) => flags.linters.includes(linter.id) && !configured.has(linter.id))
     .map(linterRule)
   const offeredHooks = markSameAs(scan.offered, lintersOn.detected)
-  const agents = chooseAgents(detection, flags)
   const read = (file: string) => readSourceFile(root, file)
   const facts = await setupFacts({ root, files, read, exists: markerExists(root), adapters: ADAPTERS })
 
@@ -485,7 +492,10 @@ export async function initCommand(args: string[], registry: DetectorRegistry, io
 
   // The hooks serve every config a session started here reaches, as rulecast install's do.
   const own = config ?? defaultConfig()
-  const notes: string[] = [...lintersOn.notes]
+  const notes: string[] = [
+    ...lintersOn.notes,
+    ...agents.flatMap(({ adapter }) => (adapter.install?.activationNotice ? [adapter.install.activationNotice] : [])),
+  ]
   // Another config that does not load is not this one's to fix: said, and left out of the hooks' timeout.
   const reached = await hookConfigs(root, "init", own, (problem) =>
     notes.push(`${problem}\nLeft out of the hooks' timeout and repo fetch.`),

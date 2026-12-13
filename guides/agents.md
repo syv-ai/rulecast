@@ -18,7 +18,40 @@ When you correct the agent on how code here should be written, it may ask once w
 
 The plugin's version follows the CLI's. Claude Code does not update a third-party marketplace by itself: for a new release, run `claude plugin marketplace update rulecast`, then `claude plugin update rulecast@rulecast`, and restart Claude Code.
 
-## Other agents
+## Pi and Codex
+
+With a rulecast config already set up, install the bridge for your agent:
+
+```sh
+rulecast install --agent pi
+rulecast install --agent codex
+```
+
+Choose the command for your agent. Both support project-shared scope only; personal
+scope is rejected before fetching repositories or writing files. `rulecast init
+--agent pi` or `rulecast init --agent codex` creates the config and bridge together.
+Without `--agent`, init and install select detected agents, falling back to Claude
+Code when none is detected. A shared `AGENTS.md` does not identify Codex.
+
+Pi uses `.pi/settings.json` and a generated `.pi/rulecast.ts` extension. Approve the
+project-local extension when Pi asks, then reload or restart Pi. Project settings
+are read in the launch directory. The bridge targets Pi 1.10.0.
+
+Codex uses `.codex/hooks.json` and a generated shell bridge. Codex discovers trusted
+project layers from the project root to the working directory, including corresponding
+main-checkout layers in linked worktrees. Open `/hooks` in Codex to review and trust
+the hooks: configured settings do not prove that hooks are enabled. The integration
+targets Codex source 0.177.4; the installed 0.166 runtime has not verified the complete
+hook metadata contract. See the [official hook documentation](https://developers.openai.com/codex/hooks).
+
+Both bridges provide post-write findings and turn-end verification, not write guards.
+Pi tracks native reads; Codex does not track reads through shell commands. Neither
+bridge claims subagent integration. Native workflow skills and authenticated Pi or
+Codex LLM providers are not included; the Claude Code plugin commands above are
+Claude-specific. Installation preserves unrelated settings; use `rulecast uninstall
+--agent pi` or `rulecast uninstall --agent codex` to remove rulecast's bridge.
+
+## Setup documents for any agent
 
 rulecast ships docs written for coding agents, not for people. Paste the prompt from [Getting started](../README.md#getting-started) to yours and it sets rulecast up with you.
 

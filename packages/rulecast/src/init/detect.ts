@@ -45,7 +45,6 @@ export interface DetectInput {
 /** Agents rulecast recognises but has no adapter for yet; init lists them as "not supported yet". */
 export const KNOWN_AGENTS: readonly { name: string; label: string; markers: string[] }[] = [
   { name: "cursor", label: "Cursor", markers: [".cursor/"] },
-  { name: "codex", label: "Codex", markers: [".codex/"] },
 ]
 
 /** Claude Code's import line for a sibling AGENTS.md. */
