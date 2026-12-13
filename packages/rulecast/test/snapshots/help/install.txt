@@ -2,5 +2,5 @@ rulecast install [--agent <name>]... [--scope shared|personal]
 
 Add the agent hooks, or upgrade them, and fetch missing rule repos
 
-  --agent <name>           Only this agent; repeatable. Default: every supported agent
+  --agent <name>           Only claude-code, pi or codex; repeatable. Default: detected agents, else Claude Code
   --scope shared|personal  Write to the shared or the personal settings file

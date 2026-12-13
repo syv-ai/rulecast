@@ -2,7 +2,7 @@ rulecast init [--agent <name>... | --no-agents] [--scope shared|personal] [--lin
 
 Set rulecast up: config, settings, your existing git hooks as rules, agent hooks
 
-  --agent <name>           Install hooks for this agent (claude-code); repeatable. Default: the agents detected
+  --agent <name>           Install hooks for claude-code, pi or codex; repeatable. Default: detected agents, else Claude Code
   --no-agents              Install no agent hooks
   --scope shared|personal  Write hooks to the shared (default) or the personal settings file
   --linters id,id          Run these of the project's linters as rules, e.g. linter/ruff (--dry-run lists them)

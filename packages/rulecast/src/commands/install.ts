@@ -208,9 +208,20 @@ export async function hookState(
   verifyMs: number,
   guard = true,
 ): Promise<HookState | null> {
-  return (
-    (await ownHookState(root, adapter, verifyMs, guard)) ?? (await personalHookState(root, adapter, verifyMs, guard))
-  )
+  const own = await ownHookState(root, adapter, verifyMs, guard)
+  if (own !== null) return own
+  if (adapter.install?.projectDiscovery === "ancestors") {
+    const checkout = checkoutOf(root)
+    if (checkout !== null) {
+      const start = realpathOr(root)
+      for (let dir = start; dir !== checkout.top && path.dirname(dir) !== dir; ) {
+        dir = path.dirname(dir)
+        const state = await ownHookState(dir, adapter, verifyMs, guard)
+        if (state !== null) return { ...state, file: fromDir(root, path.join(dir, state.file)) }
+      }
+    }
+  }
+  return personalHookState(root, adapter, verifyMs, guard)
 }
 
 /** The shared hooks in `root` alone. */
@@ -220,7 +231,16 @@ export async function ownHookState(
   verifyMs: number,
   guard = true,
 ): Promise<HookState | null> {
-  return (await planHooks(reader(root), adapter, "shared", verifyMs, { guard, dir: root, only: "shared" })).state
+  const source = nativeHookSource(root, adapter)
+  const state = (await planHooks(reader(source), adapter, "shared", verifyMs, { guard, dir: source, only: "shared" }))
+    .state
+  return state === null || source === root
+    ? state
+    : {
+        ...state,
+        file: fromDir(root, path.join(source, state.file)),
+        files: state.files.map((artifact) => ({ ...artifact, file: fromDir(root, path.join(source, artifact.file)) })),
+      }
 }
 
 /** The personal hooks the agent reads for sessions in `root`, at the checkout's top. */
@@ -254,6 +274,7 @@ export interface InstallResult {
  */
 export function scopeRoot(dir: string, adapter: Adapter, scope: InstallScope): string {
   const entry = installOf(adapter).scopes.find((each) => each.scope === scope)
+  if (entry?.at === "launch") return dir
   if (entry?.at !== "checkout") return dir
   const checkout = checkoutOf(dir)
   if (checkout === null) return dir
@@ -261,6 +282,25 @@ export function scopeRoot(dir: string, adapter: Adapter, scope: InstallScope): s
   if (main !== null) return main
   // `dir` as it was spelled when it is the top itself, so its commands keep that spelling.
   return checkout.top === realpathOr(dir) ? dir : checkout.top
+}
+
+export function nativeHookSource(dir: string, adapter: Adapter): string {
+  if (adapter.name !== "codex") return dir
+  const checkout = checkoutOf(dir)
+  if (checkout === null) return dir
+  const main = mainCheckoutOf(checkout)
+  return main === null ? dir : path.resolve(main, path.relative(checkout.top, realpathOr(dir)))
+}
+
+export function requireInstallLocation(adapters: readonly Adapter[], dir: string): void {
+  for (const adapter of adapters) {
+    const source = nativeHookSource(dir, adapter)
+    if (source !== dir) {
+      throw new UsageError(
+        `Codex native hooks cannot be installed from a linked worktree; run rulecast install --agent codex or rulecast init in the corresponding main checkout directory: ${source}`,
+      )
+    }
+  }
 }
 
 /** A linked worktree's main checkout top, or null for a checkout that is no linked worktree. */
@@ -302,13 +342,16 @@ async function hookCommands(file: string | null, adapter: Adapter): Promise<stri
   if (current === null) return []
   const install = installOf(adapter)
   // The commands that are rulecast's: what removing them takes out.
-  const kept = new Set(commandsIn(inFile(file, () => install.remove(current.value)).settings))
-  return [...new Set(commandsIn(current.value).filter((command) => !kept.has(command)))]
+  const mode = install.scopes.find((entry) => file.endsWith(entry.file))?.referenceMode
+  const kept = new Set(commandsIn(inFile(file, () => install.remove(current.value)).settings, mode))
+  return [...new Set(commandsIn(current.value, mode).filter((command) => !kept.has(command)))]
 }
 
 /** Whether a settings file exists and holds the adapter's hooks. */
 async function holdsHooks(file: string | null, adapter: Adapter): Promise<boolean> {
-  return (await hookCommands(file, adapter)).length > 0
+  if (file === null) return false
+  const current = await readSettings(path.dirname(file), path.basename(file))
+  return current !== null && inFile(file, () => installOf(adapter).remove(current.value)).removed.length > 0
 }
 
 /**
@@ -449,6 +492,8 @@ export async function installHooks(
   /** A config the hooks serve has a refuse_write rule (refuseWriteRoots). */
   guard = true,
 ): Promise<InstallResult> {
+  requireScopes([adapter], scope)
+  requireInstallLocation([adapter], root)
   const conflict = await scopeConflict(root, adapter, scope)
   if (conflict !== null) throw new Error(conflict.reason)
   const at = scope === "shared" ? root : scopeRoot(root, adapter, scope)
@@ -505,6 +550,7 @@ export async function uninstallHooks(
   scope?: InstallScope,
 ): Promise<{ settings: { file: string; removed: string[] }[]; files: string[] }> {
   const install = installOf(adapter)
+  if (scope !== undefined) requireScopes([adapter], scope)
   const results: { file: string; removed: string[] }[] = []
   for (const { file } of install.scopes.filter((each) => scope === undefined || each.scope === scope)) {
     const current = await readSettings(root, file)
@@ -559,14 +605,35 @@ export async function leftoverPersonal(dir: string, adapter: Adapter): Promise<s
 }
 
 async function anyHolds(dir: string, adapter: Adapter): Promise<boolean> {
-  for (const { file } of installOf(adapter).scopes) {
+  const install = installOf(adapter)
+  for (const { file, referenceMode } of install.scopes) {
     if (await holdsHooks(path.join(dir, file), adapter)) return true
+    const current = await readSettings(dir, file)
+    if (current === null) continue
+    const references = commandsIn(current.value, referenceMode)
+    if (referenceMode === "value" && references.includes(install.command)) return true
+    if (references.some((reference) => install.files.some((artifact) => reference.includes(artifact.file)))) return true
   }
   return false
 }
 
-function selectAdapters(names: string[] | undefined): Adapter[] {
-  if (names === undefined) return ADAPTERS.filter((adapter) => adapter.install !== null)
+export function requireScopes(adapters: readonly Adapter[], scope: InstallScope): void {
+  for (const adapter of adapters) {
+    if (!installOf(adapter).scopes.some((entry) => entry.scope === scope)) {
+      throw new UsageError(`${adapter.name} has no ${scope} settings`)
+    }
+  }
+}
+
+export function detectedAdapters(dir: string): Adapter[] {
+  return ADAPTERS.filter((adapter) => adapter.install?.markers.some((marker) => existsSync(path.join(dir, marker))))
+}
+
+function selectAdapters(names: string[] | undefined, dir: string): Adapter[] {
+  if (names === undefined) {
+    const detected = detectedAdapters(dir)
+    return detected.length > 0 ? detected : [adapterByName("claude-code")!]
+  }
   const known = ADAPTERS.filter((adapter) => adapter.install !== null).map((adapter) => adapter.name)
   return names.map((name) => {
     const adapter = adapterByName(name)
@@ -595,6 +662,7 @@ export function printInstall(io: CliIo, adapter: Adapter, result: InstallResult)
     io.stdout(`installed ${adapter.label} hooks in ${result.file}: ${result.added.join(", ")}\n`)
   }
   for (const file of result.wrote) io.stdout(`wrote ${file}\n`)
+  if (adapter.install?.activationNotice) io.stdout(`${adapter.install.activationNotice}\n`)
   if (updated.length === 0 && others.length === 0 && result.added.length === 0 && result.wrote.length === 0) {
     io.stdout(`${adapter.label} hooks already installed in ${result.file}\n`)
   }
@@ -692,8 +760,10 @@ export async function installCommand(args: string[], registry: DetectorRegistry,
   if (scope !== "shared" && scope !== "personal") {
     throw new UsageError(`unknown scope "${scope}" (use shared, personal)`)
   }
-  const adapters = selectAdapters(values.agent)
   const dir = settingsDir(io.cwd)
+  const adapters = selectAdapters(values.agent, dir)
+  requireScopes(adapters, scope)
+  requireInstallLocation(adapters, dir)
   const { roots, configs, verifyMs } = await hookConfigs(dir, "install")
   if (roots.length === 0) {
     throw new Error(`no ${CONFIG_FILE} in ${io.cwd}, its parents or below it (run rulecast init)`)
@@ -721,7 +791,9 @@ export async function uninstallCommand(args: string[], io: CliIo): Promise<numbe
     throw new UsageError(`unknown scope "${scope}" (use shared, personal)`)
   }
   const dir = settingsDir(io.cwd)
-  for (const adapter of selectAdapters(values.agent)) {
+  const adapters = selectAdapters(values.agent, dir)
+  if (scope !== undefined) requireScopes(adapters, scope)
+  for (const adapter of adapters) {
     const { settings, files } = await uninstallHooks(dir, adapter, scope)
     if (settings.length === 0 && files.length === 0) {
       const elsewhere = scope === "shared" ? null : await personalElsewhere(dir, adapter)

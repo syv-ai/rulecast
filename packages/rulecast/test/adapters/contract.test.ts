@@ -62,7 +62,64 @@ const claudeCode: AdapterFixture = {
   settings: [{}, { hooks: { PostToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "echo mine" }] }] } }],
 }
 
-const FIXTURES: Record<string, AdapterFixture> = { "claude-code": claudeCode }
+const pi: AdapterFixture = {
+  payloads: [
+    {
+      name: "successful native write",
+      input: {
+        event: "tool_result",
+        toolName: "write",
+        input: { path: "src/math.ts" },
+        cwd: "/project",
+        sessionId: "s1",
+        isError: false,
+      },
+      expected: { cwd: "/project", event: editEvent, warmup: false },
+    },
+    {
+      name: "settling a completed turn",
+      input: { event: "agent_before_settle", outcome: "completed", cwd: "/project", sessionId: "s1" },
+      expected: {
+        cwd: "/project",
+        event: { kind: "verify", files: [], cwd: "/project", session: { id: "s1" } },
+        warmup: false,
+      },
+    },
+  ],
+  deliveries: claudeCode.deliveries,
+  settings: [{ extensions: [] }, { extensions: ["./foreign.ts", { source: "npm:foreign" }], theme: "dark" }],
+}
+
+const codex: AdapterFixture = {
+  payloads: [
+    {
+      name: "native patch result",
+      input: {
+        hook_event_name: "PostToolUse",
+        tool_name: "apply_patch",
+        tool_use_id: "t1",
+        tool_input: { command: "*** Begin Patch\n*** Update File: src/math.ts\n@@\n-old\n+new\n*** End Patch" },
+        tool_response: "Success",
+        cwd: "/project",
+        session_id: "s1",
+      },
+      expected: { cwd: "/project", event: { ...editEvent, toolUseId: "t1" }, warmup: false },
+    },
+    {
+      name: "native stop",
+      input: { hook_event_name: "Stop", stop_hook_active: false, cwd: "/project", session_id: "s1" },
+      expected: {
+        cwd: "/project",
+        event: { kind: "verify", files: [], cwd: "/project", session: { id: "s1" } },
+        warmup: false,
+      },
+    },
+  ],
+  deliveries: claudeCode.deliveries,
+  settings: claudeCode.settings,
+}
+
+const FIXTURES: Record<string, AdapterFixture> = { "claude-code": claudeCode, pi, codex }
 
 test("every adapter has a contract fixture", () => {
   expect(ADAPTERS.map((adapter) => adapter.name).sort()).toEqual(Object.keys(FIXTURES).sort())

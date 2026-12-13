@@ -36,7 +36,10 @@ export const COMMANDS: CommandHelp[] = [
       "rulecast init [--agent <name>... | --no-agents] [--scope shared|personal] [--linters id,id] [--hooks id,id] [--catalog id,id] [--generated path,path] [--vendored path,path] [--llm-model <name>] [--llm-provider <name>] [--conventions <path>] [--weekly-summary] [--dry-run] [--format terminal|json]",
     summary: "Set rulecast up: config, settings, your existing git hooks as rules, agent hooks",
     flags: [
-      ["--agent <name>", "Install hooks for this agent (claude-code); repeatable. Default: the agents detected"],
+      [
+        "--agent <name>",
+        "Install hooks for claude-code, pi or codex; repeatable. Default: detected agents, else Claude Code",
+      ],
       ["--no-agents", "Install no agent hooks"],
       ["--scope shared|personal", "Write hooks to the shared (default) or the personal settings file"],
       ["--linters id,id", "Run these of the project's linters as rules, e.g. linter/ruff (--dry-run lists them)"],
@@ -67,7 +70,7 @@ export const COMMANDS: CommandHelp[] = [
     synopsis: "rulecast install [--agent <name>]... [--scope shared|personal]",
     summary: "Add the agent hooks, or upgrade them, and fetch missing rule repos",
     flags: [
-      ["--agent <name>", "Only this agent; repeatable. Default: every supported agent"],
+      ["--agent <name>", "Only claude-code, pi or codex; repeatable. Default: detected agents, else Claude Code"],
       ["--scope shared|personal", "Write to the shared or the personal settings file"],
     ],
   },

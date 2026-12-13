@@ -8,7 +8,9 @@
 
 export { claudeCodeAdapter } from "./adapters/claude-code/adapter"
 export { type BacklogSummary, renderBacklog, summarise } from "./adapters/cli/backlog"
+export { codexAdapter } from "./adapters/codex/adapter"
 export { ADAPTERS, adapterByName } from "./adapters/index"
+export { piAdapter } from "./adapters/pi/adapter"
 export type { CompiledDetector, CompiledRule, DetectorRule, TouchRule } from "./core/compile/rule"
 export { isDetectorRule } from "./core/compile/rule"
 // Every type a field of `CompiledRule` is declared with, so a third-party detector or adapter can

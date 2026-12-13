@@ -3,14 +3,15 @@ import { cp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { beforeAll, describe, expect, test } from "vitest"
 import { parse } from "yaml"
-
+import { ADAPTERS } from "../../src/adapters"
+import { claudeCodeAdapter } from "../../src/adapters/claude-code/adapter"
 import {
   HOOK_COMMAND,
   HOOK_SCRIPT,
   HOOK_SCRIPT_FILE,
   personalHookCommand,
 } from "../../src/adapters/claude-code/hook-script"
-import type { CatalogFit, InitReport } from "../../src/commands/init"
+import { type CatalogFit, defaultAgents, type InitReport } from "../../src/commands/init"
 import { CONFIG_FILE } from "../../src/core/config/load"
 import type { Env } from "../../src/core/home"
 import { catalogFiles, createCatalogRepo } from "../helpers/catalog"
@@ -20,6 +21,10 @@ import { testEnv } from "../helpers/home"
 import { stubTool } from "../helpers/linters"
 import { createProject } from "../helpers/project"
 import { createRuleRepo } from "../helpers/rule-repo"
+
+test("init defaults to Claude Code when no installed agent is detected", () => {
+  expect(defaultAgents([], ADAPTERS)).toEqual([claudeCodeAdapter])
+})
 
 /** A Python project whose CLAUDE.md imports AGENTS.md (so Claude Code is detected). */
 const PROJECT: Record<string, string> = {
@@ -785,4 +790,42 @@ describe("rulecast init", () => {
     }
     expect(existsSync(path.join(root, CONFIG_FILE))).toBe(false)
   })
+})
+
+test.each(["pi", "codex"])("init rejects %s personal scope before writing config or hooks", async (agent) => {
+  const root = await createRepo({ "AGENTS.md": "# Shared instructions" })
+  const result = await init(
+    root,
+    "--agent",
+    "claude-code",
+    "--agent",
+    agent,
+    "--scope",
+    "personal",
+    "--catalog",
+    "missing-rule",
+  )
+  expect(result.code).toBe(2)
+  expect(result.stderr).toContain(`${agent} has no personal settings`)
+  for (const file of [CONFIG_FILE, ".claude", ".pi", ".codex"]) expect(existsSync(path.join(root, file))).toBe(false)
+})
+
+test("detected native agents with default personal scope do not partially initialize Claude", async () => {
+  const root = await createRepo({ "CLAUDE.md": "# Claude", ".pi/settings.json": '{"extensions":["./foreign.ts"]}' })
+  const result = await init(root, "--scope", "personal")
+  expect(result.code).toBe(2)
+  expect(existsSync(path.join(root, CONFIG_FILE))).toBe(false)
+  expect(existsSync(path.join(root, ".claude"))).toBe(false)
+  expect(JSON.parse(await read(root, ".pi/settings.json"))).toEqual({ extensions: ["./foreign.ts"] })
+})
+
+test.each(["pi", "codex"])("init %s stays in the project despite ambient Claude state", async (agent) => {
+  const root = await createRepo({ "AGENTS.md": "# Shared instructions" })
+  const elsewhere = await createProject({ "keep.txt": "unchanged" })
+  const result = await runCli(root, ["init", "--agent", agent], "", { ...env, CLAUDE_PROJECT_DIR: elsewhere })
+  expect(result.code).toBe(0)
+  expect(existsSync(path.join(root, CONFIG_FILE))).toBe(true)
+  expect(existsSync(path.join(root, agent === "pi" ? ".pi/settings.json" : ".codex/hooks.json"))).toBe(true)
+  expect(existsSync(path.join(root, ".claude"))).toBe(false)
+  expect(existsSync(path.join(elsewhere, CONFIG_FILE))).toBe(false)
 })

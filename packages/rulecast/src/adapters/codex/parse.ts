@@ -1,0 +1,84 @@
+import { z } from "zod"
+
+import type { AdapterInput, Event } from "../../core/types"
+
+const common = z.object({
+  hook_event_name: z.string(),
+  cwd: z.string().min(1),
+  session_id: z.string().min(1),
+  agent_id: z.string().min(1).optional(),
+  source: z.string().optional(),
+  prompt: z.string().optional(),
+  stop_hook_active: z.boolean().optional(),
+  tool_name: z.string().optional(),
+  tool_use_id: z.string().min(1).optional(),
+  parent_tool_use_id: z.string().min(1).optional(),
+  tool_target_is_remote: z.boolean().optional(),
+  review_only: z.boolean().optional(),
+  tool_input: z.unknown().optional(),
+})
+
+const commandInput = z.object({ command: z.string() })
+
+function patchPaths(patch: string): string[] {
+  const lines = patch.replaceAll("\r\n", "\n").trimEnd().split("\n")
+  if (lines[0] !== "*** Begin Patch" || lines.at(-1) !== "*** End Patch") return []
+  const paths = new Set<string>()
+  for (const line of lines.slice(1, -1)) {
+    const match = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/.exec(line)
+    if (match !== null && !match[1]!.includes("\0")) paths.add(match[1]!)
+  }
+  return [...paths]
+}
+
+export function parseCodex(input: unknown): AdapterInput | null {
+  const parsed = common.safeParse(input)
+  if (!parsed.success) return null
+  const value = parsed.data
+  const { cwd, session_id: id, agent_id: agentId, hook_event_name: hook } = value
+  const session = agentId === undefined ? { id } : { id, agentId }
+  const base = { cwd, files: [] as string[], session }
+  const result = (event: Event | null, warmup = false): AdapterInput => ({ cwd, event, warmup })
+  switch (hook) {
+    case "SessionStart":
+      if (value.source === "compact") return result({ ...base, kind: "reset" })
+      if (["startup", "resume", "clear", "fork"].includes(value.source ?? "")) {
+        return result({ ...base, kind: "start" }, true)
+      }
+      return result(null)
+    case "UserPromptSubmit":
+      return result(typeof value.prompt === "string" ? { ...base, kind: "prompt" } : null)
+    case "Stop":
+      return result(typeof value.stop_hook_active === "boolean" ? { ...base, kind: "verify" } : null)
+    case "PreToolUse":
+    case "PostToolUse": {
+      if (hook === "PostToolUse" && !Object.hasOwn(input as object, "tool_response")) return result(null)
+      if (value.tool_target_is_remote === true || value.review_only === true) return result(null)
+      const command = commandInput.safeParse(value.tool_input)
+      if (!command.success || value.tool_use_id === undefined) return result(null)
+      if (value.tool_name === "Bash") {
+        return result({
+          ...base,
+          kind: hook === "PreToolUse" ? "shell-before" : "shell-after",
+          toolUseId: value.tool_use_id,
+          command: command.data.command,
+        })
+      }
+      if (hook === "PostToolUse" && value.tool_name === "apply_patch") {
+        if (value.parent_tool_use_id !== undefined) {
+          return result({
+            ...base,
+            kind: "shell-after",
+            toolUseId: value.parent_tool_use_id,
+            command: command.data.command,
+          })
+        }
+        const files = patchPaths(command.data.command)
+        return result(files.length > 0 ? { ...base, kind: "edit", files, toolUseId: value.tool_use_id } : null)
+      }
+      return result(null)
+    }
+    default:
+      return result(null)
+  }
+}

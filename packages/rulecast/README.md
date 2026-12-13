@@ -58,7 +58,17 @@ and follow it.
 
 The agent reads your repo, docs and agent memories, then shows you one page: the rules that fit (from your linters, your git hooks, generated code) and the few questions only you can answer. Nothing is written until you approve.
 
-The agent hooks run in Claude Code today. Another agent can set up the same rules for git hooks and CI.
+Agent hooks run in Claude Code, Pi and Codex. For an existing rulecast config:
+
+```sh
+rulecast install --agent claude-code
+rulecast install --agent pi
+rulecast install --agent codex
+```
+
+Choose your agent, not all three. Pi requires project extension approval; Codex
+requires reviewing and trusting hooks in `/hooks`. Pi and Codex check after writes,
+not before them. See [agent setup and limitations](https://github.com/syv-ai/rulecast/blob/main/guides/agents.md).
 
 Most rules come later, one at a time: when the agent makes a mistake that shouldn't happen again, run `/rulecast:add-rule`.
 
@@ -156,7 +166,7 @@ The edit hook is budgeted at p95 under 500 ms on a 30-rule project with warm cac
 
 0.20. Before 1.0 the config format and `rulecast run`'s output may change.
 
-Next: adapters for Codex, Cursor and OpenCode; Biome; an Azure OpenAI provider.
+Next: adapters for Cursor and OpenCode; Biome; an Azure OpenAI provider.
 
 ## License
 

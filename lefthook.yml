@@ -23,4 +23,4 @@ pre-commit:
 pre-push:
   jobs:
     - name: test
-      run: pnpm test
+      run: unset $(git rev-parse --local-env-vars) && pnpm test

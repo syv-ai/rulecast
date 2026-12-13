@@ -530,6 +530,7 @@ export interface Delivery {
 export interface AdapterInput {
   /** The agent's directory; the project root is found from it. */
   cwd: string
+  launchDir?: string
   /** null: nothing to run for this input. */
   event: Event | null
   /** Start detector warm-up (§13). */
@@ -558,7 +559,12 @@ export interface AdapterInstall {
    * `at: "checkout"`: the agent reads this file at the top of the checkout a session starts in (a
    * linked worktree's: the main checkout's top), not where the session starts.
    */
-  scopes: { scope: InstallScope; file: string; at?: "checkout" }[]
+  scopes: {
+    scope: InstallScope
+    file: string
+    at?: "checkout" | "launch"
+    referenceMode?: "command" | "value"
+  }[]
   /** The command every hook entry runs, unless `commandFor` says otherwise for a scope. */
   command: string
   /**
@@ -587,6 +593,9 @@ export interface AdapterInstall {
     options?: { upgradeOnly?: boolean; guard?: boolean },
   ): { settings: unknown; added: string[]; updated?: string[] }
   remove(settings: unknown): { settings: unknown; removed: string[] }
+  projectDiscovery?: "ancestors" | "launch"
+  activationNotice?: string
+  supportsWriteGuard?: boolean
 }
 
 export interface Adapter {
@@ -598,7 +607,7 @@ export interface Adapter {
   /** Recently read or edited files the agent re-attaches to its context after compaction; reset re-delivers their touch context (§9). 0 = none. */
   restoredFiles: number
   /** null: not an input this adapter handles. */
-  parse(input: unknown): AdapterInput | null
+  parse(input: unknown, env?: NodeJS.ProcessEnv): AdapterInput | null
   format(delivery: Delivery, event: Event, options: { maxMatchesPerRule: number }): { stdout: string; exitCode: number }
   /** null: the agent has no hooks to install. */
   install: AdapterInstall | null

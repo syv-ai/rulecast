@@ -55,6 +55,7 @@ import { coveredByHooks } from "./doctor-covered"
 import { agentHookChecks, hooksWithoutProject, installRemedy, judgedGuard, unfetchedRepos } from "./doctor-hooks"
 import {
   configLabel,
+  detectedAdapters,
   type HookRulecast,
   hookConfigs,
   hookRulecasts,
@@ -293,25 +294,41 @@ export async function doctorCommand(
   // The configs here whose refuse_write rules need the hook before every edit (agentHookChecks).
   const guardRoots = await refuseWriteRoots(await reachableConfigs(dir), registry, home)
   const unfetched = await unfetchedRepos(dir, home)
-  for (const adapter of ADAPTERS) {
-    if (adapter.install === null) continue
-    // Settings that cannot be read are a problem on this line, not the end of the report: the rest
-    // of what doctor checks does not depend on them.
-    let state: Awaited<ReturnType<typeof hookState>>
-    try {
-      state = await hookState(dir, adapter, verifyMs, await judgedGuard(dir, adapter, verifyMs, guardRoots, unfetched))
-    } catch (error) {
+  const detected = detectedAdapters(dir)
+  const hookResults = await Promise.all(
+    ADAPTERS.filter((adapter) => adapter.install !== null).map(async (adapter) => {
+      try {
+        const state = await hookState(
+          dir,
+          adapter,
+          verifyMs,
+          await judgedGuard(dir, adapter, verifyMs, guardRoots, unfetched),
+        )
+        return { adapter, state }
+      } catch (error) {
+        return { adapter, error }
+      }
+    }),
+  )
+  const relevant = hookResults.filter(
+    (result) => detected.includes(result.adapter) || "error" in result || result.state !== null,
+  )
+  const selected = relevant.length > 0 ? relevant : hookResults.filter(({ adapter }) => adapter.name === "claude-code")
+  for (const result of selected) {
+    const { adapter } = result
+    if ("error" in result) {
       const level: Level = ci ? "error" : "warning"
       count(level)
       io.stdout(
         line(
           level,
           adapter.label,
-          `cannot read the hooks: ${errorMessage(error)}; fix it, then run rulecast install here`,
+          `cannot read the hooks: ${errorMessage(result.error)}; fix it, then run rulecast install here`,
         ),
       )
       continue
     }
+    const { state } = result
     const file = state?.file ?? null
     // Installed but unrunnable is the worst of the three: the settings say it is wired up and
     // nothing ever happens. Found by installing rulecast on rulecast, where `rulecast` is neither
@@ -355,7 +372,7 @@ export async function doctorCommand(
     const reinstall = await installRemedy(dir, adapter, file)
     const detail =
       file === null
-        ? "not installed (run rulecast install here)"
+        ? `not installed (run ${reinstall})`
         : gone !== null
           ? // Every hook that runs the file fails first; with no rulecast either, both need doing.
             `${file} — but ${gone.file} is missing, so every hook ${state?.allRun ? "" : "that runs it "}fails; run ${reinstall}` +
