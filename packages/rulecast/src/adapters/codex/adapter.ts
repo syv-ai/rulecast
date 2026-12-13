@@ -1,38 +1,72 @@
-import type { Adapter, Delivery, Event } from "../../core/types"
-import { renderAgentText } from "../../core/delivery/render-agent"
+import { renderAgentText, repeatedLine } from "../../core/delivery/render-agent"
+import { disabledText } from "../../core/disabled"
+import type { Adapter } from "../../core/types"
+import { HOOK_COMMAND, HOOK_SCRIPT, HOOK_SCRIPT_FILE } from "./hook-script"
+import { parseCodex } from "./parse"
+import { mergeHooks, removeHooks } from "./settings"
 
 export const codexAdapter: Adapter = {
   name: "codex",
   label: "Codex",
-  maxContextChars: null,
+  maxContextChars: 9000,
   restoredFiles: 0,
-  parse(input) {
-    if (!input || typeof input !== "object") return null
-    const value = input as Record<string, unknown>
-    const cwd = typeof value.cwd === "string" ? value.cwd : ""
-    const eventName = typeof value.hook_event_name === "string" ? value.hook_event_name : ""
-    if (!cwd || !eventName) return null
-    const sessionId = typeof value.session_id === "string" ? value.session_id : "codex"
-    const base = { cwd, files: [] as string[], session: { id: sessionId } }
-    let event: Event | null = null
-    if (eventName === "SessionStart") event = { ...base, kind: "start" }
-    if (eventName === "Stop") event = { ...base, kind: "verify" }
-    if (eventName === "PostToolUse") {
-      const tool = value.tool_name
-      const params = value.tool_input && typeof value.tool_input === "object" ? value.tool_input as Record<string, unknown> : {}
-      if (tool === "apply_patch") {
-        const patch = typeof params.patch === "string" ? params.patch : ""
-        const files = [...patch.matchAll(/^\*\*(?:Update|Add|Delete) File: (.+)$/gm)].map((match) => match[1]!)
-        if (files.length) event = { ...base, files, kind: "edit" }
+  parse: parseCodex,
+  format(delivery, event, options) {
+    const text = renderAgentText(delivery, { ...options, notices: false, warnings: false })
+    const disabled = (delivery.disabled ?? []).map(disabledText)
+    const notices = [
+      ...(delivery.notices ?? []),
+      ...delivery.warnings,
+      ...(disabled.length > 0 ? [`Rules that did not run: ${disabled.join("; ")}`] : []),
+    ]
+    const output: Record<string, unknown> = {}
+    if (event.kind === "verify") {
+      if (delivery.stop === "block" || delivery.stop === "report" || delivery.stop === "incomplete") {
+        const preamble =
+          delivery.stop === "incomplete"
+            ? "Before finishing, state in your final report which rulecast checks did not run. Do not claim they passed."
+            : delivery.stop === "report"
+              ? "Before finishing, include these unresolved rulecast findings in your final report. Do not fix them just to satisfy this reporting request."
+              : delivery.unattended === true
+                ? "Resolve these rulecast findings before finishing. If a finding cannot be resolved, explain it in your final report; do not ask for user input."
+                : "Resolve these rulecast findings before finishing, or ask the user about a finding you dispute."
+        output.decision = "block"
+        output.reason = [
+          preamble,
+          ...(disabled.length > 0 ? [`Not checked:\n${disabled.map((item) => `- ${item}`).join("\n")}`] : []),
+          text,
+        ]
+          .filter(Boolean)
+          .join("\n\n")
+      } else {
+        if (delivery.stop === "capReached") notices.push("Rulecast stop limit reached; unresolved findings:", text)
+        else if (text !== "") notices.push(text)
+        const repeats = repeatedLine(delivery, true)
+        if (repeats !== null && !text.includes(repeats)) notices.push(repeats)
       }
-      if (tool === "exec_command") event = { ...base, kind: "shell-after", command: typeof params.command === "string" ? params.command : undefined }
+    } else if (text !== "") {
+      const hookEventName =
+        event.kind === "reset" || event.kind === "start"
+          ? "SessionStart"
+          : event.kind === "prompt"
+            ? "UserPromptSubmit"
+            : event.kind === "shell-before"
+              ? "PreToolUse"
+              : event.kind === "edit" || event.kind === "shell-after"
+                ? "PostToolUse"
+                : null
+      if (hookEventName !== null) output.hookSpecificOutput = { hookEventName, additionalContext: text }
     }
-    return { cwd, event, warmup: eventName === "SessionStart" }
+    if (notices.some(Boolean)) output.systemMessage = notices.filter(Boolean).join("\n\n")
+    return { stdout: Object.keys(output).length > 0 ? JSON.stringify(output) : "", exitCode: 0 }
   },
-  format(delivery: Delivery, event: Event, options) {
-    const text = renderAgentText(delivery, options)
-    if (event.kind === "verify" && delivery.stop === "block") return { stdout: JSON.stringify({ decision: "block", reason: text }), exitCode: 0 }
-    return { stdout: text, exitCode: 0 }
+  install: {
+    markers: [".codex/", "AGENTS.md"],
+    scopes: [{ scope: "shared", file: ".codex/hooks.json" }],
+    command: HOOK_COMMAND,
+    files: [{ file: HOOK_SCRIPT_FILE, content: HOOK_SCRIPT }],
+    merge: mergeHooks,
+    remove: removeHooks,
+    supportsWriteGuard: false,
   },
-  install: null,
 }
