@@ -43,6 +43,60 @@ describe("Codex native hook input", () => {
     })
   })
 
+  test.each(["worker", "explorer", "custom-reviewer"])(
+    "maps %s lifecycle with shared session and child ownership",
+    async (agent_type) => {
+      const child = { agent_id: "child-thread", agent_type, transcript_path: "/child.jsonl" }
+      expect(await codexAdapter.parse(payload("SubagentStart", child))).toEqual({
+        cwd: "/workspace",
+        event: {
+          kind: "agent-start",
+          cwd: "/workspace",
+          files: [],
+          session: { id: "synthetic-session", agentId: "child-thread" },
+        },
+        warmup: false,
+        agentType: agent_type,
+      })
+      expect(
+        await codexAdapter.parse(
+          payload("SubagentStop", {
+            ...child,
+            transcript_path: "/parent.jsonl",
+            agent_transcript_path: "/child.jsonl",
+            stop_hook_active: false,
+            last_assistant_message: null,
+          }),
+        ),
+      ).toMatchObject({
+        event: { kind: "verify", session: { id: "synthetic-session", agentId: "child-thread" } },
+        agentType: agent_type,
+      })
+    },
+  )
+
+  test("tool receipts distinguish root identity from child identity without inventing agent ids", async () => {
+    const tool = {
+      tool_name: "Bash",
+      tool_use_id: "call",
+      tool_input: { command: "echo hello" },
+      tool_response: "hello",
+    }
+    for (const hook of ["PreToolUse", "PostToolUse"]) {
+      for (const identity of [{}, { agent_id: "synthetic-session", agent_type: "default" }]) {
+        expect((await codexAdapter.parse(payload(hook, { ...tool, ...identity })))?.event?.session).toEqual({
+          id: "synthetic-session",
+        })
+      }
+      expect(
+        await codexAdapter.parse(payload(hook, { ...tool, agent_id: "child-thread", agent_type: "worker" })),
+      ).toMatchObject({
+        event: { session: { id: "synthetic-session", agentId: "child-thread" }, toolUseId: "call" },
+        agentType: "worker",
+      })
+    }
+  })
+
   test("pairs canonical Bash calls, including a nonzero command completion", async () => {
     const input = { tool_name: "Bash", tool_use_id: "call-7", tool_input: { command: "write-files; false" } }
     expect(await codexAdapter.parse(payload("PreToolUse", input))).toMatchObject({
@@ -91,6 +145,13 @@ describe("Codex native hook input", () => {
     }
     for (const input of [
       payload("Unknown"),
+      payload("SubagentStart"),
+      payload("SubagentStart", { agent_id: "child" }),
+      payload("SubagentStart", { agent_type: "worker" }),
+      payload("SubagentStart", { agent_id: "child", agent_type: "" }),
+      payload("SubagentStop", { agent_id: "child", agent_type: "worker" }),
+      payload("SubagentStop", { stop_hook_active: false }),
+      payload("SubagentStop", { agent_id: "child", agent_type: "", stop_hook_active: false }),
       payload("Stop"),
       payload("PostToolUse", {
         tool_name: "Bash",
@@ -146,6 +207,30 @@ describe("Codex native hook output", () => {
     expect(output.systemMessage).toContain("Config changed")
     expect(output.systemMessage).toContain("Detector unavailable")
   })
+
+  test("delivers subagent startup context with the native lifecycle event name", async () => {
+    const parsed = await codexAdapter.parse(payload("SubagentStart", { agent_id: "child", agent_type: "worker" }))
+    const delivery = { ...emptyDelivery(), agentNotices: ["Read the project conventions before editing."] }
+    const output = JSON.parse(codexAdapter.format(delivery, parsed!.event!, options).stdout)
+    expect(output.hookSpecificOutput).toEqual({
+      hookEventName: "SubagentStart",
+      additionalContext: "Read the project conventions before editing.",
+    })
+  })
+
+  test.each(["block", "report", "incomplete"] as const)(
+    "%s holds SubagentStop with native decision and reason",
+    async (stop) => {
+      const parsed = await codexAdapter.parse(
+        payload("SubagentStop", { agent_id: "child", agent_type: "worker", stop_hook_active: false }),
+      )
+      const output = codexAdapter.format({ ...emptyDelivery(), stop }, parsed!.event!, options)
+      expect(output.exitCode).toBe(0)
+      expect(JSON.parse(output.stdout)).toMatchObject({ decision: "block", reason: expect.any(String) })
+      expect(JSON.parse(output.stdout).reason.length).toBeGreaterThan(0)
+      expect(JSON.parse(output.stdout).hookSpecificOutput).toBeUndefined()
+    },
+  )
 
   test.each(["block", "report", "incomplete"] as const)("%s holds Stop with native decision and reason", (stop) => {
     const delivery = { ...emptyDelivery(), stop }

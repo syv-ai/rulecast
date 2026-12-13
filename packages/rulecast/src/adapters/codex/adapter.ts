@@ -56,13 +56,15 @@ export const codexAdapter: Adapter = {
       const hookEventName =
         event.kind === "reset" || event.kind === "start"
           ? "SessionStart"
-          : event.kind === "prompt"
-            ? "UserPromptSubmit"
-            : event.kind === "shell-before"
-              ? "PreToolUse"
-              : event.kind === "edit" || event.kind === "shell-after"
-                ? "PostToolUse"
-                : null
+          : event.kind === "agent-start"
+            ? "SubagentStart"
+            : event.kind === "prompt"
+              ? "UserPromptSubmit"
+              : event.kind === "shell-before"
+                ? "PreToolUse"
+                : event.kind === "edit" || event.kind === "shell-after"
+                  ? "PostToolUse"
+                  : null
       if (hookEventName !== null) output.hookSpecificOutput = { hookEventName, additionalContext: text }
     }
     if (notices.some(Boolean)) output.systemMessage = notices.filter(Boolean).join("\n\n")
