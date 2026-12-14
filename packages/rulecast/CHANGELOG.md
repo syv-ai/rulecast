@@ -1,5 +1,43 @@
 # @syv-ai/rulecast
 
+## 0.21.0
+
+### Minor Changes
+
+- 7aa8020: Add native Codex patch guards, setup/add-rule skills, subagent lifecycle handling,
+  recorded-session replay, and native-authenticated LLM judging. Preserve edited workflow
+  files during upgrades and uninstall; document remaining native-event and
+  judging-isolation limitations.
+- 2b3b191: Add native Pi and Codex hooks for post-write feedback and bounded turn-end
+  verification, with shared-project installation and activation diagnostics. This is
+  a first increment toward #51 and #52; both issues remain open for full integration.
+  
+  Reconcile intercepted Codex shell patches immediately, reject native Codex installs
+  from linked worktrees before writes or fetches, and resolve doctor checks against
+  the corresponding main-checkout hooks. Preserve generated hook scripts referenced
+  by surviving foreign wrappers. Allow interactive Pi Escape to cancel settlement
+  verification without a streaming signal, and treat empty successful hook output as
+  no delivery. RPC settlement cancellation remains bounded by the hook timeout.
+- 17819ed: Support user-wide Codex personal hooks with native scope resolution, known-overlap
+  rejection and protected ownership. Keep Codex skills project-only and native trust
+  review explicit.
+  
+  Select Pi judging models atomically in one isolated public SDK worker, with empty
+  tools/resources and in-memory settings/session while leaving native authentication
+  SDK-owned. Fix native setup skill YAML descriptions so published hosts discover them.
+  
+  Add opt-in real-host validation with loopback-only model backends and document verified
+  scenarios separately from remaining upstream gaps and unverified OAuth/billing.
+- 6231322: Add Pi prewrite guards, native setup/add-rule skills, user-wide installation,
+  recorded-session replay and isolated CLI-backed LLM checks using native
+  authentication. Preserve user-owned workflows and prevent duplicate activation
+  when project and personal installations coexist.
+
+### Patch Changes
+
+- 45c5e98: Recommend the standalone pre-commit mirror, which installs its own pinned Rulecast
+  runtime, and keep pre-commit version pins in sync with releases.
+
 ## 0.20.1
 
 ### Patch Changes
