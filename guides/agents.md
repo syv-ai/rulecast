@@ -104,8 +104,8 @@ as unknown; arbitrary shell edits are not replayed. LLM replay still requires
 
 This is not a claim of full parity. Closed issues [#51][codex-issue] and [#52][pi-issue]
 track the delivered integrations; the Codex #103 and Pi #105 follow-ups are merged.
-Native validation and remaining upstream gaps are recorded in
-[#104](https://github.com/syv-ai/rulecast/issues/104), not a claim of complete parity.
+Native validation and accepted scope are recorded in
+[#104](https://github.com/syv-ai/rulecast/issues/104). Read-time guidance, complete child attribution and immediate RPC settlement cancellation are optional parity features, not requirements for edit-based enforcement.
 
 | Capability | Claude Code | Codex | Pi |
 |---|---|---|---|
@@ -213,7 +213,7 @@ Pi's public lifecycle does not establish portable general subagent ownership.
 Custom launcher extensions are not a substitute. RPC settlement cancellation
 retains the limitation above. Codex judging has no public empty-tool allowlist;
 general read events and hosted-worker child tool metadata also remain upstream
-gaps. These gaps cannot be fixed by weakening isolation or inventing events. See
+limitations. They are accepted limitations of edit-based enforcement, not claims that missing native events have been implemented. See
 [ADR 0004][pi-adr] and [ADR 0008](../docs/adr/0008-codex-native-judging.md).
 
 ### Native validation without paid requests
@@ -243,7 +243,9 @@ billing, nor does it claim paid-model behavior or full parity.
 A separate Codex native-auth smoke test makes one model request. It skips unless
 explicitly enabled and supplied with absolute paths to the official CLI and native
 CODEX_HOME, plus an exact model ID. Approve the possible provider charge before
-opting in with `RULECAST_CODEX_PAID_SMOKE=1`.
+opting in with `RULECAST_CODEX_PAID_SMOKE=1`. Native ChatGPT authentication was verified with the available `gpt-5.6-luna` model.
+
+Pi real-auth validation separately verified the isolated judge and the public SDK print, RPC and interactive PTY mode implementations using `openai-codex/gpt-5.6-luna`. The mode test requires `RULECAST_PI_PAID_SMOKE=1`, an explicit `RULECAST_NATIVE_PI_AUTH_PATH` and `RULECAST_NATIVE_PI_MODEL`. Only the SDK reads the referenced native auth store; resources, settings, session and working directories remain disposable, with no credential copying. The three mode cases each made one prompt. These are public SDK mode tests, not an authenticated rerun of ordinary CLI bootstrap; the latter’s enforcement and startup paths are covered by the separate loopback tests. Neither successful authentication nor model-reported usage is a billing receipt.
 
 Prerequisites: build dependencies, Git, Python 3 with PTY support, Node, and the
 published host executable/package already available locally. Use an official

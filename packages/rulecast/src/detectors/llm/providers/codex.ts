@@ -40,7 +40,8 @@ export const codexProvider: LlmProvider = {
     ) {
       throw new LlmUnavailableError("Codex judging requires an exact native Codex model ID; aliases are not supported")
     }
-    const executable = await resolveCodex(request.env, request.signal)
+    const env = nativeEnvironment(request.env, request.cwd)
+    const executable = await resolveCodex(env, request.signal)
     const cwd = await mkdtemp(path.join(tmpdir(), "rulecast-codex-"))
     try {
       const schemaPath = path.join(cwd, "schema.json")
@@ -58,6 +59,16 @@ export const codexProvider: LlmProvider = {
           "approval_policy=never",
           "--skip-git-repo-check",
           "--ignore-user-config",
+          "--disable",
+          "hooks",
+          "--disable",
+          "plugin_hooks",
+          "--disable",
+          "plugins",
+          "--disable",
+          "apps",
+          "--disable",
+          "shell_tool",
           "--model",
           request.model,
           "--output-schema",
@@ -69,7 +80,7 @@ export const codexProvider: LlmProvider = {
         {
           cwd,
           input: request.prompt,
-          env: nativeEnvironment(request.env, request.cwd),
+          env,
           signal: request.signal,
           killAfterAbortMs: 200,
         },
@@ -78,9 +89,9 @@ export const codexProvider: LlmProvider = {
       if (result.code !== 0) {
         throw new Error(`Codex judge failed (process exit ${result.code ?? "unknown"})`)
       }
-      const terminalTurn = events.filter((event) =>
-        ["turn.completed", "turn.failed", "turn.interrupted"].includes(String(event?.type)),
-      ).at(-1)
+      const terminalTurn = events
+        .filter((event) => ["turn.completed", "turn.failed", "turn.interrupted"].includes(String(event?.type)))
+        .at(-1)
       if (terminalTurn?.type !== "turn.completed")
         throw new Error("Codex judge failed (terminal turn was not completed)")
       let answer: unknown
@@ -96,11 +107,12 @@ export const codexProvider: LlmProvider = {
   },
   async available({ env, cwd, signal }) {
     try {
-      const executable = await resolveCodex(env, signal)
+      const normalizedEnv = nativeEnvironment(env, cwd)
+      const executable = await resolveCodex(normalizedEnv, signal)
       const version = await runCli(executable, ["--version"], {
         cwd: tmpdir(),
         input: "",
-        env: nativeEnvironment(env),
+        env: normalizedEnv,
         signal,
       })
       if (version.code !== 0 || !supportedVersion(version.stdout)) {

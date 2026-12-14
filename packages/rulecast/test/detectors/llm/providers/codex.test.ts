@@ -28,7 +28,7 @@ if (process.argv[2] === 'exec') {
     failed: [{type:'turn.failed'}],
     missing: [{type:'item.completed'}],
     incomplete: [{type:'turn.completed'}, {type:'turn.failed'}],
-  }[process.env.SCENARIO];
+  }[process.env.SCENARIO] ?? [{type:'turn.completed'}];
   for (const event of events) console.log(JSON.stringify(event));
   process.exit(process.env.SCENARIO === 'exit' ? 7 : 0);
 }

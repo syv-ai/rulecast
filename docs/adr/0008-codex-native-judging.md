@@ -17,7 +17,7 @@ Add `llm.provider: codex` as a native Codex CLI adapter. Require Codex CLI 0.177
 newer and an exact model ID; do not treat Claude aliases as Codex models. Run one
 `codex exec --ephemeral --json --sandbox read-only` invocation in a temporary working
 directory with non-interactive approval handling, `--skip-git-repo-check` and
-`--ignore-user-config`. Pass the prompt on stdin and enforce structured findings with
+`--ignore-user-config`. Explicitly disable the public hooks, plugin_hooks, plugins, apps and shell_tool features to reduce recursive and external execution. This remains a reduced-capability session, not a complete empty-tool policy. Pass the prompt on stdin and enforce structured findings with
 output schema and output-last-message files. Accept results only after exit status zero,
 a `turn.completed` event, and schema validation. Respect the request abort signal;
 Rulecast does not retry the invocation.
@@ -25,8 +25,7 @@ Rulecast does not retry the invocation.
 Do not create a key, read credentials or change native login. Codex retains ownership of
 native authentication. The standard native login is supported; custom provider profiles
 are not guaranteed when user configuration is ignored. The provider reports availability
-through the CLI version and `codex login status` checks, without printing status output
-or inspecting auth files.
+through the CLI version check without inference or inspecting auth files. Availability means compatibility, not authenticated model access. The paid smoke test verifies the latter separately.
 
 The temporary cwd, ephemeral mode and ignored user configuration reduce inherited
 project/user execution context; they do not prove that every source of configuration,
