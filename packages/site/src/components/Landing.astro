@@ -52,6 +52,7 @@ const agents = [
         tabindex="0"
         data-agent-panel={agent.id}
         data-active={index === 0 ? "true" : "false"}
+        hidden={index !== 0}
       >
         <div class="rc-hero-commands">
           {agent.commands.map((command) => (
@@ -200,6 +201,14 @@ const agents = [
     })
   }
 </script>
+
+<noscript>
+  <style is:inline>
+    .rc-agent-panel[hidden] {
+      display: block;
+    }
+  </style>
+</noscript>
 
 <style is:global>
   /* The splash page's own title panel: the hero carries the page's h1. */
