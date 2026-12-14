@@ -69,18 +69,20 @@ export const codexProvider: LlmProvider = {
         {
           cwd,
           input: request.prompt,
-          env: nativeEnvironment(request.env),
+          env: nativeEnvironment(request.env, request.cwd),
           signal: request.signal,
           killAfterAbortMs: 200,
         },
       )
       const events = result.stdout.split(/\r?\n/).filter(Boolean).map(parseEvent)
       if (result.code !== 0) {
-        const types = events.flatMap((event) => (typeof event?.type === "string" ? [event.type] : []))
-        throw new Error(`Codex judge failed (exit ${result.code}; events: ${types.join(", ") || "none"})`)
+        throw new Error(`Codex judge failed (process exit ${result.code ?? "unknown"})`)
       }
-      if (!events.some((event) => event?.type === "turn.completed"))
-        throw new Error("Codex judge did not complete successfully")
+      const terminalTurn = events.filter((event) =>
+        ["turn.completed", "turn.failed", "turn.interrupted"].includes(String(event?.type)),
+      ).at(-1)
+      if (terminalTurn?.type !== "turn.completed")
+        throw new Error("Codex judge failed (terminal turn was not completed)")
       let answer: unknown
       try {
         answer = JSON.parse(await readFile(outputPath, "utf8"))
@@ -104,15 +106,7 @@ export const codexProvider: LlmProvider = {
       if (version.code !== 0 || !supportedVersion(version.stdout)) {
         return { ok: false, detail: "Codex CLI 0.177.4 or newer is required" }
       }
-      const login = await runCli(executable, ["login", "status"], {
-        cwd,
-        input: "",
-        env: nativeEnvironment(env),
-        signal,
-      })
-      return login.code === 0
-        ? { ok: true, detail: `${executable} (native login available)` }
-        : { ok: false, detail: "Codex CLI is not logged in; authenticate with `codex login`" }
+      return { ok: true, detail: `${executable} (native CLI available)` }
     } catch (error) {
       signal.throwIfAborted()
       return { ok: false, detail: error instanceof Error ? error.message : String(error) }
@@ -148,9 +142,15 @@ function supportedVersion(value: string): boolean {
   return major > 0 || (major === 0 && (minor > 177 || (minor === 177 && patch >= 4)))
 }
 
-function nativeEnvironment(input: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function nativeEnvironment(input: NodeJS.ProcessEnv, cwd?: string): NodeJS.ProcessEnv {
   const env = { ...input }
   delete env.RULECAST_HOME
+  if (cwd) {
+    for (const key of ["HOME", "CODEX_HOME"] as const) {
+      const value = env[key]
+      if (value && !path.isAbsolute(value)) env[key] = path.resolve(cwd, value)
+    }
+  }
   return env
 }
 
