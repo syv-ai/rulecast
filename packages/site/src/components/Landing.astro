@@ -32,6 +32,7 @@ const agents = [
   <header class="rc-hero">
     <h1>Your project's conventions, checked while your coding agent works.</h1>
     <div class="rc-agent-tabs" role="tablist" aria-label="Choose your coding agent">
+      <span class="rc-agent-indicator" aria-hidden="true" hidden></span>
       {agents.map((agent, index) => (
         <button
           id={`tab-${agent.id}`}
@@ -127,16 +128,13 @@ const agents = [
   if (tabs.length && panels.length) {
     const tabList = tabs[0].parentElement!
     tabList.classList.add("rc-agent-tabs-enhanced")
-    const indicator = document.createElement("span")
-    indicator.className = "rc-agent-indicator"
-    indicator.setAttribute("aria-hidden", "true")
-    tabList.prepend(indicator)
+    const indicator = tabList.querySelector<HTMLElement>(".rc-agent-indicator")!
+    indicator.hidden = false
 
     const positionIndicator = (tab: HTMLButtonElement, instant = false) => {
       indicator.classList.toggle("rc-agent-indicator-instant", instant)
       indicator.style.width = `${tab.offsetWidth}px`
       indicator.style.transform = `translateX(${tab.offsetLeft}px)`
-      if (instant) requestAnimationFrame(() => indicator.classList.remove("rc-agent-indicator-instant"))
     }
 
     const selectAgent = (selected: HTMLButtonElement, focus = false, instant = false) => {
@@ -155,7 +153,6 @@ const agents = [
 
 
     positionIndicator(tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0], true)
-    requestAnimationFrame(() => indicator.classList.remove("rc-agent-indicator-instant"))
     window.addEventListener("resize", () => {
       const active = tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0]
       positionIndicator(active, true)
@@ -167,7 +164,7 @@ const agents = [
 
     for (const panel of panels) panel.hidden = panel.dataset.active !== "true"
     for (const tab of tabs) {
-      tab.addEventListener("click", () => selectAgent(tab))
+      tab.addEventListener("click", (event) => selectAgent(tab, false, event.detail === 0))
       tab.addEventListener("keydown", (event) => {
         const index = tabs.indexOf(tab)
         const next = event.key === "Home" ? 0
