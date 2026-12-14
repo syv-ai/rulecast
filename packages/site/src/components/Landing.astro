@@ -1,37 +1,77 @@
 ---
-/**
- * The landing page. What rulecast does and the two Claude Code commands that set it up; a
- * convention becoming a rule becoming what the agent hears; how to start setup from another agent
- * (the hero already has the Claude Code commands); and where to go next. The prompt for other
- * agents is the README's own (read at build time).
- */
 import { routeUrl } from "../../scripts/links"
 import { agentPrompt } from "../../scripts/sources"
 import ConventionFlow from "./ConventionFlow.astro"
 
 const install = "/plugin install rulecast --marketplace syv-ai/rulecast"
 const setup = "/rulecast:setup"
-const prompt = agentPrompt()
+const prompt = agentPrompt().replace(/\s*\n\s*/g, " ")
+const agents = [
+  {
+    id: "claude-code",
+    label: "Claude Code",
+    commands: [install, setup],
+  },
+  {
+    id: "codex",
+    label: "Codex",
+    commands: ["npm install -g @syv-ai/rulecast", "rulecast init --agent codex"],
+  },
+  {
+    id: "pi",
+    label: "Pi",
+    commands: ["npm install -g @syv-ai/rulecast", "rulecast init --agent pi"],
+  },
+]
 ---
 
 <div class="rc-landing not-content">
   <header class="rc-hero">
     <h1>Your project's conventions, checked while your coding agent works.</h1>
-    <p class="rc-hero-where">In Claude Code:</p>
-    <div class="rc-hero-commands">
-      {
-        [install, setup].map((command) => (
-          <button class="rc-install" type="button" data-copy={command} aria-label={`Copy ${command}`}>
-            <span class="rc-install-prompt" aria-hidden="true">&gt;</span>
-            <code>{command}</code>
-            <span class="rc-copy-state" aria-live="polite">Copy</span>
-          </button>
-        ))
-      }
+    <div class="rc-agent-tabs" role="tablist" aria-label="Choose your coding agent">
+      <span class="rc-agent-indicator" aria-hidden="true" hidden></span>
+      {agents.map((agent, index) => (
+        <button
+          id={`tab-${agent.id}`}
+          class="rc-agent-tab"
+          type="button"
+          role="tab"
+          aria-controls={`panel-${agent.id}`}
+          aria-selected={index === 0 ? "true" : "false"}
+          tabindex={index === 0 ? 0 : -1}
+          data-agent-tab={agent.id}
+        >{agent.label}</button>
+      ))}
     </div>
-    <p class="rc-hero-needs">Claude Code is the supported agent today, on macOS or Linux.</p>
+    {agents.map((agent, index) => (
+      <div
+        id={`panel-${agent.id}`}
+        class="rc-agent-panel"
+        role="tabpanel"
+        aria-labelledby={`tab-${agent.id}`}
+        tabindex="0"
+        data-agent-panel={agent.id}
+        data-active={index === 0 ? "true" : "false"}
+        hidden={index !== 0}
+      >
+        <div class="rc-hero-commands">
+          {agent.commands.map((command) => (
+            <button class="rc-install" type="button" data-copy={command} aria-label={`Copy ${command}`}>
+              <span class="rc-install-prompt" aria-hidden="true">&gt;</span>
+              <code>{command}</code>
+              <span class="rc-copy-affordance" aria-hidden="true">
+                <svg class="rc-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                <svg class="rc-copy-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
+                <svg class="rc-copy-error" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 4h.01" /></svg>
+              </span>
+              <span class="rc-copy-state" aria-live="polite">Copy</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    ))}
     <div class="rc-hero-links">
-      <a class="rc-link" href="#agent-setup">Another agent <span aria-hidden="true">↓</span></a>
+      <a class="rc-link" href="#agent-setup">Set up with your agent <span aria-hidden="true">↓</span></a>
       <a class="rc-link" href={routeUrl("getting-started")}>Read the guide <span aria-hidden="true">→</span></a>
     </div>
   </header>
@@ -49,20 +89,26 @@ const prompt = agentPrompt()
     </p>
     <div class="rc-setup-cols">
       <div class="rc-start">
-        <p class="rc-col-label">Start it in another agent</p>
+        <p class="rc-col-label">Paste this into your agent</p>
         <pre>{prompt}</pre>
         <button class="rc-prompt-copy" type="button" data-copy={prompt} aria-label="Copy the prompt">
-          <span class="rc-copy-state" aria-live="polite">Copy</span>
+          <span class="rc-copy-affordance" aria-hidden="true">
+                <svg class="rc-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                <svg class="rc-copy-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
+                <svg class="rc-copy-error" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 4h.01" /></svg>
+              </span>
+              <span class="rc-copy-state" aria-live="polite">Copy</span>
         </button>
         <p class="rc-col-note">
-          rulecast delivers rules to Claude Code only, for now. Another agent can still set up the same rules for your
-          git hooks and CI.
+          The same rules also run in git hooks and CI.{" "}
+          <a href={routeUrl("guides/agents")}>See agent setup and capabilities.</a>
         </p>
       </div>
     </div>
     <p class="rc-after">
       Most rules come later, one at a time. When the agent makes a mistake that should not happen again, run{" "}
-      <code>/rulecast:add-rule</code>.
+      <code>/rulecast:add-rule</code> in Claude Code, <code>/skill:rulecast-add-rule</code> in Pi, or{" "}
+      <code>$rulecast-add-rule</code> in Codex.
     </p>
   </section>
 
@@ -72,25 +118,97 @@ const prompt = agentPrompt()
 </div>
 
 <script>
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-agent-tab]")]
+  const panels = [...document.querySelectorAll<HTMLElement>("[data-agent-panel]")]
+
+  if (tabs.length && panels.length) {
+    const tabList = tabs[0].parentElement!
+    tabList.classList.add("rc-agent-tabs-enhanced")
+    const indicator = tabList.querySelector<HTMLElement>(".rc-agent-indicator")!
+    indicator.hidden = false
+
+    const positionIndicator = (tab: HTMLButtonElement, instant = false) => {
+      indicator.classList.toggle("rc-agent-indicator-instant", instant)
+      indicator.style.width = `${tab.offsetWidth}px`
+      indicator.style.transform = `translateX(${tab.offsetLeft}px)`
+    }
+
+    const selectAgent = (selected: HTMLButtonElement, focus = false, instant = false) => {
+      for (const tab of tabs) {
+        const active = tab === selected
+        tab.setAttribute("aria-selected", String(active))
+        tab.tabIndex = active ? 0 : -1
+      }
+      for (const panel of panels) {
+        const active = panel.dataset.agentPanel === selected.dataset.agentTab
+        panel.hidden = !active
+      }
+      if (focus) selected.focus()
+      positionIndicator(selected, instant)
+    }
+
+
+    positionIndicator(tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0], true)
+    window.addEventListener("resize", () => {
+      const active = tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0]
+      positionIndicator(active, true)
+    })
+    document.fonts?.ready.then(() => {
+      const active = tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0]
+      positionIndicator(active, true)
+    })
+
+    for (const panel of panels) panel.hidden = panel.dataset.active !== "true"
+    for (const tab of tabs) {
+      tab.addEventListener("click", (event) => selectAgent(tab, false, event.detail === 0))
+      tab.addEventListener("keydown", (event) => {
+        const index = tabs.indexOf(tab)
+        const next = event.key === "Home" ? 0
+          : event.key === "End" ? tabs.length - 1
+          : event.key === "ArrowRight" ? (index + 1) % tabs.length
+          : event.key === "ArrowLeft" ? (index - 1 + tabs.length) % tabs.length
+          : -1
+        if (next >= 0) {
+          event.preventDefault()
+          selectAgent(tabs[next], true, true)
+        }
+      })
+    }
+  }
+
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
     const state = button.querySelector<HTMLElement>(".rc-copy-state")!
     let timer: ReturnType<typeof setTimeout> | undefined
+    button.title = button.getAttribute("aria-label") ?? "Copy"
     button.addEventListener("click", async () => {
+      button.classList.remove("rc-copied", "rc-copy-failed")
       try {
         await navigator.clipboard.writeText(button.dataset.copy ?? "")
         state.textContent = "Copied"
         button.classList.add("rc-copied")
+        button.title = "Copied"
       } catch {
         state.textContent = "Select to copy"
+        button.classList.add("rc-copy-failed")
+        button.title = "Could not copy. Select the text to copy it."
       }
       clearTimeout(timer)
       timer = setTimeout(() => {
         state.textContent = "Copy"
-        button.classList.remove("rc-copied")
+        button.classList.remove("rc-copied", "rc-copy-failed")
+        button.title = button.getAttribute("aria-label") ?? "Copy"
       }, 1600)
     })
   }
 </script>
+
+<noscript>
+  <style is:inline>
+    .rc-agent-panel[hidden] {
+      display: block !important;
+    }
+  </style>
+</noscript>
 
 <style is:global>
   /* The splash page's own title panel: the hero carries the page's h1. */
@@ -124,6 +242,77 @@ const prompt = agentPrompt()
     font-size: clamp(2rem, 5.5vw, 3.5rem);
     line-height: 1.08;
     letter-spacing: -0.03em;
+  }
+  .rc-agent-tabs {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
+    margin: 2rem auto 0;
+    padding: 0.25rem;
+    border: 1px solid color-mix(in srgb, var(--sl-color-gray-3) 18%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--sl-color-gray-6) 80%, transparent);
+  }
+  .rc-agent-tab {
+    min-height: 2.25rem;
+    padding: 0.45rem 1rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--sl-color-gray-2);
+    font: inherit;
+    font-size: var(--sl-text-sm);
+    font-weight: 500;
+    line-height: 1.2;
+    cursor: pointer;
+  }
+  .rc-agent-tab[aria-selected="true"] {
+    color: var(--sl-color-white);
+  }
+  .rc-agent-tabs:not(.rc-agent-tabs-enhanced) .rc-agent-tab[aria-selected="true"] {
+    background: var(--sl-color-gray-5);
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.1),
+      inset 0 0 0 1px color-mix(in srgb, var(--sl-color-gray-3) 12%, transparent);
+  }
+  .rc-agent-tab {
+    position: relative;
+    z-index: 1;
+  }
+  .rc-agent-indicator {
+    position: absolute;
+    top: 0.25rem;
+    bottom: 0.25rem;
+    left: 0;
+    z-index: 0;
+    border-radius: 999px;
+    background: var(--sl-color-gray-5);
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.1),
+      inset 0 0 0 1px color-mix(in srgb, var(--sl-color-gray-3) 12%, transparent);
+    transition:
+      transform 200ms var(--rc-ease-out),
+      width 200ms var(--rc-ease-out);
+  }
+  .rc-agent-indicator-instant {
+    transition: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rc-agent-indicator {
+      transition: none;
+    }
+  }
+  .rc-agent-tab:active:not(:focus-visible) {
+    transform: scale(var(--rc-press));
+  }
+  .rc-agent-tab:focus-visible,
+  .rc-agent-panel:focus-visible {
+    outline: 2px solid var(--sl-color-accent);
+    outline-offset: 3px;
+  }
+  .rc-agent-panel[hidden] {
+    display: none;
   }
   .rc-hero-links {
     display: flex;
@@ -162,9 +351,12 @@ const prompt = agentPrompt()
     font-family: var(--__sl-font-mono);
     color: var(--sl-color-gray-3);
   }
-  .rc-copy-state {
-    min-width: 4.2rem;
-    padding: 0.2rem 0.55rem;
+  .rc-copy-affordance {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0.4rem;
     border-radius: 0.45rem;
     font-size: var(--sl-text-xs);
     color: var(--sl-color-gray-2);
@@ -174,9 +366,34 @@ const prompt = agentPrompt()
       color 150ms ease;
   }
   /* Copied: the pill answers in the accent, so the change reads before the word does. */
-  .rc-copied .rc-copy-state {
+  .rc-copied .rc-copy-affordance {
     color: var(--sl-color-accent-high);
     background: var(--sl-color-accent-low);
+  }
+  .rc-copy-affordance svg {
+    width: 1rem;
+    height: 1rem;
+  }
+  .rc-copy-check,
+  .rc-copy-error,
+  .rc-copied .rc-copy-icon,
+  .rc-copy-failed .rc-copy-icon {
+    display: none;
+  }
+  .rc-copied .rc-copy-check,
+  .rc-copy-failed .rc-copy-error {
+    display: block;
+  }
+  .rc-copy-state {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
   .rc-link {
     color: var(--sl-color-accent);
@@ -231,8 +448,8 @@ const prompt = agentPrompt()
     .rc-install:hover {
       background: var(--sl-color-gray-5);
     }
-    .rc-install:hover .rc-copy-state,
-    .rc-prompt-copy:hover .rc-copy-state {
+    .rc-install:hover .rc-copy-affordance,
+    .rc-prompt-copy:hover .rc-copy-affordance {
       background: var(--sl-color-gray-4);
       color: var(--sl-color-white);
     }
@@ -251,10 +468,8 @@ const prompt = agentPrompt()
     }
   }
 
-  .rc-hero-where {
-    margin: 2.5rem 0 0.75rem;
-    color: var(--sl-color-gray-3);
-    font-size: var(--sl-text-sm);
+  .rc-agent-panel {
+    margin-top: 1.25rem;
   }
   /* The commands share one width, no wider than the screen: a command too long for a phone scrolls
      inside its own button, and the copy pill stays in view. */
@@ -275,14 +490,10 @@ const prompt = agentPrompt()
     text-align: left;
   }
   .rc-install-prompt,
-  .rc-copy-state {
+  .rc-copy-affordance {
     flex-shrink: 0;
   }
-  .rc-hero-needs {
-    margin: 1.25rem auto 0;
-    color: var(--sl-color-gray-3);
-    font-size: var(--sl-text-sm);
-  }
+
   .rc-h2-gap {
     margin-bottom: 2.25rem !important;
   }
