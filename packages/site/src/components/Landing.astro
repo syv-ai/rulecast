@@ -55,12 +55,16 @@ const agents = [
         data-agent-panel={agent.id}
         data-active={index === 0 ? "true" : "false"}
       >
-        <p class="rc-hero-where">{agent.id === "claude-code" ? "In Claude Code:" : "Terminal commands:"}</p>
         <div class="rc-hero-commands">
           {agent.commands.map((command) => (
             <button class="rc-install" type="button" data-copy={command} aria-label={`Copy ${command}`}>
               <span class="rc-install-prompt" aria-hidden="true">&gt;</span>
               <code>{command}</code>
+              <span class="rc-copy-affordance" aria-hidden="true">
+                <svg class="rc-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                <svg class="rc-copy-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
+                <svg class="rc-copy-error" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 4h.01" /></svg>
+              </span>
               <span class="rc-copy-state" aria-live="polite">Copy</span>
             </button>
           ))}
@@ -91,7 +95,12 @@ const agents = [
         <p class="rc-col-label">Paste this into your agent</p>
         <pre>{prompt}</pre>
         <button class="rc-prompt-copy" type="button" data-copy={prompt} aria-label="Copy the prompt">
-          <span class="rc-copy-state" aria-live="polite">Copy</span>
+          <span class="rc-copy-affordance" aria-hidden="true">
+                <svg class="rc-copy-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>
+                <svg class="rc-copy-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6" /></svg>
+                <svg class="rc-copy-error" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="9" /><path d="M12 7v6m0 4h.01" /></svg>
+              </span>
+              <span class="rc-copy-state" aria-live="polite">Copy</span>
         </button>
         <p class="rc-col-note">
           The same rules also run in git hooks and CI.{" "}
@@ -115,20 +124,6 @@ const agents = [
   const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-agent-tab]")]
   const panels = [...document.querySelectorAll<HTMLElement>("[data-agent-panel]")]
 
-  const selectAgent = (selected: HTMLButtonElement, focus = false, instant = false) => {
-    for (const tab of tabs) {
-      const active = tab === selected
-      tab.setAttribute("aria-selected", String(active))
-      tab.tabIndex = active ? 0 : -1
-    }
-    for (const panel of panels) {
-      const active = panel.dataset.agentPanel === selected.dataset.agentTab
-      panel.hidden = !active
-    }
-    if (focus) selected.focus()
-    positionIndicator(selected, instant)
-  }
-
   if (tabs.length && panels.length) {
     const tabList = tabs[0].parentElement!
     tabList.classList.add("rc-agent-tabs-enhanced")
@@ -140,9 +135,24 @@ const agents = [
     const positionIndicator = (tab: HTMLButtonElement, instant = false) => {
       indicator.classList.toggle("rc-agent-indicator-instant", instant)
       indicator.style.width = `${tab.offsetWidth}px`
-      indicator.style.transform = `translateX(${tab.offsetLeft - tabList.clientLeft}px)`
+      indicator.style.transform = `translateX(${tab.offsetLeft}px)`
       if (instant) requestAnimationFrame(() => indicator.classList.remove("rc-agent-indicator-instant"))
     }
+
+    const selectAgent = (selected: HTMLButtonElement, focus = false, instant = false) => {
+      for (const tab of tabs) {
+        const active = tab === selected
+        tab.setAttribute("aria-selected", String(active))
+        tab.tabIndex = active ? 0 : -1
+      }
+      for (const panel of panels) {
+        const active = panel.dataset.agentPanel === selected.dataset.agentTab
+        panel.hidden = !active
+      }
+      if (focus) selected.focus()
+      positionIndicator(selected, instant)
+    }
+
 
     positionIndicator(tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0], true)
     requestAnimationFrame(() => indicator.classList.remove("rc-agent-indicator-instant"))
@@ -176,18 +186,24 @@ const agents = [
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
     const state = button.querySelector<HTMLElement>(".rc-copy-state")!
     let timer: ReturnType<typeof setTimeout> | undefined
+    button.title = button.getAttribute("aria-label") ?? "Copy"
     button.addEventListener("click", async () => {
+      button.classList.remove("rc-copied", "rc-copy-failed")
       try {
         await navigator.clipboard.writeText(button.dataset.copy ?? "")
         state.textContent = "Copied"
         button.classList.add("rc-copied")
+        button.title = "Copied"
       } catch {
         state.textContent = "Select to copy"
+        button.classList.add("rc-copy-failed")
+        button.title = "Could not copy. Select the text to copy it."
       }
       clearTimeout(timer)
       timer = setTimeout(() => {
         state.textContent = "Copy"
-        button.classList.remove("rc-copied")
+        button.classList.remove("rc-copied", "rc-copy-failed")
+        button.title = button.getAttribute("aria-label") ?? "Copy"
       }, 1600)
     })
   }
@@ -334,9 +350,12 @@ const agents = [
     font-family: var(--__sl-font-mono);
     color: var(--sl-color-gray-3);
   }
-  .rc-copy-state {
-    min-width: 4.2rem;
-    padding: 0.2rem 0.55rem;
+  .rc-copy-affordance {
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0.4rem;
     border-radius: 0.45rem;
     font-size: var(--sl-text-xs);
     color: var(--sl-color-gray-2);
@@ -346,9 +365,34 @@ const agents = [
       color 150ms ease;
   }
   /* Copied: the pill answers in the accent, so the change reads before the word does. */
-  .rc-copied .rc-copy-state {
+  .rc-copied .rc-copy-affordance {
     color: var(--sl-color-accent-high);
     background: var(--sl-color-accent-low);
+  }
+  .rc-copy-affordance svg {
+    width: 1rem;
+    height: 1rem;
+  }
+  .rc-copy-check,
+  .rc-copy-error,
+  .rc-copied .rc-copy-icon,
+  .rc-copy-failed .rc-copy-icon {
+    display: none;
+  }
+  .rc-copied .rc-copy-check,
+  .rc-copy-failed .rc-copy-error {
+    display: block;
+  }
+  .rc-copy-state {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
   .rc-link {
     color: var(--sl-color-accent);
@@ -403,8 +447,8 @@ const agents = [
     .rc-install:hover {
       background: var(--sl-color-gray-5);
     }
-    .rc-install:hover .rc-copy-state,
-    .rc-prompt-copy:hover .rc-copy-state {
+    .rc-install:hover .rc-copy-affordance,
+    .rc-prompt-copy:hover .rc-copy-affordance {
       background: var(--sl-color-gray-4);
       color: var(--sl-color-white);
     }
@@ -423,10 +467,8 @@ const agents = [
     }
   }
 
-  .rc-hero-where {
-    margin: 1.25rem 0 0.75rem;
-    color: var(--sl-color-gray-3);
-    font-size: var(--sl-text-sm);
+  .rc-agent-panel {
+    margin-top: 1.25rem;
   }
   /* The commands share one width, no wider than the screen: a command too long for a phone scrolls
      inside its own button, and the copy pill stays in view. */
@@ -447,7 +489,7 @@ const agents = [
     text-align: left;
   }
   .rc-install-prompt,
-  .rc-copy-state {
+  .rc-copy-affordance {
     flex-shrink: 0;
   }
   .rc-hero-needs {
