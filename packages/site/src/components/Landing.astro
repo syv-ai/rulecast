@@ -11,19 +11,16 @@ const agents = [
     id: "claude-code",
     label: "Claude Code",
     commands: [install, setup],
-    guidance: "Install the plugin in Claude Code, then run /rulecast:setup in a Claude Code session.",
   },
   {
     id: "codex",
     label: "Codex",
     commands: ["npm install -g @syv-ai/rulecast", "rulecast init --agent codex"],
-    guidance: "Run both commands in a terminal from the main checkout. Restart Codex, open /hooks to review and trust the hooks, then run $rulecast-setup in Codex.",
   },
   {
     id: "pi",
     label: "Pi",
     commands: ["npm install -g @syv-ai/rulecast", "rulecast init --agent pi"],
-    guidance: "Run both commands in a terminal from the project, then approve the project extension and reload or restart Pi. In Pi, run /skill:rulecast-setup.",
   },
 ]
 ---
@@ -70,10 +67,8 @@ const agents = [
             </button>
           ))}
         </div>
-        <p class="rc-hero-needs">{agent.guidance}</p>
       </div>
     ))}
-    <p class="rc-hero-needs">Native hooks for Claude Code, Pi and Codex, on macOS or Linux.</p>
     <div class="rc-hero-links">
       <a class="rc-link" href="#agent-setup">Set up with your agent <span aria-hidden="true">↓</span></a>
       <a class="rc-link" href={routeUrl("getting-started")}>Read the guide <span aria-hidden="true">→</span></a>
@@ -489,11 +484,7 @@ const agents = [
   .rc-copy-affordance {
     flex-shrink: 0;
   }
-  .rc-hero-needs {
-    margin: 1.25rem auto 0;
-    color: var(--sl-color-gray-3);
-    font-size: var(--sl-text-sm);
-  }
+
   .rc-h2-gap {
     margin-bottom: 2.25rem !important;
   }
