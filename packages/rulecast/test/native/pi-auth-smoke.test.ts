@@ -8,7 +8,7 @@ import { piEntry, type Sandbox, sandbox } from "./runtime"
 
 const authPath = process.env.RULECAST_NATIVE_PI_AUTH_PATH
 const model = process.env.RULECAST_NATIVE_PI_MODEL
-const enabled = process.env.RULECAST_PI_PAID_SMOKE === "1" && !!authPath && path.isAbsolute(authPath) && !!model
+const enabled = process.env.RULECAST_PI_PAID_SMOKE === "1"
 const worker = fileURLToPath(new URL("./pi-auth-smoke-worker.mjs", import.meta.url))
 const terminal = fileURLToPath(new URL("./terminal.py", import.meta.url))
 
@@ -16,7 +16,9 @@ describe.skipIf(!enabled)("paid public Pi SDK modes (not CLI bootstrap)", () => 
   test.each(["print", "rpc", "interactive"])(
     "%s returns the exact synthetic marker and settles successfully without tools",
     async (mode) => {
-      expect(model).toBe("openai-codex/gpt-5.6-luna")
+      if (!authPath || !path.isAbsolute(authPath) || !model) {
+        throw new Error("Set absolute RULECAST_NATIVE_PI_AUTH_PATH and an exact RULECAST_NATIVE_PI_MODEL")
+      }
       const box = await sandbox()
       try {
         const entry = await piEntry(box)

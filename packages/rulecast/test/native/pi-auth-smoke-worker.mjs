@@ -30,7 +30,7 @@ const summary = () => ({
 try {
   modelRuntime = await sdk.ModelRuntime.create({ authPath, modelsPath: null, allowModelNetwork: false })
   const model = (await modelRuntime.getAvailable()).find((model) => `${model.provider}/${model.id}` === requestedModel)
-  if (!model || requestedModel !== "openai-codex/gpt-5.6-luna") throw new Error("Unavailable exact model")
+  if (!model) throw new Error("Unavailable exact model")
   const settingsManager = sdk.SettingsManager.inMemory({
     compaction: { enabled: false },
     retry: { enabled: false },
