@@ -35,15 +35,29 @@ export async function resolveCli(name: string, root: string): Promise<string> {
 export function runCli(
   command: string,
   args: string[],
-  options: { cwd: string; input: string; env: NodeJS.ProcessEnv; signal: AbortSignal },
+  options: { cwd: string; input: string; env: NodeJS.ProcessEnv; signal: AbortSignal; killAfterAbortMs?: number },
 ): Promise<CliResult> {
+  if (options.killAfterAbortMs !== undefined) options.signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: childEnv(options.env),
-      signal: options.signal,
+      signal: options.killAfterAbortMs === undefined ? options.signal : undefined,
       stdio: ["pipe", "pipe", "pipe"],
     })
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+    const abort = () => {
+      child.kill("SIGTERM")
+      killTimer = setTimeout(() => child.kill("SIGKILL"), options.killAfterAbortMs)
+    }
+    if (options.killAfterAbortMs !== undefined) {
+      options.signal.addEventListener("abort", abort, { once: true })
+      if (options.signal.aborted) abort()
+    }
+    const cleanup = () => {
+      clearTimeout(killTimer)
+      options.signal.removeEventListener("abort", abort)
+    }
     const stdout: Buffer[] = []
     const stderr: Buffer[] = []
     child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk))
@@ -52,9 +66,15 @@ export function runCli(
     child.stdin.on("error", () => {})
     child.stdin.end(options.input)
     child.on("error", (error) => {
+      cleanup()
       reject(isNotFound(error) ? new LlmUnavailableError(`${command} is not installed`) : error)
     })
     child.on("close", (code) => {
+      cleanup()
+      if (options.signal.aborted && options.killAfterAbortMs !== undefined) {
+        reject(options.signal.reason)
+        return
+      }
       resolve({
         stdout: Buffer.concat(stdout).toString("utf8"),
         stderr: Buffer.concat(stderr).toString("utf8"),

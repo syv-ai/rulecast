@@ -49,11 +49,11 @@ import {
   fetchHookRepos,
   hookConfigs,
   hooksInstalled,
+  preflightInstall,
   refuseWriteRoots,
   requireInstallLocation,
   requireScopes,
   scopeConflict,
-  scopeRoot,
   settingsDir,
 } from "./install"
 import type { CliIo } from "./main"
@@ -401,7 +401,7 @@ export async function initCommand(args: string[], registry: DetectorRegistry, io
   // The project is where init runs: its config there, or a new one. Its hooks go there too, where
   // sessions start (install.ts settingsDir).
   const root = settingsDir(io.cwd)
-  requireInstallLocation(flags.agents, root)
+  requireInstallLocation(flags.agents, root, flags.scope)
   const home = cacheHome(io.env)
 
   const { text: configText, config } = await readConfig(root)
@@ -422,7 +422,9 @@ export async function initCommand(args: string[], registry: DetectorRegistry, io
   requireInstallLocation(
     agents.map((choice) => choice.adapter),
     root,
+    flags.scope,
   )
+  for (const choice of agents) await preflightInstall(root, choice.adapter, choice.scope, io.env)
   const scan = await projectHooks(root, io.env)
   const local = config?.repos.find((repo) => repo.repo === "local")
   const configured = new Set((local?.rules ?? []).map(idOf).filter((id): id is string => id !== null))
@@ -531,9 +533,8 @@ export async function initCommand(args: string[], registry: DetectorRegistry, io
     dir: root,
     guard,
     env: io.env,
-    personalDirOf: (adapter: Adapter) => scopeRoot(root, adapter, "personal", io.env),
     conflict: async (adapter: Adapter, scope: InstallScope) =>
-      (await scopeConflict(root, adapter, scope))?.reason ?? null,
+      (await scopeConflict(root, adapter, scope, io.env))?.reason ?? null,
     readText: (file: string) => readSourceFile(root, file),
   }
   if (
@@ -541,7 +542,15 @@ export async function initCommand(args: string[], registry: DetectorRegistry, io
       ({ adapter, scope }) => scope === "personal" && adapter.install?.scopes.some((entry) => entry.at === "user"),
     )
   )
-    notes.push("Pi personal installation is user-wide, for sessions in every project.")
+    for (const { adapter, scope } of agents) {
+      if (scope === "personal" && adapter.install?.scopes.some((entry) => entry.at === "user")) {
+        notes.push(`${adapter.label} personal installation is user-wide, for sessions in every project.`)
+        if (adapter.name === "codex")
+          notes.push(
+            "Workflow skills remain project-scoped. Known project conflicts are checked; user-wide inventory cannot discover hooks in all other projects.",
+          )
+      }
+    }
   const changes = await planInit(selections, planContext)
   const alsoCommit = await uncommittedHookFiles(agents, planContext, (file) => isTracked(root, file))
   if (agents.length === 0) {

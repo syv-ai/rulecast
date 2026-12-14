@@ -1,3 +1,4 @@
+import path from "node:path"
 import { INSTALLED_SH } from "../../core/binary-home"
 
 export const HOOK_SCRIPT_FILE = ".codex/hooks/rulecast.sh"
@@ -39,3 +40,34 @@ if printf '%s' "$payload" | grep -qE '"hook_event_name"[[:space:]]*:[[:space:]]*
 fi
 exit 0
 `
+
+export const PERSONAL_HOOK_SCRIPT = HOOK_SCRIPT.replace(
+  'root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P) || exit 0',
+  "root=$PWD",
+).replace(
+  `project_rulecast="$root/node_modules/.bin/rulecast"
+if [ -x "$project_rulecast" ]; then
+  run_rulecast "$project_rulecast"
+fi`,
+  `dir=$root
+while :; do
+  project_rulecast="$dir/node_modules/.bin/rulecast"
+  if [ -x "$project_rulecast" ]; then
+    run_rulecast "$project_rulecast"
+  fi
+  [ "$dir" = / ] && break
+  dir=$(dirname "$dir")
+done`,
+)
+
+export function personalCommand(dir: string): string {
+  return `sh '${path.join(dir, "hooks/rulecast.sh").replaceAll("'", "'\"'\"'")}'`
+}
+
+export function personalCommandDir(command: string): string | null {
+  if (!command.startsWith("sh '") || !command.endsWith("'")) return null
+  const file = command.slice(4, -1).replaceAll("'\"'\"'", "'")
+  if (!path.isAbsolute(file) || !file.endsWith("/hooks/rulecast.sh")) return null
+  const dir = path.dirname(path.dirname(file))
+  return personalCommand(dir) === command ? dir : null
+}

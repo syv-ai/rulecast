@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process"
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { createRequire } from "node:module"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -12,6 +14,7 @@ import { gitHookCommand } from "../src/core/binary-home"
  */
 const VERSION_LINE = /^export const VERSION = "[^"]*"$/m
 
+const require = createRequire(import.meta.url)
 const packageDir = fileURLToPath(new URL("../", import.meta.url))
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url))
 
@@ -148,7 +151,18 @@ export async function generateWorkflowAssets(): Promise<{ target: string; source
     { target: path.join(packageDir, "src/core/pi-workflow-assets.ts"), source: piEmbedded },
     ...skills.map(({ file, content }) => ({ target: path.join(repoRoot, file), source: content })),
     { target: path.join(packageDir, "src/core/workflow-assets.ts"), source: embedded },
-  ]
+  ].map((asset) =>
+    asset.target.endsWith(".ts")
+      ? {
+          ...asset,
+          source: execFileSync(
+            process.execPath,
+            [require.resolve("@biomejs/biome/bin/biome"), "format", "--stdin-file-path", asset.target],
+            { cwd: repoRoot, input: asset.source, encoding: "utf8" },
+          ),
+        }
+      : asset,
+  )
 }
 
 const PRE_COMMIT_REV = /(- repo: https:\/\/github\.com\/syv-ai\/rulecast-pre-commit\n\s+rev: )v\d+\.\d+\.\d+/g

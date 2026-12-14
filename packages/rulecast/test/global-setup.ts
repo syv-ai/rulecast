@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 
@@ -14,5 +14,11 @@ export default function setup(): () => void {
   const run = mkdtempSync(path.join(tmpdir(), "rulecast-tests-"))
   process.env.RULECAST_TEST_TMPDIR = run
   process.env.TMPDIR = run
+  const home = path.join(run, "home")
+  mkdirSync(home)
+  process.env.HOME = home
+  process.env.PI_CODING_AGENT_DIR = path.join(home, "pi-agent")
+  process.env.CODEX_HOME = path.join(home, "codex")
+  process.env.RULECAST_HOME = path.join(home, "rulecast")
   return () => rmSync(run, { recursive: true, force: true })
 }

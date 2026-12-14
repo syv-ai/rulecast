@@ -40,7 +40,7 @@ export function resolveInstallTarget(
       root = main ?? (checkout.top === real ? dir : checkout.top)
     }
   }
-  if (!entry.filesPrefix) return { root, adapter }
+  if (!entry.filesPrefix && !entry.files) return { root, adapter }
   const relative = (file: string) =>
     entry.filesPrefix && file.startsWith(entry.filesPrefix) ? file.slice(entry.filesPrefix.length) : file
   return {
@@ -49,8 +49,17 @@ export function resolveInstallTarget(
       ...adapter,
       install: {
         ...install,
-        scopes: [{ ...entry, file: relative(entry.file), at: "launch", filesPrefix: undefined, userDir: undefined }],
-        files: install.files.map((file) => ({ ...file, file: relative(file.file) })),
+        scopes: [
+          {
+            ...entry,
+            file: relative(entry.file),
+            at: "launch",
+            filesPrefix: undefined,
+            userDir: undefined,
+            files: undefined,
+          },
+        ],
+        files: (entry.files ?? install.files).map((file) => ({ ...file, file: relative(file.file) })),
         ...(install.ownershipFile ? { ownershipFile: relative(install.ownershipFile) } : {}),
       },
     },

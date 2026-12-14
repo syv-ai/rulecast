@@ -166,7 +166,7 @@ export interface ResolvedReference {
   content: string
 }
 
-export const LLM_PROVIDERS = ["claude-code", "opencode", "pi", "anthropic", "openai-compatible"] as const
+export const LLM_PROVIDERS = ["claude-code", "opencode", "pi", "codex", "anthropic", "openai-compatible"] as const
 export type LlmProviderName = (typeof LLM_PROVIDERS)[number]
 
 /** Project-level `llm` settings from .rulecast-config.yaml (spec §6, §12). */
@@ -570,6 +570,7 @@ export interface AdapterInstall {
     at?: "checkout" | "launch" | "user"
     userDir?: { env: string; fallback: string }
     filesPrefix?: string
+    files?: AdapterInstall["files"]
     referenceMode?: "command" | "value"
   }[]
   /** The command every hook entry runs, unless `commandFor` says otherwise for a scope. */

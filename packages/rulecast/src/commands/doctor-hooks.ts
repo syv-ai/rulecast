@@ -32,7 +32,6 @@ export async function installRemedy(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string> {
   const source = nativeHookSource(dir, adapter)
-  if (source !== dir) return `rulecast install --agent codex in ${source}`
   const personal = adapter.install?.scopes.find((each) => each.scope === "personal")
   // Said where doctor runs: a personal install from here writes the file sessions here read.
   const target = personal === undefined ? null : resolveInstallTarget(dir, adapter, "personal", env)
@@ -46,10 +45,11 @@ export async function installRemedy(
       : file.endsWith(personal.file))
       ? "personal"
       : "shared"
+  if (source !== dir && scope !== "personal") return `rulecast install --agent codex in ${source}`
   const command = adapter.name === "claude-code" ? "rulecast install" : `rulecast install --agent ${adapter.name}`
   const install = scope === "personal" ? `${command} --scope personal here` : `${command} here`
   // Never a command that would be refused: what clears the refusal comes first.
-  const conflict = await scopeConflict(dir, adapter, scope).catch(() => null)
+  const conflict = await scopeConflict(dir, adapter, scope, env).catch(() => null)
   return conflict === null ? install : `${conflict.clear.join(", then ")}, then ${install}`
 }
 
@@ -79,7 +79,7 @@ export async function agentHookChecks(
       ? unjudgedCheck(adapter, unfetched, await remedyFor(dir, adapter, verifyMs, env))
       : guardCheck(dir, adapter, verifyMs, guardRoots, env),
     launchDirCheck(dir, adapter, verifyMs, env),
-    twiceCheck(dir, adapter),
+    twiceCheck(dir, adapter, env),
     leftoverCheck(dir, adapter),
   ])
   if (adapter.install?.scopes.some((entry) => entry.at === "user")) {
@@ -90,7 +90,11 @@ export async function agentHookChecks(
       checks.push({
         level: "info",
         what: `${adapter.label} personal scope`,
-        detail: "Personal installation is user-wide, for sessions in every project.",
+        detail:
+          "Personal installation is user-wide, for sessions in every project." +
+          (adapter.name === "codex"
+            ? " Workflow skills remain project-scoped; inventory cannot discover hooks in all other projects."
+            : ""),
       })
   }
   const notice = adapter.install?.activationNotice
@@ -282,16 +286,20 @@ async function launchDirCheck(
  * The shared settings here and the personal file the agent reads for a session here both run
  * rulecast: Claude Code merges identical handlers only, so it runs twice on every event. An error.
  */
-async function twiceCheck(dir: string, adapter: Adapter): Promise<HookCheck | null> {
-  const twice = await hooksTwice(dir, adapter).catch(() => null)
+async function twiceCheck(
+  dir: string,
+  adapter: Adapter,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<HookCheck | null> {
+  const twice = await hooksTwice(dir, adapter, env).catch(() => null)
   if (twice === null) return null
   return {
     level: "error",
     what: `${adapter.label} hooks twice`,
     detail:
       `${twice.shared} and ${twice.personal} both run rulecast for sessions here, so it runs twice on every event; ` +
-      `keep one: rulecast uninstall --scope personal ${runIn(dir, path.dirname(path.dirname(path.resolve(dir, twice.personal))))} removes ${twice.personal}'s, ` +
-      `rulecast uninstall --scope shared here removes ${twice.shared}'s`,
+      `keep one: rulecast uninstall${adapter.name === "claude-code" ? "" : ` --agent ${adapter.name}`} --scope personal ${adapter.name === "codex" ? "here" : runIn(dir, path.dirname(path.dirname(path.resolve(dir, twice.personal))))} removes ${twice.personal}'s, ` +
+      `rulecast uninstall${adapter.name === "claude-code" ? "" : ` --agent ${adapter.name}`} --scope shared ${adapter.name === "codex" ? runIn(dir, path.dirname(path.dirname(path.resolve(dir, twice.shared)))) : "here"} removes ${twice.shared}'s`,
   }
 }
 
@@ -342,7 +350,7 @@ export async function hooksWithoutProject(
 ): Promise<HookCheck[]> {
   const verifyMs = (await hookConfigs(dir, "doctor", undefined, () => {}).catch(() => null))?.verifyMs ?? 60_000
   const state = await hookState(dir, adapter, verifyMs, true, env).catch(() => null)
-  const checks = await Promise.all([twiceCheck(dir, adapter), leftoverCheck(dir, adapter)])
+  const checks = await Promise.all([twiceCheck(dir, adapter, env), leftoverCheck(dir, adapter)])
   return [
     ...(state === null
       ? []

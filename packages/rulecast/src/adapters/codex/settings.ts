@@ -1,4 +1,4 @@
-import { HOOK_COMMAND } from "./hook-script"
+import { HOOK_COMMAND, personalCommandDir } from "./hook-script"
 
 type JsonObject = Record<string, unknown>
 
@@ -9,7 +9,9 @@ const isOurs = (hook: unknown): boolean =>
   isObject(hook) &&
   hook.type === "command" &&
   typeof hook.command === "string" &&
-  (hook.command === HOOK_COMMAND || /^(?:\S*\/)?rulecast hook codex$/.test(hook.command))
+  (hook.command === HOOK_COMMAND ||
+    personalCommandDir(hook.command) !== null ||
+    /^(?:\S*\/)?rulecast hook codex$/.test(hook.command))
 
 function hooksOf(settings: unknown): JsonObject {
   if (!isObject(settings)) throw new Error("Codex hooks settings must be a JSON object")
@@ -58,7 +60,14 @@ export function mergeHooks(
     if (options.upgradeOnly && !existing) continue
     const group = {
       ...(matcher === undefined ? {} : { matcher }),
-      hooks: [{ type: "command", command, timeout, additionalContextLimit: 10000 }],
+      hooks: [
+        {
+          type: "command",
+          command,
+          timeout,
+          ...(event === "Stop" || event === "SubagentStop" ? {} : { additionalContextLimit: 10000 }),
+        },
+      ],
     }
     const next = [...strip(groups), group]
     if (JSON.stringify(groups) === JSON.stringify(next)) continue

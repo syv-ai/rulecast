@@ -11,6 +11,7 @@ export const testEnv: Env = {
   RULECAST_HOME: TEST_HOME,
   HOME: TEST_HOME,
   PI_CODING_AGENT_DIR: path.join(TEST_HOME, "pi-agent"),
+  CODEX_HOME: path.join(TEST_HOME, "codex"),
 }
 
 /** The state directory rulecast uses for a test project. */
