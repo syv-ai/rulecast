@@ -5,7 +5,7 @@ import ConventionFlow from "./ConventionFlow.astro"
 
 const install = "/plugin install rulecast --marketplace syv-ai/rulecast"
 const setup = "/rulecast:setup"
-const prompt = agentPrompt()
+const prompt = agentPrompt().replace(/\s*\n\s*/g, " ")
 const agents = [
   {
     id: "claude-code",
@@ -70,7 +70,7 @@ const agents = [
     ))}
     <p class="rc-hero-needs">Native hooks for Claude Code, Pi and Codex, on macOS or Linux.</p>
     <div class="rc-hero-links">
-      <a class="rc-link" href="#agent-setup">Pi and Codex setup <span aria-hidden="true">↓</span></a>
+      <a class="rc-link" href="#agent-setup">Set up with your agent <span aria-hidden="true">↓</span></a>
       <a class="rc-link" href={routeUrl("getting-started")}>Read the guide <span aria-hidden="true">→</span></a>
     </div>
   </header>
@@ -88,14 +88,14 @@ const agents = [
     </p>
     <div class="rc-setup-cols">
       <div class="rc-start">
-        <p class="rc-col-label">Start it in Pi or Codex</p>
+        <p class="rc-col-label">Paste this into your agent</p>
         <pre>{prompt}</pre>
         <button class="rc-prompt-copy" type="button" data-copy={prompt} aria-label="Copy the prompt">
           <span class="rc-copy-state" aria-live="polite">Copy</span>
         </button>
         <p class="rc-col-note">
-          Native hooks deliver findings and cited docs in Claude Code, Pi and Codex. The same rules also run in git hooks
-          and CI. <a href={`${routeUrl("guides/agents")}#pi-and-codex`}>See Pi and Codex setup and capabilities.</a>
+          The same rules also run in git hooks and CI.
+          <a href={routeUrl("guides/agents")}>See agent setup and capabilities.</a>
         </p>
       </div>
     </div>
