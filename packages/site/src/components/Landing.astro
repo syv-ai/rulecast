@@ -16,13 +16,13 @@ const agents = [
   {
     id: "codex",
     label: "Codex",
-    commands: ["npm install -g @syv-ai/rulecast", "rulecast install --agent codex"],
+    commands: ["npm install -g @syv-ai/rulecast", "rulecast init --agent codex"],
     guidance: "Run both commands in a terminal from the main checkout. Restart Codex, open /hooks to review and trust the hooks, then run $rulecast-setup in Codex.",
   },
   {
     id: "pi",
     label: "Pi",
-    commands: ["npm install -g @syv-ai/rulecast", "rulecast install --agent pi"],
+    commands: ["npm install -g @syv-ai/rulecast", "rulecast init --agent pi"],
     guidance: "Run both commands in a terminal from the project, then approve the project extension and reload or restart Pi. In Pi, run /skill:rulecast-setup.",
   },
 ]
