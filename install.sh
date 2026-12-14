@@ -20,7 +20,7 @@
 # Linux and macOS, x64 and arm64. Anywhere else: npm install -g @syv-ai/rulecast.
 set -u
 
-VERSION="0.20.1"
+VERSION="0.21.0"
 
 say() { printf 'rulecast: %s\n' "$*"; }
 fail() {
