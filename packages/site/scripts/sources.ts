@@ -172,7 +172,7 @@ export const PAGE_TABLE: Page[] = [
   {
     route: "guides/agents",
     title: "Using it with your agent",
-    description: "The Claude Code plugin, setup with other agents, and what the agent gets wrong.",
+    description: "Native Claude Code, Pi and Codex integrations, setup, and capability differences.",
     group: "Guides",
     source: { file: "guides/agents.md" },
   },

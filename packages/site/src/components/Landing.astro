@@ -29,9 +29,9 @@ const prompt = agentPrompt()
         ))
       }
     </div>
-    <p class="rc-hero-needs">Claude Code is the supported agent today, on macOS or Linux.</p>
+    <p class="rc-hero-needs">Native hooks for Claude Code, Pi and Codex, on macOS or Linux.</p>
     <div class="rc-hero-links">
-      <a class="rc-link" href="#agent-setup">Another agent <span aria-hidden="true">↓</span></a>
+      <a class="rc-link" href="#agent-setup">Pi and Codex setup <span aria-hidden="true">↓</span></a>
       <a class="rc-link" href={routeUrl("getting-started")}>Read the guide <span aria-hidden="true">→</span></a>
     </div>
   </header>
@@ -49,20 +49,21 @@ const prompt = agentPrompt()
     </p>
     <div class="rc-setup-cols">
       <div class="rc-start">
-        <p class="rc-col-label">Start it in another agent</p>
+        <p class="rc-col-label">Start it in Pi or Codex</p>
         <pre>{prompt}</pre>
         <button class="rc-prompt-copy" type="button" data-copy={prompt} aria-label="Copy the prompt">
           <span class="rc-copy-state" aria-live="polite">Copy</span>
         </button>
         <p class="rc-col-note">
-          rulecast delivers rules to Claude Code only, for now. Another agent can still set up the same rules for your
-          git hooks and CI.
+          Native hooks deliver findings and cited docs in Claude Code, Pi and Codex. The same rules also run in git hooks
+          and CI. <a href={`${routeUrl("guides/agents")}#pi-and-codex`}>See Pi and Codex setup and capabilities.</a>
         </p>
       </div>
     </div>
     <p class="rc-after">
       Most rules come later, one at a time. When the agent makes a mistake that should not happen again, run{" "}
-      <code>/rulecast:add-rule</code>.
+      <code>/rulecast:add-rule</code> in Claude Code, <code>/skill:rulecast-add-rule</code> in Pi, or
+      <code>$rulecast-add-rule</code> in Codex.
     </p>
   </section>
 
