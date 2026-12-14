@@ -201,25 +201,37 @@ const agents = [
     letter-spacing: -0.03em;
   }
   .rc-agent-tabs {
-    display: flex;
-    justify-content: center;
-    gap: 0.35rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
     margin: 2rem auto 0;
+    padding: 0.25rem;
+    border: 1px solid color-mix(in srgb, var(--sl-color-gray-3) 18%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--sl-color-gray-6) 80%, transparent);
   }
   .rc-agent-tab {
-    padding: 0.55rem 0.9rem;
-    border: 1px solid var(--sl-color-gray-5);
-    border-radius: 0.6rem;
-    background: var(--sl-color-gray-6);
+    min-height: 2.25rem;
+    padding: 0.45rem 1rem;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
     color: var(--sl-color-gray-2);
     font: inherit;
     font-size: var(--sl-text-sm);
+    font-weight: 500;
+    line-height: 1.2;
     cursor: pointer;
   }
   .rc-agent-tab[aria-selected="true"] {
     color: var(--sl-color-white);
-    border-color: var(--sl-color-accent);
     background: var(--sl-color-gray-5);
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.1),
+      inset 0 0 0 1px color-mix(in srgb, var(--sl-color-gray-3) 12%, transparent);
+  }
+  .rc-agent-tab:active:not(:focus-visible) {
+    transform: scale(var(--rc-press));
   }
   .rc-agent-tab:focus-visible,
   .rc-agent-panel:focus-visible {
