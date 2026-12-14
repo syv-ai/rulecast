@@ -125,20 +125,23 @@ Native validation and remaining upstream gaps are recorded in
 | Setup/add-rule | Plugin | Skills | Skills |
 | Project/personal scope | Both | Both (skills project-only) | Both |
 | Replay and statistics | Transcripts | JSONL | JSONL trees |
-| Native-authenticated judging | Print mode | Upstream no-tools gap | Atomic isolated SDK worker |
+| Native-authenticated judging | Print mode | Native CLI, read-only sandbox | Atomic isolated SDK worker |
 
 Codex thread-spawned children share the root session identity and carry native agent
 metadata. Hosted-worker tool hooks omit child metadata, so child-scoped ownership
 is not established for them. General shell reads have no reliable native event;
 Rulecast does not infer them from command text.
 
-`llm.provider: codex` is not registered. In the inspected 0.177.4 source, the
-internal `ToolPolicy` can express an empty allowlist, but the public CLI and config
-schema cannot set it. Disabling shell features or selecting a read-only sandbox
-does not disable every tool, including model-driven patch tools. A provider needs
-a supported no-tools contract plus disabled hooks/plugins/MCP and instructions;
-`codex exec` alone does not provide that isolation. No separate API key workaround
-is substituted. See [ADR 0003](../docs/adr/0003-codex-native-workflows.md).
+Codex judging is available with `llm.provider: codex` on the official Codex CLI
+0.177.4 or newer. Select an exact model ID supported by the native CLI; Claude
+aliases such as `haiku` are not model IDs. The provider makes one `codex exec`
+request in a disposable working directory, uses Codex's read-only sandbox, and
+requires a completed turn and valid structured findings. Native login remains
+owned by Codex; Rulecast does not read or copy credentials. The public CLI does
+not provide a strict no-tools guarantee, so read-only judging can still use model
+tools and is not suitable where tools must be prohibited. `--ignore-user-config`
+excludes user configuration, so provider-specific custom profiles are unsupported;
+use the standard native Codex login. See [ADR 0008](../docs/adr/0008-codex-native-judging.md).
 
 ### Pi workflows and SDK-backed judging
 
@@ -208,10 +211,10 @@ incomplete/failed tool calls are not reconstructed.
 
 Pi's public lifecycle does not establish portable general subagent ownership.
 Custom launcher extensions are not a substitute. RPC settlement cancellation
-retains the limitation above. Codex still lacks a public empty-tool allowlist for
-native-authenticated judging, general read events and hosted-worker child tool
-metadata. These upstream gaps cannot be fixed by weakening isolation or inventing
-events. See [ADR 0004][pi-adr].
+retains the limitation above. Codex judging has no public empty-tool allowlist;
+general read events and hosted-worker child tool metadata also remain upstream
+gaps. These gaps cannot be fixed by weakening isolation or inventing events. See
+[ADR 0004][pi-adr] and [ADR 0008](../docs/adr/0008-codex-native-judging.md).
 
 ### Native validation without paid requests
 
@@ -236,6 +239,11 @@ settlement fixes, refusal budgets, discovered workflows and approved writes, plu
 the actual public SDK provider with no executable tools or inherited discovery
 sentinel. Neither host's loopback validation verifies real OAuth or provider
 billing, nor does it claim paid-model behavior or full parity.
+
+A separate Codex native-auth smoke test makes one model request. It skips unless
+explicitly enabled and supplied with absolute paths to the official CLI and native
+CODEX_HOME, plus an exact model ID. Approve the possible provider charge before
+opting in with `RULECAST_CODEX_PAID_SMOKE=1`.
 
 Prerequisites: build dependencies, Git, Python 3 with PTY support, Node, and the
 published host executable/package already available locally. Use an official

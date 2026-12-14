@@ -11,9 +11,10 @@ Claude Code's checkout-local personal scope. A custom launcher may inject explic
 extensions even when discovery is disabled.
 
 This supersedes [ADR 0003](0003-codex-native-workflows.md). Retain its Codex guard,
-subagent, workflow ownership and replay decisions and its no-tools Codex judging
-blocker. [ADR 0002](0002-native-hook-reconciliation-and-cancellation.md)'s Codex
-worktree restriction and Pi RPC settlement cancellation limit remain in force.
+subagent, workflow ownership and replay decisions. Its no-tools Codex judging blocker
+is superseded by [ADR 0008](0008-codex-native-judging.md), which accepts read-only
+judging without claiming no-tools isolation. [ADR 0002](0002-native-hook-reconciliation-and-cancellation.md)'s
+Codex worktree restriction and Pi RPC settlement cancellation limit remain in force.
 
 ## Options considered
 

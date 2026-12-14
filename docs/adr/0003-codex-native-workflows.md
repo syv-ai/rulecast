@@ -1,6 +1,7 @@
 # 0003: Codex guards, workflows and isolated judging
 
-- Status: Superseded by [ADR 0004](0004-pi-native-workflows-and-judging.md)
+- Status: Superseded by [ADR 0004](0004-pi-native-workflows-and-judging.md), except
+  the Codex judging blocker, superseded by [ADR 0008](0008-codex-native-judging.md)
 - Date: 2026-12-13
 
 ## Context
@@ -41,11 +42,11 @@ files cause an actionable collision before installation writes. Uninstall preser
 edited files. Replay shares neutral transcript types, reconstructs only successful
 recorded changes and reports unknown history without reading current project files.
 
-Do not register an unsafe Codex judge. The tagged internal ToolPolicy supports an
-empty allowlist, but no inspected public CLI/config option exposes it. Shell-feature
-disables and read-only sandboxing are not equivalent. A future provider must disable
-all tools, recursive hooks/plugins/MCP and project instructions while retaining the
-user's native authentication, without reading or copying credentials.
+At this decision date, do not register a Codex judge: no inspected public CLI/config
+option exposes an empty tool allowlist. Shell-feature disables and read-only
+sandboxing are not equivalent. The later decision in ADR 0008 accepts read-only
+judging despite that limitation; it does not revise the hook, workflow or ownership
+decisions here.
 
 ## Consequences
 
