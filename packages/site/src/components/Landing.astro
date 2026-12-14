@@ -1,10 +1,4 @@
 ---
-/**
- * The landing page. What rulecast does and the two Claude Code commands that set it up; a
- * convention becoming a rule becoming what the agent hears; how to start setup from another agent
- * (the hero already has the Claude Code commands); and where to go next. The prompt for other
- * agents is the README's own (read at build time).
- */
 import { routeUrl } from "../../scripts/links"
 import { agentPrompt } from "../../scripts/sources"
 import ConventionFlow from "./ConventionFlow.astro"
@@ -12,23 +6,68 @@ import ConventionFlow from "./ConventionFlow.astro"
 const install = "/plugin install rulecast --marketplace syv-ai/rulecast"
 const setup = "/rulecast:setup"
 const prompt = agentPrompt()
+const agents = [
+  {
+    id: "claude-code",
+    label: "Claude Code",
+    commands: [install, setup],
+    guidance: "Install the plugin in Claude Code, then run /rulecast:setup in a Claude Code session.",
+  },
+  {
+    id: "codex",
+    label: "Codex",
+    commands: ["npm install -g @syv-ai/rulecast", "rulecast install --agent codex"],
+    guidance: "Run both commands in a terminal from the main checkout. Restart Codex, open /hooks to review and trust the hooks, then run $rulecast-setup in Codex.",
+  },
+  {
+    id: "pi",
+    label: "Pi",
+    commands: ["npm install -g @syv-ai/rulecast", "rulecast install --agent pi"],
+    guidance: "Run both commands in a terminal from the project, then approve the project extension and reload or restart Pi. In Pi, run /skill:rulecast-setup.",
+  },
+]
 ---
 
 <div class="rc-landing not-content">
   <header class="rc-hero">
     <h1>Your project's conventions, checked while your coding agent works.</h1>
-    <p class="rc-hero-where">In Claude Code:</p>
-    <div class="rc-hero-commands">
-      {
-        [install, setup].map((command) => (
-          <button class="rc-install" type="button" data-copy={command} aria-label={`Copy ${command}`}>
-            <span class="rc-install-prompt" aria-hidden="true">&gt;</span>
-            <code>{command}</code>
-            <span class="rc-copy-state" aria-live="polite">Copy</span>
-          </button>
-        ))
-      }
+    <div class="rc-agent-tabs" role="tablist" aria-label="Choose your coding agent">
+      {agents.map((agent, index) => (
+        <button
+          id={`tab-${agent.id}`}
+          class="rc-agent-tab"
+          type="button"
+          role="tab"
+          aria-controls={`panel-${agent.id}`}
+          aria-selected={index === 0 ? "true" : "false"}
+          tabindex={index === 0 ? 0 : -1}
+          data-agent-tab={agent.id}
+        >{agent.label}</button>
+      ))}
     </div>
+    {agents.map((agent, index) => (
+      <div
+        id={`panel-${agent.id}`}
+        class="rc-agent-panel"
+        role="tabpanel"
+        aria-labelledby={`tab-${agent.id}`}
+        tabindex="0"
+        data-agent-panel={agent.id}
+        data-active={index === 0 ? "true" : "false"}
+      >
+        <p class="rc-hero-where">{agent.id === "claude-code" ? "In Claude Code:" : "Terminal commands:"}</p>
+        <div class="rc-hero-commands">
+          {agent.commands.map((command) => (
+            <button class="rc-install" type="button" data-copy={command} aria-label={`Copy ${command}`}>
+              <span class="rc-install-prompt" aria-hidden="true">&gt;</span>
+              <code>{command}</code>
+              <span class="rc-copy-state" aria-live="polite">Copy</span>
+            </button>
+          ))}
+        </div>
+        <p class="rc-hero-needs">{agent.guidance}</p>
+      </div>
+    ))}
     <p class="rc-hero-needs">Native hooks for Claude Code, Pi and Codex, on macOS or Linux.</p>
     <div class="rc-hero-links">
       <a class="rc-link" href="#agent-setup">Pi and Codex setup <span aria-hidden="true">↓</span></a>
@@ -73,6 +112,41 @@ const prompt = agentPrompt()
 </div>
 
 <script>
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-agent-tab]")]
+  const panels = [...document.querySelectorAll<HTMLElement>("[data-agent-panel]")]
+
+  const selectAgent = (selected: HTMLButtonElement, focus = false) => {
+    for (const tab of tabs) {
+      const active = tab === selected
+      tab.setAttribute("aria-selected", String(active))
+      tab.tabIndex = active ? 0 : -1
+    }
+    for (const panel of panels) {
+      const active = panel.dataset.agentPanel === selected.dataset.agentTab
+      panel.hidden = !active
+    }
+    if (focus) selected.focus()
+  }
+
+  if (tabs.length && panels.length) {
+    for (const panel of panels) panel.hidden = panel.dataset.active !== "true"
+    for (const tab of tabs) {
+      tab.addEventListener("click", () => selectAgent(tab))
+      tab.addEventListener("keydown", (event) => {
+        const index = tabs.indexOf(tab)
+        const next = event.key === "Home" ? 0
+          : event.key === "End" ? tabs.length - 1
+          : event.key === "ArrowRight" ? (index + 1) % tabs.length
+          : event.key === "ArrowLeft" ? (index - 1 + tabs.length) % tabs.length
+          : -1
+        if (next >= 0) {
+          event.preventDefault()
+          selectAgent(tabs[next], true)
+        }
+      })
+    }
+  }
+
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy]")) {
     const state = button.querySelector<HTMLElement>(".rc-copy-state")!
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -125,6 +199,35 @@ const prompt = agentPrompt()
     font-size: clamp(2rem, 5.5vw, 3.5rem);
     line-height: 1.08;
     letter-spacing: -0.03em;
+  }
+  .rc-agent-tabs {
+    display: flex;
+    justify-content: center;
+    gap: 0.35rem;
+    margin: 2rem auto 0;
+  }
+  .rc-agent-tab {
+    padding: 0.55rem 0.9rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.6rem;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-gray-2);
+    font: inherit;
+    font-size: var(--sl-text-sm);
+    cursor: pointer;
+  }
+  .rc-agent-tab[aria-selected="true"] {
+    color: var(--sl-color-white);
+    border-color: var(--sl-color-accent);
+    background: var(--sl-color-gray-5);
+  }
+  .rc-agent-tab:focus-visible,
+  .rc-agent-panel:focus-visible {
+    outline: 2px solid var(--sl-color-accent);
+    outline-offset: 3px;
+  }
+  .rc-agent-panel[hidden] {
+    display: none;
   }
   .rc-hero-links {
     display: flex;
@@ -253,7 +356,7 @@ const prompt = agentPrompt()
   }
 
   .rc-hero-where {
-    margin: 2.5rem 0 0.75rem;
+    margin: 1.25rem 0 0.75rem;
     color: var(--sl-color-gray-3);
     font-size: var(--sl-text-sm);
   }
