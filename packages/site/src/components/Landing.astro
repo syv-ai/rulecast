@@ -115,7 +115,7 @@ const agents = [
   const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-agent-tab]")]
   const panels = [...document.querySelectorAll<HTMLElement>("[data-agent-panel]")]
 
-  const selectAgent = (selected: HTMLButtonElement, focus = false) => {
+  const selectAgent = (selected: HTMLButtonElement, focus = false, instant = false) => {
     for (const tab of tabs) {
       const active = tab === selected
       tab.setAttribute("aria-selected", String(active))
@@ -126,9 +126,35 @@ const agents = [
       panel.hidden = !active
     }
     if (focus) selected.focus()
+    positionIndicator(selected, instant)
   }
 
   if (tabs.length && panels.length) {
+    const tabList = tabs[0].parentElement!
+    tabList.classList.add("rc-agent-tabs-enhanced")
+    const indicator = document.createElement("span")
+    indicator.className = "rc-agent-indicator"
+    indicator.setAttribute("aria-hidden", "true")
+    tabList.prepend(indicator)
+
+    const positionIndicator = (tab: HTMLButtonElement, instant = false) => {
+      indicator.classList.toggle("rc-agent-indicator-instant", instant)
+      indicator.style.width = `${tab.offsetWidth}px`
+      indicator.style.transform = `translateX(${tab.offsetLeft - tabList.clientLeft}px)`
+      if (instant) requestAnimationFrame(() => indicator.classList.remove("rc-agent-indicator-instant"))
+    }
+
+    positionIndicator(tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0], true)
+    requestAnimationFrame(() => indicator.classList.remove("rc-agent-indicator-instant"))
+    window.addEventListener("resize", () => {
+      const active = tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0]
+      positionIndicator(active, true)
+    })
+    document.fonts?.ready.then(() => {
+      const active = tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0]
+      positionIndicator(active, true)
+    })
+
     for (const panel of panels) panel.hidden = panel.dataset.active !== "true"
     for (const tab of tabs) {
       tab.addEventListener("click", () => selectAgent(tab))
@@ -141,7 +167,7 @@ const agents = [
           : -1
         if (next >= 0) {
           event.preventDefault()
-          selectAgent(tabs[next], true)
+          selectAgent(tabs[next], true, true)
         }
       })
     }
@@ -201,6 +227,7 @@ const agents = [
     letter-spacing: -0.03em;
   }
   .rc-agent-tabs {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 0.15rem;
@@ -225,10 +252,39 @@ const agents = [
   }
   .rc-agent-tab[aria-selected="true"] {
     color: var(--sl-color-white);
+  }
+  .rc-agent-tabs:not(.rc-agent-tabs-enhanced) .rc-agent-tab[aria-selected="true"] {
     background: var(--sl-color-gray-5);
     box-shadow:
       0 1px 3px rgb(0 0 0 / 0.1),
       inset 0 0 0 1px color-mix(in srgb, var(--sl-color-gray-3) 12%, transparent);
+  }
+  .rc-agent-tab {
+    position: relative;
+    z-index: 1;
+  }
+  .rc-agent-indicator {
+    position: absolute;
+    top: 0.25rem;
+    bottom: 0.25rem;
+    left: 0;
+    z-index: 0;
+    border-radius: 999px;
+    background: var(--sl-color-gray-5);
+    box-shadow:
+      0 1px 3px rgb(0 0 0 / 0.1),
+      inset 0 0 0 1px color-mix(in srgb, var(--sl-color-gray-3) 12%, transparent);
+    transition:
+      transform 200ms var(--rc-ease-out),
+      width 200ms var(--rc-ease-out);
+  }
+  .rc-agent-indicator-instant {
+    transition: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rc-agent-indicator {
+      transition: none;
+    }
   }
   .rc-agent-tab:active:not(:focus-visible) {
     transform: scale(var(--rc-press));
