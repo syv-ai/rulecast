@@ -1,5 +1,6 @@
 import type { FindingLife } from "./derive"
 import type { FindingsRecord } from "./log"
+import { earliest, latest } from "./order"
 import { rulesRun } from "./runs"
 
 /**
@@ -171,16 +172,13 @@ export function weeklyTrend(
     if (row.first < sum.first) sum.first = row.first
   }
 
-  const earliest = kept.reduce(
-    (first, row) => (Date.parse(row.first) < Date.parse(first) ? row.first : first),
-    kept[0]!.first,
-  )
+  const firstSeen = earliest(kept.map((row) => row.first))
   const from =
-    sinceWeek !== null && startOf(sinceWeek) > Date.parse(earliest)
+    sinceWeek !== null && startOf(sinceWeek) > Date.parse(firstSeen)
       ? new Date(startOf(sinceWeek)).toISOString()
-      : earliest
-  const firstWeek = kept.reduce((first, row) => (row.week < first ? row.week : first), kept[0]!.week)
-  let lastWeek = kept.reduce((last, row) => (row.week > last ? row.week : last), kept[0]!.week)
+      : firstSeen
+  const firstWeek = earliest(kept.map((row) => row.week))
+  let lastWeek = latest(kept.map((row) => row.week))
   if (window.last !== null && weekOf(window.last) > lastWeek) lastWeek = weekOf(window.last)
   const weekList: string[] = []
   for (let week = firstWeek; week <= lastWeek; week = addWeeks(week, 1)) weekList.push(week)
