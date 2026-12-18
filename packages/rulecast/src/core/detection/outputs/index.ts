@@ -35,13 +35,7 @@ export interface ToolFinding {
 export type LinePreset = (typeof LINE_PRESETS)[number]
 
 export type OutputFormat =
-  | "json"
-  | "sarif"
-  | "checkstyle"
-  | "gitlab"
-  | "rdjson"
-  | { lines: LinePreset }
-  | { lines: { pattern: string } }
+  "json" | "sarif" | "checkstyle" | "gitlab" | "rdjson" | { lines: LinePreset } | { lines: { pattern: string } }
 
 const patternSchema = z
   .object({ pattern: z.string().min(1) })

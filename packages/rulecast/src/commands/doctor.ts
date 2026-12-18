@@ -38,6 +38,7 @@ import { cachedRepos, fetchingRepos } from "../core/repos/provider"
 import { decide } from "../core/session/decide"
 import { emptyContext, emptyWork } from "../core/session/state"
 import { type FindingsLog, readFindingsLog, readWeeklyRollup } from "../core/stats/log"
+import { earliest } from "../core/stats/order"
 import { rulesRun } from "../core/stats/runs"
 import type { WeekRow } from "../core/stats/weekly"
 import { isOlder, VERSION } from "../core/version"
@@ -560,7 +561,7 @@ async function historyReport(
       ? null
       : { heading: `history (debug log since ${budgets.since})`, lines: budgets.lines }
   }
-  const since = log.records.reduce((first, { at }) => (at < first ? at : first), log.records[0]!.at).slice(0, 10)
+  const since = earliest(log.records.map(({ at }) => at)).slice(0, 10)
   const runs = new Map<string, number>()
   const files = new Map<string, Set<string>>()
   const fired = new Map<string, number>()
@@ -968,7 +969,7 @@ function noFileLine(
   })
   if (summed.length > 0) {
     const runs = summed.reduce((sum, row) => sum + row.runs, 0)
-    const first = summed.reduce((earliest, row) => (row.week < earliest ? row.week : earliest), summed[0]!.week)
+    const first = earliest(summed.map((row) => row.week))
     return {
       rule: rule.id,
       level: "warning",
