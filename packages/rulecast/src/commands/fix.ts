@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { chmod, lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
-
 import type { CompiledProject } from "../core/compile/project"
 import { type DetectorRule, isDetectorRule } from "../core/compile/rule"
 import { createReferenceResolver } from "../core/delivery/resolve"
@@ -15,6 +14,7 @@ import { unifiedDiff } from "../core/fix/diff"
 import { type FixSite, fixPasses, MAX_PASSES } from "../core/fix/passes"
 import { cacheHome, ensureProjectState } from "../core/home"
 import { displayPath } from "../core/projects"
+import { plural } from "../core/text"
 import type { Delivery } from "../core/types"
 import type { CliIo } from "./main"
 import {
@@ -58,8 +58,6 @@ export function parseFixArgs(args: string[]): FixArgs {
   }
   return { run, dryRun }
 }
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 /** "fixed 37 findings in 12 files (python/logger-not-print ×30, react/x ×7)". */
 function summaryLine(fixed: readonly FixSite[], files: number, dryRun: boolean): string {

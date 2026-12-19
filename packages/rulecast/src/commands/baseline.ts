@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
-
 import { EXIT } from "../adapters/cli/contract"
 import {
   BASELINE_FILE,
@@ -27,10 +26,9 @@ import { allFiles, git } from "../core/git"
 import { cacheHome, ensureProjectState } from "../core/home"
 import { type PipelineResult, runPipeline } from "../core/pipeline"
 import { fetchingRepos } from "../core/repos/provider"
+import { plural } from "../core/text"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 const sizeText = (baseline: CommittedBaseline) => {
   const size = baselineSize(baseline)

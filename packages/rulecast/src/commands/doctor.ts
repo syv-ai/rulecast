@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises"
 import { constants } from "node:os"
 import path from "node:path"
 import { parseArgs } from "node:util"
-
 import { ADAPTERS } from "../adapters"
 import {
   BASELINE_FILE,
@@ -41,6 +40,7 @@ import { emptyContext, emptyWork } from "../core/session/state"
 import { type FindingsLog, readFindingsLog, readWeeklyRollup } from "../core/stats/log"
 import { rulesRun } from "../core/stats/runs"
 import type { WeekRow } from "../core/stats/weekly"
+import { plural } from "../core/text"
 import { isOlder, VERSION } from "../core/version"
 import { agentHookChecks, hooksWithoutProject, installRemedy, judgedGuard, unfetchedRepos } from "./doctor-hooks"
 import {
@@ -116,10 +116,6 @@ function missingNames(groups: string[]): string {
         : group,
   )
   return [...new Set(names)].join(", ")
-}
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
 /** "unattended — from RULECAST_MODE=unattended; up to 10 blocked stops per prompt". */

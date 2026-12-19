@@ -1,6 +1,7 @@
 import { renderAgentText } from "../../core/delivery/render-agent"
 import { disabledCount, disabledText } from "../../core/disabled"
 import { FINDING_ID_VERSION } from "../../core/finding-id"
+import { plural } from "../../core/text"
 import type { Delivery, Finding, Severity } from "../../core/types"
 import { VERSION } from "../../core/version"
 import { renderBacklog, summarise } from "./backlog"
@@ -98,8 +99,6 @@ function skippedLine(skipped: readonly string[]): string {
 
 /** The worst files named before the rest are counted: enough to pick one, not a second listing. */
 const TOP_FILES = 10
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 /** The line above the tail: what the run looked at. */
 function checkedLine(checked: NonNullable<FormatOptions["checked"]>): string {

@@ -2,7 +2,6 @@ import { mkdir, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { parseArgs } from "node:util"
 import { parse } from "yaml"
-
 import { ADAPTERS, adapterByName } from "../adapters"
 import { conventionsFor } from "../core/config/conventions"
 import { CONFIG_FILE, parseConfig } from "../core/config/load"
@@ -13,6 +12,7 @@ import { errorMessage, UsageError } from "../core/errors"
 import { allFiles, isTracked, repositoryTop } from "../core/git"
 import { cacheHome } from "../core/home"
 import { type Catalog, catalogEntry, groupOf, loadCatalog, PACKS } from "../core/repos/catalog"
+import { plural } from "../core/text"
 import { type Adapter, type InstallScope, LLM_PROVIDERS, type LlmProviderName } from "../core/types"
 import type { ConfigSettings, RuleSelection } from "../init/config-text"
 import { type Detection, detectionSummary, detectProject, markerExists } from "../init/detect"
@@ -588,8 +588,6 @@ function terminalText(report: InitReport, detection: Detection, wrapped: readonl
   else out.push(toCommit.length === 0 ? "Done." : `Commit ${listed(toCommit)}.`)
   return `${out.join("\n")}\n`
 }
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 /** "a", "a and b", "a, b and c". */
 const listed = (items: readonly string[]) =>
