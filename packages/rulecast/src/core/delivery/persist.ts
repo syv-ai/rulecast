@@ -10,31 +10,50 @@ import { renderAgentText } from "./render-agent"
  * Measured with Claude Code 2.1.296 (plan 10, Task 11): in default permission mode a Read of
  * anything under `~/.cache/rulecast` is blocked until the user grants it, so a pointer to the cache
  * is a pointer the agent cannot follow. The directory ignores itself — its own `.gitignore` holds
- * `*` — so no project's ignore file needs editing. The one exception is `baseline.json`, the
- * committed baseline (core/baseline/committed.ts), which is meant to be committed.
+ * `*` — so no project's ignore file needs editing. The exceptions are meant to be committed:
+ * `baseline.json`, the committed baseline (core/baseline/committed.ts); `review.jsonl`, the review
+ * log; and `.gitattributes`, which merges that log.
  */
 export const AGENT_DIR = ".rulecast"
 
-/** How a `.gitignore` rulecast wrote begins. */
-const IGNORE_HEADER = "# Written by rulecast"
-
-/** What rulecast wrote before the committed baseline: the one text it migrates, so an edited copy is left alone. */
-const OLD_AGENT_DIR_IGNORE = `${IGNORE_HEADER}: files its hooks point an agent at.\n*\n`
-
-/** Ignores everything but the committed baseline. */
-export const AGENT_DIR_IGNORE = `${IGNORE_HEADER}: files its hooks point an agent at, and the committed baseline.\n*\n!baseline.json\n`
+/** How a file rulecast wrote begins. */
+const HEADER = "# Written by rulecast"
 
 /**
- * `<root>/.rulecast`, created with its self-ignoring `.gitignore` on first use. One rulecast wrote
- * before the committed baseline existed ignores it too, and is brought up to date when it is exactly
- * what rulecast wrote; one the project edited is left alone.
+ * What earlier versions of rulecast wrote, before the committed baseline and before the review log:
+ * the texts it migrates, so an edited copy is left alone.
+ */
+const OLD_AGENT_DIR_IGNORES = new Set([
+  `${HEADER}: files its hooks point an agent at.\n*\n`,
+  `${HEADER}: files its hooks point an agent at, and the committed baseline.\n*\n!baseline.json\n`,
+])
+
+/** The files under `.rulecast/` that are committed; everything else there is ignored. */
+export const COMMITTED_FILES = ["baseline.json", "review.jsonl", ".gitattributes"] as const
+
+/** Ignores everything but the committed files. */
+export const AGENT_DIR_IGNORE = `${HEADER}: files its hooks point an agent at, and the committed files.\n*\n${COMMITTED_FILES.map((file) => `!${file}\n`).join("")}`
+
+/**
+ * The review log is append-only, so git's built-in union driver merges two branches' appends by
+ * keeping both sides' lines: the file is a grow-only set (G-Set), and no review conflicts.
+ */
+export const AGENT_DIR_ATTRIBUTES = `${HEADER}: two branches' review events merge by keeping both.\nreview.jsonl merge=union\n`
+
+/**
+ * `<root>/.rulecast`, created with its self-ignoring `.gitignore` and its `.gitattributes` on first
+ * use. An ignore file an earlier rulecast wrote is brought up to date when it is exactly what
+ * rulecast wrote; one the project edited, or an attributes file it wrote, is left alone.
  */
 export function agentDir(root: string): string {
   const dir = path.join(root, AGENT_DIR)
   mkdirSync(dir, { recursive: true })
   const ignore = path.join(dir, ".gitignore")
-  if (!existsSync(ignore)) writeFileSync(ignore, AGENT_DIR_IGNORE)
-  else if (readFileSync(ignore, "utf8") === OLD_AGENT_DIR_IGNORE) writeFileSync(ignore, AGENT_DIR_IGNORE)
+  if (!existsSync(ignore) || OLD_AGENT_DIR_IGNORES.has(readFileSync(ignore, "utf8"))) {
+    writeFileSync(ignore, AGENT_DIR_IGNORE)
+  }
+  const attributes = path.join(dir, ".gitattributes")
+  if (!existsSync(attributes)) writeFileSync(attributes, AGENT_DIR_ATTRIBUTES)
   return dir
 }
 

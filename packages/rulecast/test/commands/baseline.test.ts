@@ -21,6 +21,9 @@ import { createProject } from "../helpers/project"
  */
 const USERS = "app/services/users.py"
 const FILE = ".rulecast/baseline.json"
+/** The hint for rulecast's own ignore file: every file it lets through, so the review log is committed too. */
+const HINT =
+  "add !baseline.json, !review.jsonl and !.gitattributes to .rulecast/.gitignore, or commit it with git add -f"
 const LEGACY = "def get():\n    raise HTTPException(404)\n    raise HTTPException(500)\n"
 
 type Finding = { id: string; rule: string; line: number; status: string; captures?: Record<string, string> }
@@ -215,7 +218,7 @@ describe("rulecast baseline", () => {
     await writeFile(path.join(root, ".rulecast/.gitignore"), edited)
     const result = await baseline(root)
     expect(await readFile(path.join(root, ".rulecast/.gitignore"), "utf8")).toBe(edited)
-    expect(result.stdout).toContain(`git ignores ${FILE} (.rulecast/.gitignore:2:*): add !baseline.json`)
+    expect(result.stdout).toContain(`git ignores ${FILE} (.rulecast/.gitignore:2:*): ${HINT}`)
   })
 
   test("a directory pattern elsewhere is named, with a hint that can work", async () => {
@@ -235,7 +238,7 @@ describe("rulecast baseline", () => {
     const result = await baseline(root)
     expect(result.code).toBe(0)
     expect(await readFile(path.join(root, ".rulecast/.gitignore"), "utf8")).toBe("*\n")
-    expect(result.stdout).toContain(`git ignores ${FILE} (.rulecast/.gitignore:1:*): add !baseline.json`)
+    expect(result.stdout).toContain(`git ignores ${FILE} (.rulecast/.gitignore:1:*): ${HINT}`)
   })
 
   test("no rule ever reads rulecast's own directory, so the baseline cannot fire a rule", async () => {
