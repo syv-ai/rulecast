@@ -84,7 +84,12 @@ export function project(entries: Iterable<TranscriptEntry>): TranscriptEntry[] {
     }
     out.push(...context, {
       ...entry,
-      text: cut(entry.text, DEVELOPER_CHARS, `… [cut; full text on line ${entry.line}]`),
+      // `L` numbers count from 0, as `fromLine` does; a reader counts lines from 1.
+      text: cut(
+        entry.text,
+        DEVELOPER_CHARS,
+        `… [cut: the whole message is line ${entry.line + 1} of the transcript file]`,
+      ),
     })
     context = []
   }
@@ -101,7 +106,7 @@ function entryText(entry: TranscriptEntry): string {
 }
 
 export function renderTranscript(source: TranscriptSource, entries: readonly TranscriptEntry[]): string {
-  const header = `== ${source.id} session ${source.session} lines ${source.fromLine}-${source.lines}`
+  const header = `== ${source.id} session ${source.session} lines ${source.fromLine}-${source.lines} of ${source.path}`
   return [header, ...entries.map(entryText)].join("\n")
 }
 

@@ -417,6 +417,20 @@ describe("rulecast review", () => {
     expect((await report(root)).sources).toEqual([expect.objectContaining({ kind: "doc", path: "README.md" })])
   })
 
+  test("from a nested project, docs every config in the workspace owns are skipped, not only the audited ones", async () => {
+    const root = await createRepo({
+      ".rulecast-config.yaml": localConfig([{ ...NO_TODO, context: ["@README.md#logging"] }], {
+        conventions: "docs/conventions.md",
+      }),
+      "docs/conventions.md": "# Conventions\n\n## Times\nStore times as UTC.\n",
+      "README.md": "# App\n\n## Logging\nLog through app/log.py.\n",
+      "a.py": "x = 1\n",
+      "backend/.rulecast-config.yaml": localConfig([NO_TODO]),
+    })
+    expect((await report(root)).sources).toEqual([])
+    expect((await report(path.join(root, "backend"))).sources).toEqual([])
+  })
+
   test("--sources prints the projection of what the report listed: only up to its lines, never an edited unit", async () => {
     const root = await repo()
     const launched = (await realpath(root)).replace(/[^A-Za-z0-9]/g, "-")
@@ -440,7 +454,7 @@ describe("rulecast review", () => {
     expect(printed.code).toBe(0)
     expect(printed.stdout).toBe(
       [
-        `== ${listed!.id} session c1 lines 0-1`,
+        `== ${listed!.id} session c1 lines 0-1 of ${transcript}`,
         "L0 developer (prompt, 2026-12-19T10:00:00.000Z): Never print; log through app/log.py.",
         "",
         `== ${unit!.id} changed since the report; left for the next review`,

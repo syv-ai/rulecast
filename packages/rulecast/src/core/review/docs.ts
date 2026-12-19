@@ -105,14 +105,22 @@ function withoutFrontMatter(markdown: string): string {
   return lines.map((line, index) => (index <= end ? "" : line)).join("\n")
 }
 
-function units(file: string, original: string, anchors: readonly (string | null)[]): DocUnit[] {
-  if (anchors.includes(null)) return []
+/** A doc's units, and those a citation covers: a section a rule cites, its subsections, or the whole file. */
+function units(
+  file: string,
+  original: string,
+  anchors: readonly (string | null)[],
+): { kept: DocUnit[]; covered: DocUnit[] } {
+  const whole = anchors.includes(null)
   const markdown = withoutFrontMatter(original)
   const lines = markdown.split(/\r?\n/)
   const headings = scanHeadings(markdown)
   const ranges = sectionRanges(markdown)
-  const covered = anchors.map((anchor) => ranges.get(anchor!)).filter((range) => range !== undefined)
-  const out: DocUnit[] = []
+  const cited = anchors
+    .flatMap((anchor) => (anchor === null ? [] : [ranges.get(anchor)]))
+    .filter((range) => range !== undefined)
+  const kept: DocUnit[] = []
+  const covered: DocUnit[] = []
   const trail: Heading[] = []
   const push = (start: number, end: number, heading: Heading | null) => {
     const text = lines
@@ -129,8 +137,9 @@ function units(file: string, original: string, anchors: readonly (string | null)
             .join("\n")
     if (body.trim() === "") return
     const own = { start, end, slug: heading?.slug ?? "" }
-    if (covered.some((range) => rangeContains(range, own))) return
-    out.push({ path: file, heading: trail.map(({ text: title }) => title), line: start, text })
+    const unit = { path: file, heading: trail.map(({ text: title }) => title), line: start, text }
+    if (whole || cited.some((range) => rangeContains(range, own))) covered.push(unit)
+    else kept.push(unit)
   }
   push(1, (headings[0]?.line ?? lines.length + 1) - 1, null)
   for (const [index, heading] of headings.entries()) {
@@ -139,13 +148,13 @@ function units(file: string, original: string, anchors: readonly (string | null)
     const end = (headings[index + 1]?.line ?? lines.length + 1) - 1
     push(heading.line, end, heading)
   }
-  return out
+  return { kept, covered }
 }
 
 /** One doc's units, nothing skipped: where `--sources` finds a unit's text again by its hash. */
 export async function docUnitsOf(top: string, file: string): Promise<DocUnit[]> {
   try {
-    return units(file, await readFile(path.join(top, file), "utf8"), [])
+    return units(file, await readFile(path.join(top, file), "utf8"), []).kept
   } catch (error) {
     if (isNotFound(error)) return []
     throw error
@@ -154,10 +163,12 @@ export async function docUnitsOf(top: string, file: string): Promise<DocUnit[]> 
 
 /**
  * The doc units under `top`: its docs (`isDoc`) that git does not ignore, split into sections, less
- * what `skip` names. A file listed but gone from the disk is skipped.
+ * what `skip` names, and any copy of a section it covers. A file listed but gone from the disk is skipped.
  */
 export async function listDocUnits(top: string, skip: DocSkip): Promise<DocUnit[]> {
   const out: DocUnit[] = []
+  // A cited section's copy elsewhere (a generated README mirror) states the same covered convention.
+  const coveredTexts = new Set<string>()
   for (const file of (await listFiles(top)).filter(isDoc).sort()) {
     if (skippedWhole(file, skip.paths)) continue
     let markdown: string
@@ -167,7 +178,9 @@ export async function listDocUnits(top: string, skip: DocSkip): Promise<DocUnit[
       if (isNotFound(error)) continue
       throw error
     }
-    out.push(...units(file, markdown, skip.cited.get(file) ?? []))
+    const { kept, covered } = units(file, markdown, skip.cited.get(file) ?? [])
+    out.push(...kept)
+    for (const unit of covered) coveredTexts.add(unit.text)
   }
-  return out
+  return out.filter((unit) => !coveredTexts.has(unit.text))
 }

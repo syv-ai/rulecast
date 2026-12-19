@@ -86,7 +86,7 @@ test("a section a rule cites is skipped with its subsections; a nested project's
   const root = await createRepo({
     "docs/guide.md": TIMES,
     ".rulecast-config.yaml": config({ repos: [{ repo: "local", rules: [touch("times", "@docs/guide.md#times")] }] }),
-    "pkg/docs/guide.md": TIMES,
+    "pkg/docs/guide.md": TIMES.replace("UTC ISO strings", "UTC epoch seconds").replace("times table", "events table"),
     "pkg/.rulecast-config.yaml": config({
       repos: [{ repo: "local", rules: [touch("storage", "@docs/guide.md#storage")] }],
     }),
@@ -139,4 +139,10 @@ test("front matter is not a heading or a unit", async () => {
       text: "## Where it sits\nBetween the agent and its tools.",
     },
   ])
+})
+
+test("a cited section's mirror elsewhere is covered too: the same text, the same convention", async () => {
+  const root = await createRepo({ "README.md": TIMES, "packages/x/README.md": TIMES })
+  const skip: DocSkip = { paths: new Set(), cited: new Map([["README.md", ["times"]]]) }
+  expect((await listDocUnits(root, skip)).map((unit) => `${unit.path} ${unit.heading.at(-1)}`)).toEqual([])
 })

@@ -37,7 +37,7 @@ test("each of the developer's entries keeps the last three agent entries before 
 test("agent text is cut short; a long message of the developer's is cut with a pointer to its line", () => {
   const [context, message] = project([agent(0, "a".repeat(1000)), said(9, "b".repeat(10_000))])
   expect(context?.text).toBe(`${"a".repeat(AGENT_CHARS)}…`)
-  expect(message?.text).toBe(`${"b".repeat(4000)}… [cut; full text on line 9]`)
+  expect(message?.text).toBe(`${"b".repeat(4000)}… [cut: the whole message is line 10 of the transcript file]`)
 })
 
 test("a transcript renders as a header and one L<line> entry each, continuation lines indented", () => {
@@ -52,7 +52,7 @@ test("a transcript renders as a header and one L<line> entry each, continuation 
   }
   expect(renderTranscript(source, [agent(5, "Edit app/x.py"), said(6, "Never print.\nLog instead.")])).toBe(
     [
-      "== transcript:claude-code:s1 session s1 lines 4-9",
+      "== transcript:claude-code:s1 session s1 lines 4-9 of /x.jsonl",
       "L5 agent: Edit app/x.py",
       "L6 developer (prompt, 2026-12-19T10:00:00.000Z): Never print.",
       "    Log instead.",

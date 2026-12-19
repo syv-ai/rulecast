@@ -270,7 +270,8 @@ export async function* readTranscript(file: string, fromLine: number, toLine: nu
     const message = object(record.message)
     if (message.role === "user") {
       const said = messageText(message.content)
-      if (said !== "") yield { line: at, at: time, by: "developer", via: "prompt", text: said }
+      // A skill or template Pi expanded into the message (`<skill …>`) is not the developer's words.
+      if (said !== "" && !said.startsWith("<")) yield { line: at, at: time, by: "developer", via: "prompt", text: said }
     } else if (message.role === "assistant" && Array.isArray(message.content)) {
       for (const part of message.content.map(object)) {
         if (part.type === "text" && typeof part.text === "string" && part.text.trim() !== "") {

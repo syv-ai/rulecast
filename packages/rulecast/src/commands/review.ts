@@ -6,7 +6,7 @@ import { z } from "zod"
 
 import { ADAPTERS } from "../adapters"
 import { REVIEW_SCHEMA_VERSION } from "../adapters/cli/contract"
-import type { CompiledProject } from "../core/compile/project"
+import { type CompiledProject, compile } from "../core/compile/project"
 import type { CompiledRule } from "../core/compile/rule"
 import { CONFIG_FILE } from "../core/config/load"
 import { AGENT_DIR } from "../core/delivery/persist"
@@ -14,7 +14,8 @@ import type { DetectorRegistry } from "../core/detection/registry"
 import { errorMessage, parseReported, UsageError } from "../core/errors"
 import { checkoutOf, insideWorkTree } from "../core/git"
 import { cacheHome, ensureProjectState, projectPath } from "../core/home"
-import { configRootsAbove, dedupe } from "../core/projects"
+import { configRootsAbove, configRootsBelow, dedupe } from "../core/projects"
+import { fetchingRepos } from "../core/repos/provider"
 import { docSkip } from "../core/review/docs"
 import { before, type Effect, effect, HELD_MIN_TURNS, type MetricEvidence } from "../core/review/effects"
 import {
@@ -235,6 +236,25 @@ async function reviewProject(
   }
 }
 
+/**
+ * Every config of the workspace, compiled: docs are listed for the whole workspace, so what any of
+ * its configs owns (a conventions doc, a cited section) is skipped, not only what the audited ones do.
+ * The audited projects are reused; the rest are compiled, not audited.
+ */
+async function workspaceProjects(
+  topmost: string,
+  audited: readonly ProjectReview[],
+  registry: DetectorRegistry,
+  io: CliIo,
+): Promise<CompiledProject[]> {
+  const compiled = new Map(audited.map(({ dir, project }) => [realpathSync(dir), project]))
+  for (const dir of dedupe([topmost, ...(await configRootsBelow(topmost))])) {
+    if (compiled.has(realpathSync(dir))) continue
+    compiled.set(realpathSync(dir), await compile({ root: dir, registry, repos: fetchingRepos(cacheHome(io.env)) }))
+  }
+  return [...compiled.values()]
+}
+
 /** Every project's review, and the workspace's sources past the topmost log's cursors. */
 async function review(
   root: string,
@@ -255,10 +275,7 @@ async function review(
     dirs: dedupe([topmost, ...roots]),
     env: io.env,
     adapters: ADAPTERS,
-    skip: docSkip(
-      topmost,
-      projects.map(({ project }) => project),
-    ),
+    skip: docSkip(topmost, await workspaceProjects(topmost, projects, registry, io)),
   })
   const fresh = unreviewed(state, { records: [], sources: [] }, discovered)
   return {

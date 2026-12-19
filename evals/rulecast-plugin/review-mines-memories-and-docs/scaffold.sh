@@ -94,7 +94,7 @@ const report = `const report = () => JSON.stringify({
 const terminal = () => {
   const count = (kind) => REAL.sources.filter((source) => source.kind === kind).length
   const turns = REAL.sources.reduce((sum, source) => sum + (source.developerTurns ?? 0), 0)
-  return \`not yet reviewed: 30 records over 18 agent turns, 0 corrections (local 30)\\n\\nnothing to propose\\n\\nsources not yet reviewed: \${count("transcript")} transcripts (\${turns} developer turns), \${count("memory")} memories, \${count("doc")} doc sections\\n\\nNext: /rulecast:review mines them\`
+  return \`not yet reviewed: 30 records over 18 agent turns, 0 corrections (local 30)\\n\\nnothing to propose\\n\\nsources not yet reviewed: \${count("transcript")} transcript(s) (\${turns} developer turns), \${count("memory")} memory(ies), \${count("doc")} doc section(s)\\n\\nNext: /rulecast:review mines them\`
 }
 `
 let source = fs.readFileSync(file, "utf8")

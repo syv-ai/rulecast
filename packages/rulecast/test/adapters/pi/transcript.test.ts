@@ -240,7 +240,9 @@ test("readTranscript: only the active branch, so an abandoned branch is never co
       { type: "toolCall", id: "x", name: "edit", arguments: { path: "abandoned.py" } },
     ]),
     message("u3", "a1", "user", [{ type: "text", text: "Use pathlib, never os.path." }]),
-    message("a3", "u3", "assistant", [
+    // A skill or template Pi expands into the user's message is not the developer's words.
+    message("u4", "u3", "user", '<skill name="rulecast-review">\n# Review the rulecast harness\n</skill>'),
+    message("a3", "u4", "assistant", [
       { type: "toolCall", id: "y", name: "edit", arguments: { path: "app/settings.py" } },
     ]),
   ]
@@ -251,7 +253,7 @@ test("readTranscript: only the active branch, so an abandoned branch is never co
     { line: 1, at: "u1", by: "developer", via: "prompt", text: "Read the settings path." },
     { line: 2, at: "a1", by: "agent", text: "Using os.path." },
     { line: 5, at: "u3", by: "developer", via: "prompt", text: "Use pathlib, never os.path." },
-    { line: 6, at: "a3", by: "agent", text: "edit app/settings.py" },
+    { line: 7, at: "a3", by: "agent", text: "edit app/settings.py" },
   ])
   // Up to line 5 (not read), the active branch ends at a2: the branch the developer later left.
   const before = []
