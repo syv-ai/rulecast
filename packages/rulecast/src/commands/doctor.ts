@@ -14,7 +14,7 @@ import {
 } from "../core/baseline/committed"
 import { INSTALL_COMMAND, installDir, pinnedInstallCommand } from "../core/binary-home"
 import { type CompiledProject, compile, diagnosticText, projectFilter } from "../core/compile/project"
-import { type DetectorRule, isDetectorRule } from "../core/compile/rule"
+import { type CompiledRule, type DetectorRule, isDetectorRule } from "../core/compile/rule"
 import { CONFIG_FILE } from "../core/config/load"
 import { type ActiveMode, ciVariable } from "../core/config/mode"
 import { createReferenceResolver, type ReferenceResolver } from "../core/delivery/resolve"
@@ -25,6 +25,7 @@ import { type DetectionContext, detectionFor } from "../core/detection/context"
 import { readSourceFile } from "../core/detection/per-rule"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { runDetection } from "../core/detection/run"
+import { delivers } from "../core/detection/select"
 import { errorMessage } from "../core/errors"
 import { typedByPath } from "../core/files"
 import { FINDING_ID_VERSION } from "../core/finding-id"
@@ -497,7 +498,9 @@ async function budgetLines(
   const lines: { rule: string; level: Level; detail: string }[] = []
   let since = ""
   const kinds = new Set(
-    project.rules.flatMap((rule) => (rule.enabled && rule.detector !== null ? [rule.detector.kind] : [])),
+    project.rules.flatMap((rule) =>
+      rule.enabled && delivers(rule) && rule.detector !== null ? [rule.detector.kind] : [],
+    ),
   )
   for (const kind of kinds) {
     const budget = registry.get(kind)?.fileBudget?.(settings)
@@ -553,7 +556,7 @@ async function historyReport(
   }
   const lines: { rule: string; level: Level; detail: string }[] = []
   for (const rule of project.rules) {
-    if (!rule.enabled || rule.detector === null) continue
+    if (!rule.enabled || !delivers(rule) || rule.detector === null) continue
     const times = fired.get(rule.id) ?? 0
     const ran = runs.get(rule.id) ?? 0
     if (times > 0) {
@@ -725,6 +728,10 @@ async function dryRun(
     if (stopped()) break
     if (!rule.enabled) {
       lines.push({ rule: rule.id, level: "skipped", detail: "disabled" })
+      continue
+    }
+    if (!delivers(rule)) {
+      lines.push({ rule: rule.id, level: "skipped", detail: "candidate: backtest only, delivers nothing" })
       continue
     }
     // isDetectorRule, not `rule.detector === null`: narrowing the property does not narrow the
@@ -903,6 +910,9 @@ interface Neighbour {
   label: string
 }
 
+/** A rule whose context the hook sends when a file it matches is first opened. */
+const sendsOnTouch = (rule: CompiledRule) => rule.enabled && delivers(rule) && rule.stages.includes("touch")
+
 /**
  * The other projects a hook runs for this project's files: the configs above each file's directory,
  * as `projectsForFiles` finds them, this one left out. Compiled from the cache only, as the hooks do.
@@ -915,7 +925,7 @@ async function neighbourProjects(
   env: CliIo["env"],
 ): Promise<Neighbour[]> {
   if (!("files" in listed)) return []
-  if (!project.rules.some((rule) => rule.enabled && rule.stages.includes("touch"))) return []
+  if (!project.rules.some(sendsOnTouch)) return []
   const roots = new Set<string>()
   const seen = new Set<string>()
   for (const file of listed.files) {
@@ -940,7 +950,7 @@ function alsoSending(root: string, file: string, neighbours: readonly Neighbour[
     const relative = path.relative(project.root, absolute)
     if (relative.startsWith("..") || path.isAbsolute(relative)) return false
     const own = relative.split(path.sep).join("/")
-    return project.rules.some((rule) => rule.enabled && rule.stages.includes("touch") && rule.matches(own))
+    return project.rules.some((rule) => sendsOnTouch(rule) && rule.matches(own))
   })
 }
 
@@ -958,7 +968,7 @@ async function touchPayloads(
   neighbours: readonly Neighbour[],
 ): Promise<{ level: Level; what: string; detail: string }[]> {
   if (!("files" in listed)) return []
-  const touchRules = project.rules.filter((rule) => rule.enabled && rule.stages.includes("touch"))
+  const touchRules = project.rules.filter(sendsOnTouch)
   if (touchRules.length === 0) return []
   const groups = new Map<string, { rules: typeof touchRules; sharing: Neighbour[]; files: string[] }>()
   for (const file of listed.files) {
@@ -1053,6 +1063,7 @@ async function timeRules(input: TimeInput): Promise<DryRunLine[]> {
   const atStop = project.rules.filter(
     (rule): rule is DetectorRule =>
       rule.enabled &&
+      delivers(rule) &&
       isDetectorRule(rule) &&
       rule.stages.includes("verify") &&
       listed.files.some((file) => rule.matches(file)),

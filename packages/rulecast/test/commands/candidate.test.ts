@@ -1,12 +1,13 @@
-import { readFile, writeFile } from "node:fs/promises"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 
+import { FINDINGS_LOG, type FindingsRecord } from "../../src/core/stats/log"
 import { runCli } from "../helpers/cli"
 import { localConfig } from "../helpers/config"
 import { fixtureFiles, fixtureRules } from "../helpers/fixture"
 import { createRepo, git } from "../helpers/git"
-import { testEnv } from "../helpers/home"
+import { stateDirFor, testEnv } from "../helpers/home"
 import { claudeCodePayload } from "../helpers/payloads"
 import { stopVerdict } from "../helpers/stop"
 import { transcriptsFor } from "../helpers/transcripts"
@@ -206,5 +207,66 @@ describe("a candidate is proven and backtested", () => {
       turnsFired: 1,
       wouldBlock: 0,
     })
+  })
+})
+
+describe("candidates in reports", () => {
+  const warn = {
+    id: "no-print",
+    name: "No print",
+    severity: "warning",
+    files: "^app/.*\\.py$",
+    detect: { regex: { pattern: "print\\(" } },
+    message: "{{file}}:{{line}} prints",
+  }
+
+  test("stats leaves a candidate out of never fired, never ran and runs", async () => {
+    const root = await repo([warn, candidate()])
+    const stateDir = stateDirFor(root)
+    await mkdir(stateDir, { recursive: true })
+    const record: FindingsRecord = {
+      v: 1,
+      at: "2026-10-01T10:00:00.000Z",
+      s: "s1",
+      a: "main",
+      ev: "stop",
+      files: [PY],
+      ran: { "no-print": [0] },
+      found: [],
+      ign: [],
+    }
+    await writeFile(path.join(stateDir, FINDINGS_LOG), `${JSON.stringify(record)}\n`)
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document.neverFired).toEqual(["no-print"])
+    expect(document.neverRan).toEqual([])
+    expect(document.runs).toEqual({ "no-print": 1 })
+  })
+
+  test("doctor says it delivers nothing and does not time it", async () => {
+    vi.stubEnv("PATH", "/usr/bin:/bin")
+    try {
+      const tool = candidate({
+        detect: { command: { run: ["sh", "-c", "exit 0"] } },
+        stages: ["verify"],
+        message: "has a TODO",
+        examples: undefined,
+      })
+      const root = await repo([tool])
+      const result = await runCli(root, ["doctor", "--time"])
+      expect(result.stdout).toContain("no-todo — candidate: backtest only, delivers nothing")
+      expect(result.stdout).toContain("no rule runs a tool when an agent stops")
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  test("list shows its severity, and validate counts it", async () => {
+    const root = await repo([warn, candidate()])
+    const [, listed] = JSON.parse((await runCli(root, ["list", "--format", "json"])).stdout)
+    expect(listed).toMatchObject({ id: "no-todo", severity: "candidate" })
+    expect((await runCli(root, ["list"])).stdout).toContain("regex · touch, edit, verify · candidate")
+    expect((await runCli(root, ["validate"])).stdout).toBe(
+      ".rulecast-config.yaml: 2 rules valid (2 detector), 1 candidate\n",
+    )
   })
 })

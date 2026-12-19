@@ -7,6 +7,7 @@ import { STATS_SCHEMA_VERSION } from "../adapters/cli/contract"
 import { compile, diagnosticText } from "../core/compile/project"
 import { CONFIG_FILE } from "../core/config/load"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { delivers } from "../core/detection/select"
 import { checkoutOf, git, repositoryTop } from "../core/git"
 import { CHECKOUT_FILE, cacheHome, projectStateDir } from "../core/home"
 import { cachedRepos } from "../core/repos/provider"
@@ -530,8 +531,10 @@ export async function statsCommand(
     (first, { at }) => (first === null || at < first ? at : first),
     null,
   )
-  // Touch rules have no detector and never fire a finding.
-  const detectorRules = project.rules.filter((rule) => rule.enabled && rule.detector !== null).map((rule) => rule.id)
+  // Touch rules have no detector and never fire a finding; a candidate never runs where it could.
+  const detectorRules = project.rules
+    .filter((rule) => rule.enabled && delivers(rule) && rule.detector !== null)
+    .map((rule) => rule.id)
   const neverFired = detectorRules.filter((rule) => !fired.has(rule)).sort()
   const runs = ruleRuns(windowed)
   const lastRecord = records.reduce<string | null>((last, { at }) => (last === null || at > last ? at : last), null)

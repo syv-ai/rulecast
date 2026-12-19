@@ -6,6 +6,7 @@ import { compile, compileManifest, type Diagnostic, diagnosticText } from "../co
 import type { CompiledRule } from "../core/compile/rule"
 import { CONFIG_FILE, type Loaded, MANIFEST_FILE, readYamlFile } from "../core/config/load"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { delivers } from "../core/detection/select"
 import { cacheHome } from "../core/home"
 import { fetchingRepos } from "../core/repos/provider"
 import type { CliIo } from "./main"
@@ -92,7 +93,10 @@ export async function validateCommand(
     }
     const count = result.rules.length
     const layers = count === 0 ? "" : ` (${layerCounts(result.rules, registry)})`
-    io.stdout(`${shown}: ${count} ${count === 1 ? "rule" : "rules"} valid${layers}\n`)
+    // A candidate sits on its layer like any rule; its status is said apart, as it delivers nothing yet.
+    const candidates = result.rules.filter((rule) => !delivers(rule)).length
+    const trial = candidates === 0 ? "" : `, ${candidates} ${candidates === 1 ? "candidate" : "candidates"}`
+    io.stdout(`${shown}: ${count} ${count === 1 ? "rule" : "rules"} valid${layers}${trial}\n`)
   }
   return failed ? 2 : 0
 }
