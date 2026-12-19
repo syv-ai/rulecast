@@ -226,25 +226,35 @@ export const GIT_HOOK_ARGS = {
   preCommit: "run --quiet",
   prePush: 'run --quiet --from-ref "$PRE_COMMIT_FROM_REF" --to-ref "$PRE_COMMIT_TO_REF"',
   lefthookPush: 'run --quiet --from-ref "$(git merge-base origin/HEAD HEAD)" --to-ref HEAD',
-  /** pre-commit passes the message file as the hook's argument: the script's $1 (#79). */
-  commitMsg: 'run --quiet --commit-msg "$1"',
   /**
-   * lefthook puts a hook's first git argument, the message file, in place of {1}, unquoted. In a
-   * linked worktree it is an absolute path, which can hold a space: hence the quotes.
+   * The commit-msg hook reads the message file as the script's $1 (#79). pre-commit appends it after
+   * the `--` itself; lefthook and hk get COMMIT_MSG_FILE there.
    */
-  lefthookCommitMsg: 'run --quiet --commit-msg "{1}"',
-  /** hk puts the message file in place of {{commit_msg_file}}, unquoted too. */
-  hkCommitMsg: 'run --quiet --commit-msg "{{commit_msg_file}}"',
+  commitMsg: 'run --quiet --commit-msg "$1"',
 } as const
+
+/**
+ * Where lefthook and hk put the commit message file: after gitHookCommand's `--`, outside its
+ * single-quoted script. In a linked worktree the file is an absolute path, which can hold a space.
+ * hk puts it in as it is, and so did lefthook before 2.2.4: hence the quotes. lefthook 2.3.3 drops
+ * them and shell-escapes the path with single quotes, which only works outside the script.
+ * lefthook 2.2.4 to 2.3.2 drop them without escaping and split such a path (lefthook #1613).
+ */
+export const COMMIT_MSG_FILE = { lefthook: '"{1}"', hk: '"{{commit_msg_file}}"' } as const
+
+/** The commit-msg command for a hook manager that puts the message file in place of `file`. */
+export function commitMsgCommand(file: string): string {
+  return `${gitHookCommand(GIT_HOOK_ARGS.commitMsg)} ${file}`
+}
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 /**
- * Rewrites each `<prefix>sh -c '…' --<suffix>` line in `source` with the next of `commands`.
+ * Rewrites each `<prefix>sh -c '…' --[ args]<suffix>` line in `source` with the next of `commands`.
  * Throws on a count mismatch.
  */
 function withCommandLines(source: string, prefix: string, commands: string[], what: string, suffix = ""): string {
-  const pattern = new RegExp(`^(${escaped(prefix)})sh -c '.*' --${escaped(suffix)}$`, "gm")
+  const pattern = new RegExp(`^(${escaped(prefix)})sh -c '.*' --( .*)?${escaped(suffix)}$`, "gm")
   const found = (source.match(pattern) ?? []).length
   if (found !== commands.length)
     throw new Error(`${what}: expected ${commands.length} git-hook commands, found ${found}`)
@@ -260,7 +270,7 @@ export function withHkCommands(source: string): string {
     [
       gitHookCommand(GIT_HOOK_ARGS.preCommit),
       gitHookCommand(GIT_HOOK_ARGS.lefthookPush),
-      gitHookCommand(GIT_HOOK_ARGS.hkCommitMsg),
+      commitMsgCommand(COMMIT_MSG_FILE.hk),
     ],
     GIT_HOOKS_GUIDE,
     '"#',
@@ -275,7 +285,7 @@ export function withLefthookCommands(source: string): string {
     [
       gitHookCommand(GIT_HOOK_ARGS.preCommit),
       gitHookCommand(GIT_HOOK_ARGS.lefthookPush),
-      gitHookCommand(GIT_HOOK_ARGS.lefthookCommitMsg),
+      commitMsgCommand(COMMIT_MSG_FILE.lefthook),
     ],
     GIT_HOOKS_GUIDE,
   )

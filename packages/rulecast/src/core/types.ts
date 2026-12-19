@@ -9,16 +9,7 @@ import type { DisabledGroup } from "./disabled"
  * convention docs (Delivery.conventionDocs).
  */
 export type EventKind =
-  | "touch"
-  | "edit"
-  | "verify"
-  | "prompt"
-  | "reset"
-  | "guard"
-  | "start"
-  | "shell-before"
-  | "shell-after"
-  | "agent-start"
+  "touch" | "edit" | "verify" | "prompt" | "reset" | "guard" | "start" | "shell-before" | "shell-after" | "agent-start"
 export type DetectorEvent = "edit" | "verify"
 /**
  * A rule's status ladder (progressive delivery: dark launch, canary, GA). `candidate` delivers

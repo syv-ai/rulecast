@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, test } from "vitest"
 import { parse } from "yaml"
 
-import { GIT_HOOK_ARGS } from "../../scripts/sync-version"
+import { COMMIT_MSG_FILE, commitMsgCommand, GIT_HOOK_ARGS } from "../../scripts/sync-version"
 import { GIT_HOOK_MISSING, gitHookCommand, probeRulecast } from "../../src/core/binary-home"
 import { childEnv, markOwnEnv, unmarkOwnEnv } from "../../src/core/child-env"
 import { git } from "../helpers/git"
@@ -167,7 +167,7 @@ describe("gitHookCommand", () => {
 describe("the commit-msg hook entries (#79)", () => {
   /**
    * In a linked worktree git passes the message file as an absolute path, which can hold a space.
-   * lefthook and hk put it into the command as it is, unquoted (lefthook 2.1, hk 2.12).
+   * hk puts it into the command as it is (hk 2.12); lefthook shell-escapes it (2.3.3).
    */
   test("pass a message path with a space whole: lefthook, hk and pre-commit, in a worktree", async () => {
     const parent = mkdtempSync(path.join(tmpdir(), "rulecast hooks "))
@@ -192,12 +192,12 @@ describe("the commit-msg hook entries (#79)", () => {
     const preCommit = gitHookCommand(GIT_HOOK_ARGS.commitMsg).slice("sh -c '".length, -"' --".length)
     expect(sh(["-c", preCommit, "--", messageFile]).status).toBe(0)
     // hk: the placeholder replaced by the path, then run by a shell.
-    const hk = gitHookCommand(GIT_HOOK_ARGS.hkCommitMsg).replaceAll("{{commit_msg_file}}", messageFile)
+    const hk = commitMsgCommand(COMMIT_MSG_FILE.hk).replaceAll("{{commit_msg_file}}", messageFile)
     expect(sh(["-c", hk]).status).toBe(0)
     // lefthook itself, as its commit-msg hook calls it.
     writeFileSync(
       path.join(worktree, "lefthook.yml"),
-      `commit-msg:\n  jobs:\n    - name: rulecast\n      run: ${gitHookCommand(GIT_HOOK_ARGS.lefthookCommitMsg)}\n`,
+      `commit-msg:\n  jobs:\n    - name: rulecast\n      run: ${commitMsgCommand(COMMIT_MSG_FILE.lefthook)}\n`,
     )
     const lefthook = spawnSync(
       path.join(repoRoot, "node_modules", ".bin", "lefthook"),

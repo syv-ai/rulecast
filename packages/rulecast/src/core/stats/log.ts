@@ -7,6 +7,7 @@ import { errorMessage, isNotFound } from "../errors"
 import { appendRecordsCapped } from "../jsonl"
 import type { Match } from "../types"
 import { derive } from "./derive"
+import { latest } from "./order"
 import { addWeeks, WEEKLY_KEEP_WEEKS, type WeekRow, weekOf, weekRows } from "./weekly"
 
 /**
@@ -372,7 +373,7 @@ export async function rollUpDropped(
     if (read === null || read.fingerprint === null || read.records.length === 0) return
     const fingerprint = read.fingerprint
     if (lines.some((line) => line.log === fingerprint)) return
-    const newest = read.records.reduce((last, { at }) => (at > last ? at : last), read.records[0]!.at)
+    const newest = latest(read.records.map(({ at }) => at))
     const rows = weekRows(read.records, derive(read.records))
     if (rows.length === 0) return
     const keepFrom = addWeeks(weekOf(now.toISOString()), -WEEKLY_KEEP_WEEKS)
