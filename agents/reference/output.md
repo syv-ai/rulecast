@@ -453,7 +453,7 @@ rulecast review --done report.json
 | Field | Meaning |
 |---|---|
 | `schemaVersion` | `1`, versioned apart from the other documents. |
-| `transcripts[]` | The agent transcripts of this workspace (Claude Code, Codex, Pi) with lines no review has seen: `harness`, `session`, `path`, `lines` (whole lines now) and `fromLine`, the 0-based line to read from. Listed once for the whole run. rulecast lists them and counts lines; it never reads what they say. The `/rulecast:review` skill mines them. |
+| `transcripts[]` | The agent transcripts of this workspace (Claude Code, Codex, Pi) with lines no review has seen: `harness`, `session`, `path`, `lines` (whole lines now) and `fromLine`, the 0-based line to read from. `running: true` marks the session running the review (Claude Code, from `CLAUDE_CODE_SESSION_ID`): `--done` marks it to its end, past `transcriptMarks`, because its later lines are the review itself. Listed once for the whole run. rulecast lists them and counts lines; it never reads what they say. The `/rulecast:review` skill mines them. |
 | `transcriptMarks` | The cursors that mark those lines reviewed, `transcript:<harness>:<session>` → `lines`. Kept in the topmost config's log in the repository. |
 | `projects[]` | One per config: `root`, the project's root relative to the repository top, as on records. |
 | `sources[]` | Per source read: `label` (`local`, or the directory's real path), the project's `records` in it and the `skipped` lines that were not a record. A directory named twice is listed once. |

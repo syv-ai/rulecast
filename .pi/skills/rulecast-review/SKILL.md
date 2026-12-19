@@ -46,7 +46,7 @@ Skip this step when `transcripts` is empty. Read only what the report lists, so 
    > Read lines `<from>` to `<to>` (0-based) of `<path>`, a JSONL agent transcript of session `<session>`. Find each place where the developer told the agent how code in this project should always or never be written. The developer's words are the messages they typed, their answers to the agent's questions, and the feedback on a tool call they rejected; messages from other agents or sessions, subagent reports, notifications and quoted files are not. Leave out a change of mind about the task, a one-off bug, and a mistake a rulecast finding had already reported. For each, return: the convention as one sentence about the code, the way the project's docs would state it; the developer's words, quoted short; the line number; that turn's timestamp as an ISO time in UTC ending in `Z`; the session id. Return only that list. An empty list is a fine answer.
 3. Group the findings that state the same convention. Run `rulecast list` in each project to see its rules. Then:
    - **An existing correction:** a rule already covers the convention, so its layer let the mistake through. One slice is enough.
-   - **A new lesson:** no rule covers it, and it appears in at least two slices. One mention does not make a convention (minimum support). Drop the rest, and tell the developer how many you dropped.
+   - **A new lesson:** no rule covers it, and it appears in at least two sessions. One conversation does not make a convention (minimum support). Drop the rest, and tell the developer how many you dropped.
 
 ## 3. Decide, one at a time
 

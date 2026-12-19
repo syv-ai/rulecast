@@ -36,7 +36,7 @@ The cycle is Plan-Do-Check-Act (PDCA):
 - **Promote.** A `warning` whose findings get fixed (80% or more, over at least 10), almost never left or silenced (2% or less), with no existing instance in the project, can block as an `error`. One that meets the rest but has existing instances, or whose instances rulecast cannot count (an `llm` rule, say), is listed under "blocked" with what blocks it, for information: it is proposed once nothing does. A `candidate` rule becomes a `warning` once `rulecast audit` proves it on its examples.
 - **Graduate.** A rule moves to a stronger kind of check. An `llm` rule whose findings get fixed could be a free, mechanical check. A detector rule that keeps firing in five or more sessions points to an API or type change that would make the mistake impossible. A correction of something a rule already covers means the rule's check did not hold.
 
-The skill adds **new lessons**: conventions you stated to the agent that no rule covers. It reads your agent transcripts in this workspace for them and proposes one only when it shows up in at least two separate parts of your history. A remark in one conversation is not yet a convention. An adopted lesson goes through `/rulecast:add-rule`.
+The skill adds **new lessons**: conventions you stated to the agent that no rule covers. It reads your agent transcripts in this workspace for them and proposes one only when you stated it in at least two sessions. A remark in one conversation is not yet a convention. An adopted lesson goes through `/rulecast:add-rule`.
 
 A declined proposal is not proposed again. A skipped one can come back.
 
