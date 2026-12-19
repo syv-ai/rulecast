@@ -320,6 +320,19 @@ describe("ruleStats", () => {
       expect(effectiveFalsePositives(lives).get(RULE)).toEqual({ count: 2, fired: 3 })
     })
 
+    test("every rate is rounded to four decimals (D48)", () => {
+      const lives = [
+        life({ id: "a", state: "suppressed", stopsPresent: 2 }),
+        life({ id: "b", state: "fixed" }),
+        life({ id: "c", state: "fixed" }),
+      ]
+      expect(ruleStats(lives)[0]).toMatchObject({
+        repeatRate: 0.3333,
+        suppressionRate: 0.3333,
+        effectiveFalsePositiveRate: 0.3333,
+      })
+    })
+
     test("a run's findings are not noise, whatever its session id: one nobody fixed yet is no false positive", () => {
       const runs = ["run:feat", "x", "s1"].map((session, index) =>
         life({ id: `r${index}`, session, agent: RUN_AGENT, state: "ignored" }),

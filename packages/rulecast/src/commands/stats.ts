@@ -26,6 +26,7 @@ import {
   NOISE_BUDGET,
   NOISE_MIN_FIRED,
   type RuleStats,
+  roundRate,
   ruleStats,
 } from "../core/stats/derive"
 import {
@@ -377,10 +378,10 @@ function harnessNumbers(
   counts: HarnessCounts,
 ): Pick<StatsDocument, "correctionsPerTurn" | "effectiveFalsePositiveRate" | "overBudget" | "graduationRate"> {
   return {
-    correctionsPerTurn: counts.turns === 0 ? null : counts.corrections / counts.turns,
-    effectiveFalsePositiveRate: counts.efp.fired === 0 ? null : effectiveFalsePositiveShare(counts.efp),
+    correctionsPerTurn: counts.turns === 0 ? null : roundRate(counts.corrections / counts.turns),
+    effectiveFalsePositiveRate: counts.efp.fired === 0 ? null : roundRate(effectiveFalsePositiveShare(counts.efp)),
     overBudget: counts.overBudget.length,
-    graduationRate: counts.decided === 0 ? null : counts.graduated / counts.decided,
+    graduationRate: counts.decided === 0 ? null : roundRate(counts.graduated / counts.decided),
   }
 }
 
@@ -389,7 +390,7 @@ function harnessLines(document: StatsDocument, counts: HarnessCounts): string[] 
   const perTurn =
     document.correctionsPerTurn === null
       ? "- (no agent turns)"
-      : `${Math.round(document.correctionsPerTurn * 1000) / 1000} (${counts.corrections} in ${plural(counts.turns, "turn")})`
+      : `${document.correctionsPerTurn} (${counts.corrections} in ${plural(counts.turns, "turn")})`
   const over =
     counts.overBudget.length === 0 ? "" : `; ${plural(counts.overBudget.length, "rule")} over the noise budget`
   const noise =

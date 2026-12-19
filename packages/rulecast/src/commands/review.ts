@@ -30,7 +30,7 @@ import {
 import { meetsPromoteThresholds, type Proposal, proposals } from "../core/review/proposals"
 import { listTranscripts, type TranscriptRef } from "../core/review/transcripts"
 import { PROPOSAL_KINDS } from "../core/review/types"
-import { agentTurns, derive, ruleStats } from "../core/stats/derive"
+import { agentTurns, derive, roundRate, ruleStats } from "../core/stats/derive"
 import { type Evidence, type EvidenceSource, fromSources, localSource, readEvidence } from "../core/stats/sources"
 import { plural } from "../core/text"
 import { auditedRoots, auditProject } from "./audit"
@@ -289,7 +289,7 @@ async function recordCorrection(root: string, json: string, project: string | un
   return 0
 }
 
-const number = (value: number | null) => (value === null ? "-" : String(Math.round(value * 1000) / 1000))
+const number = (value: number | null) => (value === null ? "-" : String(roundRate(value)))
 
 function effectText(effect: Effect): string {
   const what = `${effect.kind} ${effect.rule ?? effect.subject}`

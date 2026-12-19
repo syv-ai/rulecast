@@ -178,8 +178,8 @@ export interface EffectiveFalsePositives {
 }
 
 /**
- * The exact share, 0 with none fired: what every threshold compares (a two-decimal rate would let
- * 0.024 pass 0.02).
+ * The exact share, 0 with none fired: what every threshold compares (a rounded rate would let
+ * 0.024 pass 0.02 at two decimals).
  */
 export const effectiveFalsePositiveShare = ({ count, fired }: EffectiveFalsePositives): number =>
   fired === 0 ? 0 : count / fired
@@ -225,7 +225,7 @@ export interface RuleStats {
   noisy: ("repeats" | "suppressed")[]
   /** The agents' findings nobody acted on or wanted silenced, of the agents' findings (`effectiveFalsePositives`). */
   effectiveFalsePositives: EffectiveFalsePositives
-  /** Their share, to two decimals; 0 with none. Thresholds compare `effectiveFalsePositiveShare`. */
+  /** Their share, `roundRate`d; 0 with none. Thresholds compare `effectiveFalsePositiveShare`. */
   effectiveFalsePositiveRate: number
   /** Over NOISE_BUDGET, with at least NOISE_MIN_FIRED of the agents' findings. */
   overBudget: boolean
@@ -240,8 +240,15 @@ function median(values: readonly number[]): number | null {
   return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2
 }
 
-/** Two decimals: enough to compare against a threshold, and stable to print. */
-const rate = (count: number, of: number) => (of === 0 ? 0 : Math.round((count / of) * 100) / 100)
+/**
+ * Every rate a JSON report prints (stats, review's evidence and effects), to four decimals: stable
+ * to print and to diff, and fine enough for a small per-turn rate. The one place rates are rounded,
+ * and only for output: thresholds compare the exact ratio (D24).
+ */
+export const roundRate = (rate: number): number => Math.round(rate * 10_000) / 10_000
+
+/** The exact share, 0 of none. */
+const share = (count: number, of: number) => (of === 0 ? 0 : count / of)
 
 /** Per rule, most fired first, then by id. */
 export function ruleStats(lives: readonly FindingLife[]): RuleStats[] {
@@ -257,16 +264,16 @@ export function ruleStats(lives: readonly FindingLife[]): RuleStats[] {
     const fired = group.length
     const repeated = count(isRepeated)
     const suppressed = count((life) => life.state === "suppressed")
-    const repeatRate = rate(repeated, fired)
+    const repeatShare = share(repeated, fired)
     // An unattended ignore that silenced nothing still says the agent wanted the finding gone
     // unfixed: as much a sign of a wrong or too broad rule as one that worked. Counted once.
-    const suppressionRate = rate(
+    const suppressionShare = share(
       count((life) => life.state === "suppressed" || life.suppressAttempts > 0),
       fired,
     )
     const noisy: RuleStats["noisy"] = []
-    if (fired >= NOISY_MIN_FIRED && repeatRate >= NOISY_REPEAT_RATE) noisy.push("repeats")
-    if (fired >= NOISY_MIN_FIRED && suppressionRate >= NOISY_SUPPRESSION_RATE) noisy.push("suppressed")
+    if (fired >= NOISY_MIN_FIRED && repeatShare >= NOISY_REPEAT_RATE) noisy.push("repeats")
+    if (fired >= NOISY_MIN_FIRED && suppressionShare >= NOISY_SUPPRESSION_RATE) noisy.push("suppressed")
     const efp = noise.get(rule) ?? { count: 0, fired: 0 }
     return {
       rule,
@@ -281,11 +288,11 @@ export function ruleStats(lives: readonly FindingLife[]): RuleStats[] {
       open: count((life) => life.state === "open"),
       repeated,
       medianTurnsToFix: median(group.flatMap((life) => (life.turnsToFix === null ? [] : [life.turnsToFix]))),
-      repeatRate,
-      suppressionRate,
+      repeatRate: roundRate(repeatShare),
+      suppressionRate: roundRate(suppressionShare),
       noisy,
       effectiveFalsePositives: efp,
-      effectiveFalsePositiveRate: rate(efp.count, efp.fired),
+      effectiveFalsePositiveRate: roundRate(effectiveFalsePositiveShare(efp)),
       overBudget: efp.fired >= NOISE_MIN_FIRED && effectiveFalsePositiveShare(efp) > NOISE_BUDGET,
       sessions: new Set(group.filter((life) => !isRun(life)).map((life) => life.session)).size,
     }

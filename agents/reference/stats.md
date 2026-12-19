@@ -90,6 +90,8 @@ A date alone, such as `2026-09-01`, is midnight UTC. A date with a time needs it
 }
 ```
 
+Every rate (`correctionsPerTurn`, `effectiveFalsePositiveRate`, `graduationRate` and each rule's `repeatRate`, `suppressionRate` and `effectiveFalsePositiveRate`) is rounded to four decimals. Thresholds (`overBudget`, `noisy`, review's proposals) compare the exact share.
+
 | Key | Meaning |
 |---|---|
 | `schemaVersion` | The version of this shape. It is versioned apart from `run`'s document, under the same [policy](output.md#version-policy). |
@@ -98,7 +100,7 @@ A date alone, such as `2026-09-01`, is midnight UTC. A date with a time needs it
 | `window.truncated` | The log has been rotated and does not reach back to `since`, so older findings may be missing. |
 | `sessions` | Agent sessions with a record in the window; a `rulecast run`'s session is none. |
 | `correctionsPerTurn` | Corrections recorded by a review (`rulecast review --record-correction`, in `.rulecast/review.jsonl`) whose corrected turn is in the window and whose session is an agent session with a record in the window, per agent turn in the window (an agent's stop; a `rulecast run` is none). Numerator and denominator are the same sample: on one machine, its own sessions; with `--from` and the team's records, the team's. A correction from a session the evidence does not hold is not counted. It should go down as the rules take over what the developer had to say. `null` with no agent turn in the window. |
-| `effectiveFalsePositiveRate` | Over every rule, the agents' findings nobody acted on or wanted silenced, of the agents' findings (the rules' `effectiveFalsePositives` summed). The exact share, not rounded. `null` with no agent finding. |
+| `effectiveFalsePositiveRate` | Over every rule, the agents' findings nobody acted on or wanted silenced, of the agents' findings (the rules' `effectiveFalsePositives` summed). `null` with no agent finding. |
 | `overBudget` | How many rules that deliver now (in the config, enabled, not a candidate) are over the noise budget (the rules' `overBudget`). A removed, switched-off or candidate rule can be over the budget under `rules` but is not counted, and the terminal's over-budget list leaves it out too: a removed one is under "no longer configured". |
 | `graduationRate` | Of the corrections in the window that made a rule or were declined, the share that made a rule at a mechanical layer: `structure`, `external` or `detector` (see `rulecast audit`). Corrections an existing rule already covered are left out. `null` with none. |
 | `rules` | One entry per rule with a finding in the window, most fired first. |
@@ -131,10 +133,10 @@ Per rule, every count is of findings, and a finding is counted once per session 
 | `open` | Still there, and no stop has seen it yet: the session is still going, or it ended without a stop. Never counted as ignored. |
 | `repeated` | Still there at two or more stops, or refused twice or more: the agent kept hitting it instead of fixing it. |
 | `medianTurnsToFix` | Over the fixed findings, how many of the agent's stops came between the first report and the fix. `0` is fixed in the same turn. `null` when none was fixed. |
-| `repeatRate`, `suppressionRate` | `repeated / fired` and `(suppressed + suppressAttempted) / fired`, to two decimals; a finding in both counts once. |
+| `repeatRate`, `suppressionRate` | `repeated / fired` and `(suppressed + suppressAttempted) / fired`; a finding in both counts once. |
 | `noisy` | `"repeats"` when a rule has fired at least 5 times and at least 30% of its findings repeated; `"suppressed"` when it has fired at least 5 times and its `suppressionRate` is at least 20%: suppressed, or, unattended, under an ignore the agent added or changed. A noisy rule's message may not say how to fix it, or its pattern may be too broad. |
 | `effectiveFalsePositives` | `{ "count", "fired" }`: of the agents' findings (`fired`; a `rulecast run`'s are left out, since a finding a CI run reports and nobody has fixed yet is not noise), those nobody acted on or wanted silenced (`count`): `ignored`, `suppressed`, or with a suppress attempt, each once. |
-| `effectiveFalsePositiveRate` | `count / fired` of `effectiveFalsePositives`, to two decimals; `0` with none. |
+| `effectiveFalsePositiveRate` | `count / fired` of `effectiveFalsePositives`; `0` with none. |
 | `overBudget` | Evidence about this rule's findings, whatever the config says of it now: it has at least 5 agent findings and more than 10% of them are effective false positives (the noise budget), on the exact share: 10% is not over. `rulecast review` proposes demoting it when it delivers now. |
 | `sessions` | Agent sessions the rule fired in; a `rulecast run`'s session is never one. |
 

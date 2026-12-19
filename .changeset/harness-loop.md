@@ -21,3 +21,4 @@ Breaking changes:
 - `Severity` (exported) gains `"candidate"`, and so `rulecast replay --format json`'s `rules[].severity` can be `"candidate"`.
 - `Adapter.listSessions` is a new required field of the adapter port: a custom adapter sets it, or `null` when its agent keeps no readable transcript. The exported adapter contract checks it.
 - `UsageError` moved to `core/errors.ts`; `commands/usage.ts` is removed.
+- `rulecast stats --format json` rounds every rate to four decimals (was two for a rule's `repeatRate`, `suppressionRate` and `effectiveFalsePositiveRate`); `noisy` compares the exact share.

@@ -793,7 +793,7 @@ describe("rulecast stats: the three numbers", () => {
     )
     const root = await projectWithLog([...left, ...RECORDS.slice(0, 4)])
     const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
-    expect(document).toMatchObject({ effectiveFalsePositiveRate: 5 / 6, overBudget: 1, graduationRate: null })
+    expect(document).toMatchObject({ effectiveFalsePositiveRate: 0.8333, overBudget: 1, graduationRate: null })
     expect((await runCli(root, ["stats"])).stdout).toContain(
       "effective false positives: 83% (5 of 6 agent findings); 1 rule over the noise budget",
     )

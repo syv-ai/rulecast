@@ -4,6 +4,7 @@ import {
   effectiveFalsePositives,
   type FindingLife,
   isRun,
+  roundRate,
 } from "../stats/derive"
 import type { FindingsRecord } from "../stats/log"
 import type { AdoptedEvent, Correction } from "./log"
@@ -124,7 +125,8 @@ export function effect(adopted: AdoptedEvent, evidence: MetricEvidence, proposed
     at: adopted.at,
     metric: adopted.metric,
     expected: adopted.expected,
-    before: adopted.before,
+    // Rounded for the report only; the log keeps the exact ratio, which `held` compares (D48).
+    before: adopted.before === null ? null : roundRate(adopted.before),
     turns,
   }
   if (adopted.kind === "repair") return { ...base, now: null, held: proposed ? null : true }
@@ -137,5 +139,5 @@ export function effect(adopted: AdoptedEvent, evidence: MetricEvidence, proposed
   // a metric that can both pass and fail).
   const held =
     adopted.expected === "down" ? now < adopted.before || (adopted.before === 0 && now === 0) : now > adopted.before
-  return { ...base, now, held }
+  return { ...base, now: roundRate(now), held }
 }

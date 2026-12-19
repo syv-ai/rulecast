@@ -126,7 +126,7 @@ describe("rulecast review", () => {
     expect(project!.proposals[0]!.evidence).toEqual({
       agentFindings: 6,
       leftOrSilenced: 2,
-      effectiveFalsePositiveRate: 0.33,
+      effectiveFalsePositiveRate: 0.3333,
     })
     expect(Object.keys(project!.marks)).toEqual(["session:.:n1", "session:.:n2"])
 
@@ -223,7 +223,7 @@ describe("rulecast review", () => {
     const adopted = await review(root, "--adopt", demote!.id)
     expect(adopted).toMatchObject({
       code: 0,
-      stdout: expect.stringContaining("effectiveFalsePositiveRate before: 0.333"),
+      stdout: expect.stringContaining("effectiveFalsePositiveRate before: 0.3333\n"),
     })
     expect((await reviewLog(root))[0]).toMatchObject({
       ev: "adopted",
@@ -238,7 +238,10 @@ describe("rulecast review", () => {
     afterNow()
     await log(root, session("a", ["fixed", "fixed", "none", "none", "none"]))
     const early = (await report(root)).projects[0]!.adopted
-    expect(early).toEqual([expect.objectContaining({ proposal: demote!.id, turns: 5, held: null, now: null })])
+    // The log keeps the exact ratio; the report rounds it to four decimals (D48).
+    expect(early).toEqual([
+      expect.objectContaining({ proposal: demote!.id, turns: 5, before: 0.3333, held: null, now: null }),
+    ])
     expect((await review(root)).stdout).toContain(`not yet (5 of ${HELD_MIN_TURNS} agent turns since)`)
 
     await log(root, session("b", Array<Outcome>(HELD_MIN_TURNS - 5).fill("none")))
