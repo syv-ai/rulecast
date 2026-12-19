@@ -83,7 +83,7 @@ export interface RunArgs {
   quiet: boolean
   /** --records DIR: also write the run's findings records there, as one segment (`writeRunRecords`). */
   records: string | null
-  /** --records-session ID: the session those records belong to, prefixed `run:`; null: from git (`recordsSession`). */
+  /** --records-session ID, as given; the records are stored under `run:<id>`. null: from git (`recordsSession`). */
   recordsSession: string | null
 }
 
