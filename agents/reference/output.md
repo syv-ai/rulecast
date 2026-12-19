@@ -397,7 +397,7 @@ The records' format is internal and versioned by `v`; the `stats` and `review` J
 
 ## rulecast review
 
-`rulecast review` turns the evidence since the last review into proposals; [The harness loop](../../guides/harness-loop.md) explains them for people. It reviews the nearest config and every config below the directory, each as its own project. It reads the local findings log and each `--from DIR` (segments `run --records` wrote, or a copied `findings.jsonl` and `findings.1.jsonl`, in the directory or any below it, so a CI artifact download is read as it lands), counts each record once however often it is collected, and keeps only records of the project's own `p`. What has been reviewed is kept in each project's `.rulecast/review.jsonl` (below). It never edits a config.
+`rulecast review` turns the evidence since the last review into proposals; [The harness loop](../../guides/harness-loop.md) explains them for people. It reviews the nearest config and every config below the directory, each as its own project. It reads the local findings log and each `--from DIR` (segments `run --records` wrote, in the directory or any below it, so a CI artifact download is read as it lands, or a copied `findings.jsonl` and `findings.1.jsonl` in the directory itself: one project's cache folder), counts each record once however often it is collected, and keeps only records of the project's own `p`. What has been reviewed is kept in each project's `.rulecast/review.jsonl` (below). It never edits a config.
 
 ```sh
 rulecast review --from ci-records --format json > report.json

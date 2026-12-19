@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
@@ -121,12 +121,34 @@ describe("readEvidence", () => {
     for (const artifact of ["records-1", "records-2"]) await mkdir(path.join(dir, artifact))
     const segment = await writeSegment(path.join(dir, "records-1"), [RUN])
     await writeSegment(path.join(dir, "records-2"), [RUN])
-    await mkdir(path.join(dir, "cache", "copied"), { recursive: true })
-    await writeFile(path.join(dir, "cache", "copied", FINDINGS_LOG), jsonl([A]))
     const id = path.basename(segment).slice("findings-".length, -".jsonl".length)
     const evidence = await readEvidence([directorySource(dir)], { project: "." })
-    expect(evidence.records).toEqual([sourced(A, "session:.:s1"), sourced(RUN, `segment:${id}`)])
-    expect(evidence.sources).toEqual([{ label: dir, records: 2, skipped: 0 }])
+    expect(evidence.records).toEqual([sourced(RUN, `segment:${id}`)])
+    expect(evidence.sources).toEqual([{ label: dir, records: 1, skipped: 0 }])
+  })
+
+  test("a whole cache home contributes nothing: below the directory only segments are read", async () => {
+    const dir = await tempDir()
+    for (const project of ["a", "b"]) {
+      await mkdir(path.join(dir, "projects", project), { recursive: true })
+      await writeFile(path.join(dir, "projects", project, FINDINGS_LOG), jsonl([project === "a" ? A : B]))
+      await writeFile(path.join(dir, "projects", project, FINDINGS_LOG_ROTATED), jsonl([A]))
+    }
+    const evidence = await readEvidence([directorySource(dir)], { project: "." })
+    expect(evidence.sources).toEqual([{ label: dir, records: 0, skipped: 0 }])
+  })
+
+  test("a symlinked segment is read through its link; a linked directory is not followed", async () => {
+    const elsewhere = await tempDir()
+    const segment = await writeSegment(elsewhere, [RUN])
+    const nested = await tempDir()
+    await writeSegment(nested, [A])
+    const dir = await tempDir()
+    await symlink(segment, path.join(dir, path.basename(segment)))
+    await symlink(nested, path.join(dir, "linked"), "dir")
+    const id = path.basename(segment).slice("findings-".length, -".jsonl".length)
+    const evidence = await readEvidence([directorySource(dir)], { project: "." })
+    expect(evidence.records).toEqual([sourced(RUN, `segment:${id}`)])
   })
 
   test("in a subdirectory, too, only evidence files are read", async () => {
