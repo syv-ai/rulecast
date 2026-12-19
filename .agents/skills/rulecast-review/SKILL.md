@@ -18,7 +18,7 @@ preview-and-approval workflow: nothing is written until the user approves.
 
 The developer asked for a review. Use any directories supplied after $rulecast-review in the developer's message.
 
-A review turns evidence into decisions, and the developer makes every one. `rulecast review` computes the deterministic proposals. You add what it cannot see: the corrections in the agent transcripts. Nothing changes a config or a doc until the developer approves that change. If the developer is not here to answer, stop and say so.
+A review turns evidence into decisions, and the developer makes every one. `rulecast review` computes the deterministic proposals. You add what it cannot see: the corrections in the agent transcripts. Nothing changes a config or a doc until the developer approves that change; adopting a promotion or demotion approves the one edit it names. If the developer is not here to answer, stop and say so.
 
 Commands below say `rulecast`. If `rulecast` is not on the PATH, use `npx @syv-ai/rulecast`. Each directory the developer named is a `--from <dir>`: records `rulecast run --records` wrote in CI or a cloud run (a CI artifact download as it lands: subdirectories are read too), or a copy of one project's cache folder from another machine (the `project` line `rulecast doctor` prints there; not the whole cache home). Pass the same `--from` to every `rulecast review`, `--adopt` and `--decline` below, because a proposal id is found only among the proposals that evidence gives.
 
@@ -56,10 +56,10 @@ Go through each project's proposals in the report's order (repair, demote, promo
 
 ## 4. Do what was decided
 
-- **An adopted proposal:** first `rulecast review --adopt <id> [--from <dir>…]`, which records the metric before the change, so it has to come first. Then propose the change that makes it, show it, and write it once the developer approves:
-  - promote or demote: the rule's `severity` (`off` is `enabled: false`); on a catalog rule, as an override on its entry. Before promoting a candidate, offer `rulecast test <id> --history` to show what it would have reported;
+- **An adopted proposal:** first `rulecast review --adopt <id> [--from <dir>…]`, which records the metric before the change, so it has to come first. Then make the change:
+  - promote or demote: the proposal names the exact change, so the developer's adopt approves it; edit the rule's `severity` (`off` is `enabled: false`) without asking again; on a catalog rule, as an override on its entry. Before asking about a candidate's promotion, offer `rulecast test <id> --history` to show what it would have reported;
   - graduate: through `$rulecast-add-rule`, passing the rule and the layer to reach;
-  - repair: what `why` names: an example that fails, a missing example, a rule that does not compile, a conventions section nothing covers (through `$rulecast-add-rule`, or a `not_checked` entry), a missing conventions doc.
+  - repair: what `why` names: an example that fails, a missing example, a rule that does not compile, a conventions section nothing covers (through `$rulecast-add-rule`, or a `not_checked` entry), a missing conventions doc. The proposal does not say what the fix is, so show it and write it once the developer approves.
 - **A declined proposal:** `rulecast review --decline <id> [--from <dir>…]`.
 - **An adopted lesson:** start `$rulecast-add-rule` with the sentence. The developer has already said yes to a rule, and add-rule takes it from there. Its result decides the outcome: `rule` with the new rule's id and layer (`rulecast list <id>` shows the layer), or `existing` with the id when it found a rule that already holds the convention. A declined lesson has the outcome `declined`. Skip records nothing.
 - **Recording corrections:** one per occurrence (each slice's finding, from its own turn), in the project whose files it is about (add `--project <path>` when that is not the nearest config):
