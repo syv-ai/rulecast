@@ -265,6 +265,16 @@ describe("rulecast review", () => {
     expect(fixed.adopted).toEqual([expect.objectContaining({ kind: "repair", held: true })])
   })
 
+  test("an adopted repair, then declined, does not hold while its problem persists (D50)", async () => {
+    const root = await repo([{ ...NO_TODO, examples: { bad: EXAMPLES.bad } }])
+    const [repair] = (await report(root)).projects[0]!.proposals
+    expect((await review(root, "--adopt", repair!.id)).code).toBe(0)
+    expect((await review(root, "--decline", repair!.id)).code).toBe(0)
+    const after = (await report(root)).projects[0]!
+    expect(after.proposals).toEqual([])
+    expect(after.adopted).toEqual([expect.objectContaining({ kind: "repair", held: null })])
+  })
+
   test("a declined proposal is not proposed again; an unknown id is a usage error", async () => {
     const root = await repo()
     await log(root, noisy())

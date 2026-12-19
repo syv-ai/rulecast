@@ -113,7 +113,10 @@ export interface Effect {
   held: boolean | null
 }
 
-/** `proposed`: whether the adopted proposal is among the current ones: a repair held once it is not. */
+/**
+ * `proposed`: whether the evidence still raises the adopted proposal, declined or not: a repair held
+ * once it does not (D50).
+ */
 export function effect(adopted: AdoptedEvent, evidence: MetricEvidence, proposed: boolean): Effect {
   const since = { from: adopted.at, to: null }
   const turns = agentTurns(evidence.records.filter((record) => within(record.at, since)))

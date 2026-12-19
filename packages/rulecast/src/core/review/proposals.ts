@@ -42,6 +42,11 @@ export interface ProposalSet {
   proposed: Proposal[]
   /** Each with the id it would have once unblocked, so a decline of it holds then too. */
   blocked: BlockedProposal[]
+  /**
+   * Every proposed id before declined ones are left out: the evidence still raises these, so a
+   * repair has held only once its id is not here; a decline hides a problem, it does not fix it (D50).
+   */
+  raised: ReadonlySet<string>
 }
 
 /**
@@ -272,7 +277,11 @@ export function proposals(input: ProposalInput): ProposalSet {
     })
   }
 
-  return { proposed: settled(input, out), blocked: settled(input, blocked) }
+  return {
+    proposed: settled(input, out),
+    blocked: settled(input, blocked),
+    raised: new Set(out.map((item) => proposalId(input.p, item))),
+  }
 }
 
 /** Each with its id, once, declined ids left out; in PROPOSAL_KINDS order, then by rule and subject. */

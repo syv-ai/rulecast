@@ -188,7 +188,11 @@ async function reviewProject(
     registry,
     io,
   )
-  const { proposed: shown, blocked } = proposals({
+  const {
+    proposed: shown,
+    blocked,
+    raised,
+  } = proposals({
     p,
     project,
     registry,
@@ -199,7 +203,6 @@ async function reviewProject(
     declined: state.declined,
   })
   const metricEvidence: MetricEvidence = { records, lives, corrections: state.corrections }
-  const ids = new Set(shown.map((proposal) => proposal.id))
   return {
     dir,
     evidence: metricEvidence,
@@ -213,7 +216,7 @@ async function reviewProject(
       },
       proposals: shown,
       blocked,
-      adopted: state.adopted.map((adopted) => effect(adopted, metricEvidence, ids.has(adopted.proposal))),
+      adopted: state.adopted.map((adopted) => effect(adopted, metricEvidence, raised.has(adopted.proposal))),
       marks: fresh.marks,
     },
   }

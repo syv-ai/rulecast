@@ -145,6 +145,8 @@ describe("proposal ids", () => {
     await appendReviewEvents(root, [{ v: 1, ev: "declined", at: "2026-12-19T10:00:00.000Z", proposal: shown!.id }])
     const { state } = await readReviewLog(root)
     expect(propose({ ...input, declined: state.declined })).toEqual([])
+    // Still raised: what a repair's effect is judged by (D50).
+    expect([...proposalSet({ ...input, declined: state.declined }).raised]).toEqual([shown!.id])
     expect(propose({ ...input, p: "packages/api", declined: state.declined })).toHaveLength(1)
   })
 })
