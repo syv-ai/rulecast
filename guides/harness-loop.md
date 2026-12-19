@@ -60,7 +60,7 @@ Runs of one session are compared in order. A finding that a later run no longer 
 
 ## The review log
 
-What a review covered is kept in `.rulecast/review.jsonl`: one line per event, appended, never rewritten. Commit it with the review's changes. A teammate's next review then starts where yours ended. The effect of each adopted change is measured on the evidence that review reads, from the day it was adopted: what the change should move, such as the stops a demoted `error` blocked or the corrections in the agent sessions recorded since.
+What a review covered is kept in `.rulecast/review.jsonl`: one line per event, appended, never rewritten. Commit it with the review's changes. A teammate's next review then starts where yours ended. The effect of each adopted change is measured on the evidence that review reads, from the day it was adopted: what the change should move, such as the stops a demoted `error` blocked or the corrections in the agent sessions recorded since. Whether a change held compares what one review reads with what a later one reads, so both must read the same records (the same `--from`) for the comparison to mean anything, for example when different people run the reviews.
 
 Each review appends a line that lists everything it covered, about 30 bytes for each CI run. At 10,000 CI runs a month that is about 300 KB a month.
 

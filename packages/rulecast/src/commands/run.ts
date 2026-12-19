@@ -642,8 +642,8 @@ export async function runCommand(root: string, args: string[], registry: Detecto
 }
 
 /**
- * The session a run's records belong to: what `--records-session` names (a CI job passes its PR
- * branch), else `run:<branch>` for the branch HEAD is on, else `run:<commit>`. Within one session
+ * The session a run's records belong to: what `--records-session` names (a CI job passes
+ * `run:<PR branch>`), else `run:<branch>` for the branch HEAD is on, else `run:<commit>`. Within one session
  * runs replay like an agent's stops (stats/derive.ts), so a finding gone at its next run is fixed.
  */
 async function recordsSession(root: string, run: RunArgs): Promise<string> {
