@@ -101,7 +101,7 @@ export interface ReviewState {
   corrections: Correction[]
 }
 
-const cursorSchema = z.union([
+export const cursorSchema = z.union([
   z.literal(true),
   z.number().int().nonnegative(),
   z.object({ at: z.string(), ids: z.array(z.string()) }),
@@ -109,14 +109,14 @@ const cursorSchema = z.union([
 
 const event = { v: z.literal(REVIEW_LOG_VERSION), at: z.string() }
 
-const correctionBase = z.object({
-  ...event,
-  ev: z.literal("correction"),
-  turnAt: z.string(),
-  p: z.string(),
-  s: z.string(),
-  sentence: z.string(),
-})
+/** What a correction says, and the shapes its outcome may take: shared by the reader and `--record-correction`. */
+const correctionFields = { turnAt: z.string(), s: z.string(), sentence: z.string() }
+const ruleOutcome = { outcome: z.literal("rule"), rule: z.string(), layer: z.enum(LAYERS) }
+const existingOutcome = { outcome: z.literal("existing"), rule: z.string(), layer: z.enum(LAYERS).nullable() }
+const declinedOutcome = { outcome: z.literal("declined"), rule: z.null(), layer: z.null() }
+
+const correctionEvent = <T extends z.ZodRawShape>(outcome: T) =>
+  z.object({ ...event, ev: z.literal("correction"), p: z.string(), ...correctionFields, ...outcome })
 
 /** What the reader accepts; a correction only in a shape its outcome allows. */
 const reviewEventSchema = z.union([
@@ -133,10 +133,24 @@ const reviewEventSchema = z.union([
     expected: z.enum(["down", "up"]).nullable(),
   }),
   z.object({ ...event, ev: z.literal("declined"), proposal: z.string() }),
-  correctionBase.extend({ outcome: z.literal("rule"), rule: z.string(), layer: z.enum(LAYERS) }),
-  correctionBase.extend({ outcome: z.literal("existing"), rule: z.string(), layer: z.enum(LAYERS).nullable() }),
-  correctionBase.extend({ outcome: z.literal("declined"), rule: z.null(), layer: z.null() }),
+  correctionEvent(ruleOutcome),
+  correctionEvent(existingOutcome),
+  correctionEvent(declinedOutcome),
 ]) satisfies z.ZodType<ReviewEvent>
+
+const correctionInput = <T extends z.ZodRawShape>(outcome: T) =>
+  z.strictObject({ ...correctionFields, turnAt: z.iso.datetime(), ...outcome })
+
+/**
+ * A correction as the skill records it (`rulecast review --record-correction`): without the `v`,
+ * `at`, `ev` and `p` the command adds, nothing else, and `turnAt` an ISO time in UTC, as the time
+ * windows compare it.
+ */
+export const correctionInputSchema = z.discriminatedUnion("outcome", [
+  correctionInput(ruleOutcome),
+  correctionInput(existingOutcome),
+  correctionInput(declinedOutcome),
+])
 
 /** A cursor's maximum. A key's cursors are all of its partition's kind; a mix only a hand edit makes keeps the later. */
 function furthest(a: Cursor, b: Cursor): Cursor {

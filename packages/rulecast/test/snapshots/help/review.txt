@@ -1,0 +1,17 @@
+rulecast review [--from DIR] [--format terminal|json] | --adopt ID | --decline ID | --record-correction JSON [--project PATH] | --done REPORT
+
+Proposals from the evidence since the last review: repair, demote, promote, graduate
+
+  --from DIR                Also read the records in DIR: segments rulecast run --records wrote, or a copied log; each record counts once; repeatable
+  --format                  terminal or json
+  --adopt ID                Record that a current proposal is adopted, and its metric now, before the change is made
+  --decline ID              Record that a current proposal is declined: it is not proposed again
+  --record-correction JSON  Record a correction the developer confirmed: {"s","turnAt","sentence","outcome":"rule|existing|declined","rule","layer"}
+  --project PATH            With --record-correction: the project it belongs to. Default: the nearest config
+  --done REPORT             Mark exactly what a saved review --format json report showed as reviewed
+
+Writes only .rulecast/review.jsonl in each project (and .rulecast/.gitattributes beside it); never a config.
+Commit both. /rulecast:review walks you through a review.
+Exit codes:
+  0  the report, or the decision recorded
+  2  rulecast could not run: usage (an unknown proposal id, an invalid correction), or a config file that does not load

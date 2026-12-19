@@ -10,6 +10,7 @@ usage: rulecast <command> [flags]
   test        Run each rule's good/bad examples; --against and --history say how much it would flag
   audit       Every rule's enforcer, proven on its examples, and the written conventions no rule covers
   stats       Per-rule outcomes from agent sessions: fired, fixed, ignored, noisy
+  review      Proposals from the evidence since the last review: repair, demote, promote, graduate
   validate    Check the config (and a rules manifest) and print diagnostics
   doctor      Compile, check the environment and hooks, dry-run every rule, size touch context
 

@@ -2,15 +2,15 @@ import path from "node:path"
 import { parseArgs } from "node:util"
 
 import { AUDIT_SCHEMA_VERSION } from "../adapters/cli/contract"
-import { type AuditReport, audit } from "../core/audit"
+import { type AuditInput, type AuditReport, audit } from "../core/audit"
 import { LAYERS } from "../core/compile/layer"
-import { compile, diagnosticText } from "../core/compile/project"
+import { type CompiledProject, compile, diagnosticText } from "../core/compile/project"
 import { CONFIG_FILE } from "../core/config/load"
 import { createReferenceResolver } from "../core/delivery/resolve"
 import { detectionFor } from "../core/detection/context"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { UsageError } from "../core/errors"
-import { cacheHome, ensureProjectState } from "../core/home"
+import { cacheHome, type Env, ensureProjectState } from "../core/home"
 import { configRootsBelow, dedupe } from "../core/projects"
 import { fetchingRepos } from "../core/repos/provider"
 import type { CliIo } from "./main"
@@ -85,6 +85,36 @@ function terminalRun(run: AuditRun): string {
 }
 
 /**
+ * The configs audit covers. Every config applies on its own (a monorepo's package configs too), so
+ * each is audited: the nearest one (`root`) and every one below `cwd`, as `rulecast run` reaches them.
+ */
+export async function auditedRoots(root: string, cwd: string): Promise<string[]> {
+  return dedupe([root, ...(await configRootsBelow(cwd))])
+}
+
+/** One config, compiled and audited; a config that does not load is an error. */
+export async function auditProject(
+  dir: string,
+  registry: DetectorRegistry,
+  env: Env,
+  flags: Pick<AuditInput, "metered" | "fresh" | "strict">,
+): Promise<{ project: CompiledProject; report: AuditReport }> {
+  const project = await compile({ root: dir, registry, repos: fetchingRepos(cacheHome(env)) })
+  const fatal = project.diagnostics.find((diagnostic) => diagnostic.fatal === true)
+  if (fatal !== undefined) throw new Error(`${diagnosticText(fatal)} (run ${fatal.hint ?? "rulecast validate"})`)
+  const stateDir = ensureProjectState(cacheHome(env), dir)
+  const report = await audit({
+    project,
+    registry,
+    detection: detectionFor(project, registry, stateDir, createReferenceResolver(dir)),
+    stateDir,
+    timeoutMs: project.config.timeouts.verifyMs,
+    ...flags,
+  })
+  return { project, report }
+}
+
+/**
  * `rulecast audit [--ci] [--strict] [--yes] [--format terminal|json]`: every rule's layer and proof,
  * and the conventions nothing covers. Exit 1 on a broken proof or a rule that did not compile, and
  * with --strict on an unproven rule or an uncovered section; 2 when it cannot run.
@@ -110,21 +140,9 @@ export async function auditCommand(
     throw new UsageError(`unknown format "${values.format}" (use terminal or json)`)
   }
   if (!hasProject(root)) throw new Error(`no ${CONFIG_FILE} in ${io.cwd} or its parents`)
-  // Every config applies on its own (a monorepo's package configs too), so each is audited: the
-  // nearest one and every one below the directory, as `rulecast run` reaches them.
-  const roots = dedupe([root, ...(await configRootsBelow(io.cwd))])
   const projects: AuditedProject[] = []
-  for (const dir of roots) {
-    const project = await compile({ root: dir, registry, repos: fetchingRepos(cacheHome(io.env)) })
-    const fatal = project.diagnostics.find((diagnostic) => diagnostic.fatal === true)
-    if (fatal !== undefined) throw new Error(`${diagnosticText(fatal)} (run ${fatal.hint ?? "rulecast validate"})`)
-    const stateDir = ensureProjectState(cacheHome(io.env), dir)
-    const report = await audit({
-      project,
-      registry,
-      detection: detectionFor(project, registry, stateDir, createReferenceResolver(dir)),
-      stateDir,
-      timeoutMs: project.config.timeouts.verifyMs,
+  for (const dir of await auditedRoots(root, io.cwd)) {
+    const { report } = await auditProject(dir, registry, io.env, {
       metered: values.yes,
       fresh: values.ci,
       strict: values.strict,

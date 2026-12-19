@@ -1,0 +1,420 @@
+import { realpathSync } from "node:fs"
+import { readFile } from "node:fs/promises"
+import path from "node:path"
+import { parseArgs } from "node:util"
+import { z } from "zod"
+
+import { ADAPTERS } from "../adapters"
+import { REVIEW_SCHEMA_VERSION } from "../adapters/cli/contract"
+import type { CompiledProject } from "../core/compile/project"
+import { CONFIG_FILE } from "../core/config/load"
+import { AGENT_DIR } from "../core/delivery/persist"
+import type { DetectorRegistry } from "../core/detection/registry"
+import { errorMessage, parseReported, UsageError } from "../core/errors"
+import { checkoutOf, insideWorkTree } from "../core/git"
+import { cacheHome, ensureProjectState, projectPath } from "../core/home"
+import { configRootsAbove, dedupe } from "../core/projects"
+import { before, type Effect, effect, HELD_MIN_TURNS, type MetricEvidence } from "../core/review/effects"
+import {
+  type AdoptedEvent,
+  appendReviewEvents,
+  type Correction,
+  type Cursor,
+  correctionInputSchema,
+  cursorSchema,
+  REVIEW_LOG,
+  REVIEW_LOG_VERSION,
+  readReviewLog,
+  unreviewed,
+} from "../core/review/log"
+import { meetsPromoteThresholds, type Proposal, proposals } from "../core/review/proposals"
+import { listTranscripts, type TranscriptRef } from "../core/review/transcripts"
+import { PROPOSAL_KINDS } from "../core/review/types"
+import { agentTurns, derive, ruleStats } from "../core/stats/derive"
+import { type Evidence, type EvidenceSource, fromSources, localSource, readEvidence } from "../core/stats/sources"
+import { auditedRoots, auditProject } from "./audit"
+import type { CliIo } from "./main"
+import { hasProject } from "./project"
+import { checkRun, parseRunArgs } from "./run"
+
+/**
+ * `rulecast review`: the deterministic half of the harness loop (PDCA). Evidence from every source
+ * (the local cache and `--from` directories, merged as a G-Set) is read past the review log's
+ * watermark, and proposals are derived from it on demand (a CQRS read model, never stored). The
+ * developer decides each one; the command writes only the review log, `.rulecast/review.jsonl`, and
+ * never a config.
+ */
+
+/** One project's part of the report. */
+export interface ReviewedProject {
+  /** The project root relative to the repository top, as on records (FindingsRecord.p). */
+  root: string
+  sources: Evidence["sources"]
+  /** What is shown for the first time: records and corrections past the watermark, and the agent turns among those records. */
+  evidence: { records: number; corrections: number; agentTurns: number }
+  proposals: Proposal[]
+  adopted: Effect[]
+  /** The cursors that mark everything shown for this project as reviewed: what `--done` appends to its log. */
+  marks: Record<string, Cursor>
+}
+
+/** What `rulecast review --format json` prints, and `--done` reads back. */
+export interface ReviewDocument {
+  schemaVersion: typeof REVIEW_SCHEMA_VERSION
+  /** Each transcript in the workspace with lines no review has seen, from `fromLine` (0-based) on. */
+  transcripts: (TranscriptRef & { fromLine: number })[]
+  /** The cursors that mark those lines reviewed: workspace-wide, so kept in the topmost config's log. */
+  transcriptMarks: Record<string, number>
+  projects: ReviewedProject[]
+}
+
+/** The part of a saved report `--done` relies on. */
+const doneSchema = z.object({
+  schemaVersion: z.literal(REVIEW_SCHEMA_VERSION),
+  transcriptMarks: z.record(z.string(), z.number().int().nonnegative()),
+  projects: z.array(z.object({ root: z.string(), marks: z.record(z.string(), cursorSchema) })),
+})
+
+/** The repository's top, real, or `dir` itself outside one: what a project's `p` is relative to. */
+const topOf = (dir: string) => checkoutOf(dir)?.top ?? realpathSync(dir)
+
+/**
+ * The topmost config in `root`'s repository, wherever review runs from: where the workspace-wide
+ * transcript cursors are kept. Outside a repository, `root`.
+ */
+function topmostConfig(root: string): string {
+  const top = topOf(root)
+  const inside = configRootsAbove(root).filter((dir) => !path.relative(top, realpathSync(dir)).startsWith(".."))
+  return inside.at(-1) ?? root
+}
+
+/** The project a `p` names in `root`'s repository; one with no config there is a usage error. */
+function projectAt(root: string, p: string, flag: string): string {
+  const dir = path.join(topOf(root), p)
+  if (!hasProject(dir)) throw new UsageError(`${flag}: no ${CONFIG_FILE} in ${p}`)
+  return dir
+}
+
+const projectOf = (io: CliIo, dir: string) => projectPath(ensureProjectState(cacheHome(io.env), dir), dir)
+
+/**
+ * The project's existing instances of each rule that meets every other promote threshold: the rule
+ * run over every file, as `rulecast run <id> --all-files`, its findings counted with the baseline's
+ * pre-existing ones. A rule that costs money to run (metered), is proven by another tool, or cannot
+ * run here (outside git, or incomplete) is `"unmeasured"`, which blocks the promotion as an instance would.
+ */
+async function existingInstances(
+  project: CompiledProject,
+  candidates: readonly string[],
+  registry: DetectorRegistry,
+  io: CliIo,
+): Promise<Map<string, number | "unmeasured">> {
+  const existing = new Map<string, number | "unmeasured">()
+  const inGit = candidates.length > 0 && (await insideWorkTree(project.root))
+  for (const id of candidates) {
+    const rule = project.rules.find((candidate) => candidate.id === id)!
+    const metered = rule.detector !== null && registry.get(rule.detector.kind)?.metered === true
+    if (!inGit || metered || rule.detector === null || rule.enforcedBy) {
+      existing.set(id, "unmeasured")
+      continue
+    }
+    const run = parseRunArgs([id, "--all-files", "--format", "json"])
+    const check = await checkRun({ project, ruleId: id, run, registry, io, committedBaseline: true })
+    existing.set(id, check.complete ? (check.result.findings ?? []).length : "unmeasured")
+  }
+  return existing
+}
+
+/** One project's report, and what `--adopt` needs to record against it. */
+interface ProjectReview {
+  dir: string
+  report: ReviewedProject
+  evidence: MetricEvidence
+}
+
+async function reviewProject(
+  dir: string,
+  sources: readonly EvidenceSource[],
+  registry: DetectorRegistry,
+  io: CliIo,
+): Promise<ProjectReview> {
+  // Audited as `rulecast audit` is, without --ci: recorded external proofs are reused.
+  const { project, report: audit } = await auditProject(dir, registry, io.env, {
+    metered: false,
+    fresh: false,
+    strict: false,
+  })
+  const p = projectOf(io, dir)
+  const stateDir = ensureProjectState(cacheHome(io.env), dir)
+  const evidence = await readEvidence([localSource(stateDir), ...sources], { project: p })
+  const { state, skipped } = await readReviewLog(dir)
+  if (skipped > 0)
+    io.stderr(`rulecast review: ${skipped} unreadable lines in ${p}/${AGENT_DIR}/${REVIEW_LOG} skipped\n`)
+  const fresh = unreviewed(state, evidence, [])
+
+  // Derived over the whole replay, so a finding fixed in a record already reviewed is still fixed;
+  // the review window is the lives first reported in a record not yet reviewed.
+  const records = evidence.records.map(({ record }) => record)
+  const lives = derive(records)
+  const firstSeen = new Set(fresh.records.map(({ record }) => `${record.s}\u0000${record.at}`))
+  const stats = ruleStats(lives.filter((life) => firstSeen.has(`${life.session}\u0000${life.firstAt}`)))
+  const rules = new Map(project.rules.map((rule) => [rule.id, rule]))
+  const promotable = stats.filter((stat) => {
+    const rule = rules.get(stat.rule)
+    return rule !== undefined && meetsPromoteThresholds(rule, stat)
+  })
+  const existing = await existingInstances(
+    project,
+    promotable.map((stat) => stat.rule),
+    registry,
+    io,
+  )
+  const shown = proposals({
+    p,
+    project,
+    registry,
+    stats,
+    audit,
+    corrections: fresh.corrections,
+    existing,
+    declined: state.declined,
+  })
+  const metricEvidence: MetricEvidence = { records, lives, corrections: state.corrections }
+  const ids = new Set(shown.map((proposal) => proposal.id))
+  return {
+    dir,
+    evidence: metricEvidence,
+    report: {
+      root: p,
+      sources: evidence.sources,
+      evidence: {
+        records: fresh.records.length,
+        corrections: fresh.corrections.length,
+        agentTurns: agentTurns(fresh.records.map(({ record }) => record)),
+      },
+      proposals: shown,
+      adopted: state.adopted.map((adopted) => effect(adopted, metricEvidence, ids.has(adopted.proposal))),
+      marks: fresh.marks,
+    },
+  }
+}
+
+/** Every project's review, and the workspace's transcripts past the topmost log's cursors. */
+async function review(
+  root: string,
+  from: readonly string[],
+  registry: DetectorRegistry,
+  io: CliIo,
+): Promise<{ document: ReviewDocument; projects: ProjectReview[] }> {
+  const sources = fromSources(from, io.cwd)
+  const roots = await auditedRoots(root, io.cwd)
+  const projects: ProjectReview[] = []
+  for (const dir of roots) projects.push(await reviewProject(dir, sources, registry, io))
+
+  // Listed from every project's root, so a session started in a nested one is found; once each.
+  const topmost = topmostConfig(root)
+  const listed = new Map<string, TranscriptRef>()
+  for (const dir of dedupe([topmost, ...roots])) {
+    for (const ref of await listTranscripts(dir, io.env, ADAPTERS)) listed.set(`${ref.harness}:${ref.session}`, ref)
+  }
+  const { state } = await readReviewLog(topmost)
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  const refs = [...listed.values()].sort((a, b) => order(a.harness, b.harness) || order(a.session, b.session))
+  const transcripts = unreviewed(state, { records: [], sources: [] }, refs)
+  return {
+    projects,
+    document: {
+      schemaVersion: REVIEW_SCHEMA_VERSION,
+      transcripts: transcripts.transcripts.map(({ ref, fromLine }) => ({ ...ref, fromLine })),
+      transcriptMarks: transcripts.transcriptMarks,
+      projects: projects.map((project) => project.report),
+    },
+  }
+}
+
+/** The project whose current proposals include `id`; an id no current proposal has is a usage error. */
+function proposalById(projects: readonly ProjectReview[], id: string): { project: ProjectReview; proposal: Proposal } {
+  for (const project of projects) {
+    const proposal = project.report.proposals.find((candidate) => candidate.id === id)
+    if (proposal !== undefined) return { project, proposal }
+  }
+  throw new UsageError(`no proposal "${id}" in this review (rulecast review lists them; pass the same --from)`)
+}
+
+/** What every event the command appends starts with. */
+const event = (at = new Date()): { v: typeof REVIEW_LOG_VERSION; at: string } => ({
+  v: REVIEW_LOG_VERSION,
+  at: at.toISOString(),
+})
+
+/** `--done <report.json>`: one `reviewed` event per log, holding exactly the marks the report showed. */
+async function done(root: string, file: string, io: CliIo): Promise<number> {
+  let data: unknown
+  try {
+    data = JSON.parse(await readFile(path.resolve(io.cwd, file), "utf8"))
+  } catch (error) {
+    throw new UsageError(`--done ${file}: ${errorMessage(error)}`)
+  }
+  const parsed = parseReported(doneSchema, data)
+  if (!parsed.success) throw new UsageError(`--done ${file}: not a rulecast review report (${parsed.message})`)
+  // Every project is found before anything is written, so a report from elsewhere writes nothing.
+  const writes = parsed.data.projects.map(({ root: p, marks }) => ({ dir: projectAt(root, p, "--done"), marks }))
+  writes.push({ dir: topmostConfig(root), marks: parsed.data.transcriptMarks })
+  // By real path: the topmost config is often one of the projects, and its log gets one event.
+  const byLog = new Map<string, Record<string, Cursor>>()
+  for (const { dir, marks } of writes) byLog.set(realpathSync(dir), { ...byLog.get(realpathSync(dir)), ...marks })
+  for (const [dir, keys] of byLog) {
+    if (Object.keys(keys).length > 0) await appendReviewEvents(dir, [{ ...event(), ev: "reviewed", keys }])
+  }
+  io.stdout(`marked what ${file} showed as reviewed\n`)
+  return 0
+}
+
+/** `--record-correction '<json>'`: a correction the developer confirmed, in the nearest or the named project's log. */
+async function recordCorrection(root: string, json: string, project: string | undefined, io: CliIo): Promise<number> {
+  const dir = project === undefined ? root : path.resolve(io.cwd, project)
+  if (!hasProject(dir)) throw new UsageError(`--project ${project}: no ${CONFIG_FILE} there`)
+  let data: unknown
+  try {
+    data = JSON.parse(json)
+  } catch (error) {
+    throw new UsageError(`--record-correction: not JSON (${errorMessage(error)})`)
+  }
+  const parsed = parseReported(correctionInputSchema, data, "--record-correction")
+  if (!parsed.success) throw new UsageError(parsed.message)
+  const correction: Correction = { ...event(), ev: "correction", p: projectOf(io, dir), ...parsed.data }
+  await appendReviewEvents(dir, [correction])
+  io.stdout(`recorded the correction in ${path.join(dir, AGENT_DIR, REVIEW_LOG)}\n`)
+  return 0
+}
+
+const number = (value: number | null) => (value === null ? "-" : String(Math.round(value * 1000) / 1000))
+
+function effectText(effect: Effect): string {
+  const what = `${effect.kind} ${effect.rule ?? effect.subject}`
+  if (effect.held === true && effect.kind === "repair") return `${what}: held (no longer proposed)`
+  if (effect.held === null) {
+    if (effect.kind === "repair") return `${what}: not yet (still proposed)`
+    return `${what}: not yet (${effect.turns} of ${HELD_MIN_TURNS} agent turns since)`
+  }
+  const moved = `${effect.metric} ${number(effect.before)} → ${number(effect.now)}`
+  return `${what}: ${effect.held ? "held" : "did not hold"} (${moved})`
+}
+
+function terminal(document: ReviewDocument): string {
+  const out: string[] = []
+  const several = document.projects.length > 1
+  for (const project of document.projects) {
+    if (several) out.push(`== ${project.root}`, "")
+    const { evidence } = project
+    const sources = project.sources.map((source) => `${source.label} ${source.records}`).join(", ")
+    out.push(
+      `not yet reviewed: ${evidence.records} records over ${evidence.agentTurns} agent turns, ${evidence.corrections} corrections (${sources})`,
+      "",
+    )
+    for (const kind of PROPOSAL_KINDS) {
+      const items = project.proposals.filter((proposal) => proposal.kind === kind)
+      if (items.length === 0) continue
+      out.push(kind)
+      for (const proposal of items) {
+        const change = proposal.from === null ? "" : ` ${proposal.from} → ${proposal.to}`
+        out.push(`  ${proposal.rule ?? proposal.subject}${change}  [${proposal.id}]`, `    ${proposal.why}`)
+        const shown = Object.entries(proposal.evidence).map(([key, value]) => `${key} ${value}`)
+        if (shown.length > 0) out.push(`    ${shown.join(", ")}`)
+      }
+      out.push("")
+    }
+    if (project.proposals.length === 0) out.push("nothing to propose", "")
+    if (project.adopted.length > 0) {
+      out.push("adopted", ...project.adopted.map((adopted) => `  ${effectText(adopted)}  [${adopted.proposal}]`), "")
+    }
+  }
+  if (document.transcripts.length > 0) {
+    out.push(`transcripts with lines not yet reviewed: ${document.transcripts.length}`)
+    for (const ref of document.transcripts) {
+      out.push(`  ${ref.harness} ${ref.session}: lines ${ref.fromLine + 1}-${ref.lines}`)
+    }
+    out.push("")
+  }
+  if (document.projects.some((project) => project.proposals.length > 0)) {
+    out.push("Next: /rulecast:review walks you through these")
+  }
+  return `${out.join("\n").trimEnd()}\n`
+}
+
+/**
+ * `rulecast review [--from DIR…] [--format terminal|json]`, and the four ways it records a decision:
+ * `--adopt ID`, `--decline ID`, `--record-correction JSON [--project PATH]` and `--done REPORT`.
+ * Exit 0 (a report, not a gate); 2 on a usage error.
+ */
+export async function reviewCommand(
+  root: string,
+  args: string[],
+  registry: DetectorRegistry,
+  io: CliIo,
+): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      from: { type: "string", multiple: true },
+      format: { type: "string" },
+      adopt: { type: "string" },
+      decline: { type: "string" },
+      "record-correction": { type: "string" },
+      project: { type: "string" },
+      done: { type: "string" },
+    },
+  })
+  if (positionals.length > 0) throw new UsageError(`unexpected arguments: ${positionals.join(" ")}`)
+  const actions = (["adopt", "decline", "record-correction", "done"] as const).filter(
+    (flag) => values[flag] !== undefined,
+  )
+  if (actions.length > 1) throw new UsageError(`--${actions.join(" and --")} cannot be combined`)
+  const action = actions[0]
+  if (values.project !== undefined && action !== "record-correction") {
+    throw new UsageError("--project goes with --record-correction")
+  }
+  if (values.format !== undefined && action !== undefined)
+    throw new UsageError(`--format does not apply to --${action}`)
+  if (values.from !== undefined && (action === "record-correction" || action === "done")) {
+    throw new UsageError(`--from does not apply to --${action}`)
+  }
+  const format = values.format ?? "terminal"
+  if (format !== "terminal" && format !== "json")
+    throw new UsageError(`unknown format "${format}" (use terminal or json)`)
+  if (!hasProject(root)) throw new Error(`no ${CONFIG_FILE} in ${io.cwd} or its parents`)
+
+  if (action === "done") return done(root, values.done!, io)
+  if (action === "record-correction") return recordCorrection(root, values["record-correction"]!, values.project, io)
+
+  const { document, projects } = await review(root, values.from ?? [], registry, io)
+  if (action === "adopt") {
+    const { project, proposal } = proposalById(projects, values.adopt!)
+    const at = new Date()
+    const metric = proposal.expected?.metric ?? null
+    const adopted: AdoptedEvent = {
+      ...event(at),
+      ev: "adopted",
+      proposal: proposal.id,
+      kind: proposal.kind,
+      rule: proposal.rule,
+      subject: proposal.subject,
+      metric,
+      before: metric === null ? null : before(project.evidence, metric, proposal.rule, at),
+      expected: proposal.expected?.direction ?? null,
+    }
+    await appendReviewEvents(project.dir, [adopted])
+    const measured = metric === null ? "" : `; ${metric} before: ${number(adopted.before)}`
+    io.stdout(`adopted ${proposal.id} (${proposal.kind} ${proposal.rule ?? proposal.subject})${measured}\n`)
+    return 0
+  }
+  if (action === "decline") {
+    const { project, proposal } = proposalById(projects, values.decline!)
+    await appendReviewEvents(project.dir, [{ ...event(), ev: "declined", proposal: proposal.id }])
+    io.stdout(`declined ${proposal.id} (${proposal.kind} ${proposal.rule ?? proposal.subject})\n`)
+    return 0
+  }
+  io.stdout(format === "json" ? `${JSON.stringify(document, null, 2)}\n` : terminal(document))
+  return 0
+}

@@ -58,6 +58,19 @@ const active = (rule: CompiledRule) => rule.enabled && delivers(rule)
 /** The layer above `layer` on the enforcer ladder, or null at the top. */
 const layerAbove = (layer: (typeof LAYERS)[number]) => LAYERS[LAYERS.indexOf(layer) - 1] ?? null
 
+/** Its findings get fixed (resolution beats firing). */
+const holds = (stat: RuleStats) => stat.fired >= HOLDS_MIN_FIRED && stat.fixed / stat.fired >= HOLDS_MIN_FIXED_SHARE
+
+/**
+ * A warning that meets every threshold for blocking but the last, that none exist in the project:
+ * the rules whose existing instances a review measures, as that costs a run over every file.
+ */
+export const meetsPromoteThresholds = (rule: CompiledRule, stat: RuleStats): boolean =>
+  active(rule) &&
+  rule.severity === "warning" &&
+  holds(stat) &&
+  effectiveFalsePositiveShare(stat.effectiveFalsePositives) <= BLOCKING_MAX_EFP
+
 export interface ProposalInput {
   /** The project root relative to the repository top, as on records (FindingsRecord.p). */
   p: string
@@ -134,16 +147,9 @@ export function proposals(input: ProposalInput): Proposal[] {
       })
     }
 
-    const holds = stat.fired >= HOLDS_MIN_FIRED && stat.fixed / stat.fired >= HOLDS_MIN_FIXED_SHARE
-
     // promote: a missing measure blocks it as surely as an instance does.
     const existing = input.existing.get(rule.id)
-    if (
-      rule.severity === "warning" &&
-      holds &&
-      effectiveFalsePositiveShare(stat.effectiveFalsePositives) <= BLOCKING_MAX_EFP &&
-      existing === 0
-    ) {
+    if (meetsPromoteThresholds(rule, stat) && existing === 0) {
       out.push({
         kind: "promote",
         rule: rule.id,
@@ -158,7 +164,7 @@ export function proposals(input: ProposalInput): Proposal[] {
 
     // graduate
     const layer = layerOf(rule, registry)
-    if (layer === "judgment" && holds) {
+    if (layer === "judgment" && holds(stat)) {
       out.push({
         kind: "graduate",
         rule: rule.id,

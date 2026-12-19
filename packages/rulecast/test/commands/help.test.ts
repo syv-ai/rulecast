@@ -69,6 +69,7 @@ test("the basic list is the shorter one", () => {
     "test",
     "audit",
     "stats",
+    "review",
     "validate",
     "doctor",
   ])
