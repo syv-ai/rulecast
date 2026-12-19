@@ -14,8 +14,10 @@ import { git } from "../git"
  * is mined.
  */
 
-/** A doc by name, wherever it sits: the README, the agent doc, the contributing guide. */
-const DOC_NAMES = /^(readme|contributing)(\.[^/]*)?\.mdx?$|^(agents|claude)\.md$/i
+/** A doc by name, wherever it sits: the README and the contributing guide, in any case. */
+const DOC_NAMES = /^(readme|contributing)(\.[^/]*)?\.mdx?$/i
+/** The agent doc, by its exact name: a guide named `agents.md` is not one. */
+const AGENT_DOCS = new Set(["AGENTS.md", "CLAUDE.md"])
 /** Anything under a folder of these names: the docs, and decision records. */
 const DOC_DIRS = new Set(["docs", "adr", "adrs", "decisions"])
 const isMarkdown = (file: string) => /\.mdx?$/i.test(file)
@@ -23,8 +25,11 @@ const isMarkdown = (file: string) => /\.mdx?$/i.test(file)
 /** Whether a repository-relative path (forward slashes) is a doc the review mines. */
 export function isDoc(file: string): boolean {
   const parts = file.split("/")
-  if (!isMarkdown(file)) return false
-  return DOC_NAMES.test(parts.at(-1)!) || parts.slice(0, -1).some((part) => DOC_DIRS.has(part.toLowerCase()))
+  const name = parts.at(-1)!
+  const folders = parts.slice(0, -1)
+  // A dot-directory (.github/, .changeset/, .claude/) holds tool and agent configuration, not conventions.
+  if (!isMarkdown(file) || folders.some((part) => part.startsWith("."))) return false
+  return DOC_NAMES.test(name) || AGENT_DOCS.has(name) || folders.some((part) => DOC_DIRS.has(part.toLowerCase()))
 }
 
 /** What is not mined, by repository-relative path: whole files or folders, and cited sections. */
@@ -91,8 +96,18 @@ async function listFiles(top: string): Promise<string[]> {
 const skippedWhole = (file: string, paths: ReadonlySet<string>) =>
   [...paths].some((skip) => file === skip || file.startsWith(`${skip}/`))
 
-function units(file: string, markdown: string, anchors: readonly (string | null)[]): DocUnit[] {
+/** YAML front matter: metadata, not prose. Blanked, so every line keeps its number. */
+function withoutFrontMatter(markdown: string): string {
+  const lines = markdown.split(/\r?\n/)
+  if (lines[0] !== "---") return markdown
+  const end = lines.indexOf("---", 1)
+  if (end === -1) return markdown
+  return lines.map((line, index) => (index <= end ? "" : line)).join("\n")
+}
+
+function units(file: string, original: string, anchors: readonly (string | null)[]): DocUnit[] {
   if (anchors.includes(null)) return []
+  const markdown = withoutFrontMatter(original)
   const lines = markdown.split(/\r?\n/)
   const headings = scanHeadings(markdown)
   const ranges = sectionRanges(markdown)

@@ -47,8 +47,18 @@ test("a doc is the README, the agent doc, the contributing guide, anything under
   ]) {
     expect(isDoc(file), file).toBe(true)
   }
-  for (const file of ["src/app.md", "README.rst", "docs/diagram.png", "CHANGELOG.md"])
+  // A guide named agents.md is not the agent doc; a dot-directory is tool configuration.
+  for (const file of [
+    "src/app.md",
+    "README.rst",
+    "docs/diagram.png",
+    "CHANGELOG.md",
+    "guides/agents.md",
+    ".changeset/README.md",
+    ".github/docs/x.md",
+  ]) {
     expect(isDoc(file), file).toBe(false)
+  }
 })
 
 test("a unit is a heading's own text; empty headings and fenced headings make none", async () => {
@@ -106,4 +116,27 @@ test("outside git, every doc but those in dot-directories and node_modules", asy
     ".claude/docs/a.md": "# A\nNo.\n",
   })
   expect((await listDocUnits(root, none)).map((unit) => unit.path)).toEqual(["README.md"])
+})
+
+test("front matter is not a heading or a unit", async () => {
+  const root = await createRepo({
+    "docs/page.mdx": [
+      "---",
+      "title: Page",
+      "description: What it is.",
+      "---",
+      "",
+      "## Where it sits",
+      "Between the agent and its tools.",
+      "",
+    ].join("\n"),
+  })
+  expect(await listDocUnits(root, none)).toEqual([
+    {
+      path: "docs/page.mdx",
+      heading: ["Where it sits"],
+      line: 6,
+      text: "## Where it sits\nBetween the agent and its tools.",
+    },
+  ])
 })
