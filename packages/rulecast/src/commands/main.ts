@@ -5,6 +5,7 @@ import type { Env } from "../core/home"
 import { VERSION } from "../core/version"
 import { builtinDetectors } from "../detectors"
 import { addCommand } from "./add"
+import { auditCommand } from "./audit"
 import { autoupdateCommand } from "./autoupdate"
 import { baselineCommand } from "./baseline"
 import { cleanCommand } from "./clean"
@@ -83,6 +84,8 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
         return await tryRepoCommand(root, args, registry, io)
       case "test":
         return await testCommand(root, args, registry, io)
+      case "audit":
+        return await auditCommand(root, args, registry, io)
       case "stats":
         return await statsCommand(root, args, registry, io)
       case "replay":

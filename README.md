@@ -120,6 +120,7 @@ More in [Writing rules](guides/writing-rules.md): refusing a write, linters with
 | `rulecast list` | Show every configured rule: where it comes from, what it matches, what it cites |
 | `rulecast add` | Add catalog rules or packs, such as loop-safety, to the nearest config |
 | `rulecast test` | Run each rule's good/bad examples; `--against` and `--history` say how much it would flag |
+| `rulecast audit` | Every rule's enforcer, proven on its examples, and the written conventions no rule covers |
 | `rulecast stats` | Per-rule outcomes from agent sessions: fired, fixed, ignored, noisy |
 | `rulecast validate` | Check the config (and a rules manifest) and print diagnostics |
 | `rulecast doctor` | Compile, check the environment and hooks, dry-run every rule, size touch context; exits 2 on errors, and with `--ci` also on a setup that would run degraded |
