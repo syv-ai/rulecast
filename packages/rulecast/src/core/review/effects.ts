@@ -39,9 +39,20 @@ interface Window {
 const within = (at: string, { from, to }: Window) => (from === null || at >= from) && (to === null || at < to)
 
 /**
+ * The corrections made in the agent sessions `records` hold: a per-turn rate's numerator drawn from
+ * the same sample as its denominator (a ratio estimator), so the whole team's committed corrections
+ * are not divided by one machine's turns, and a run is no agent session.
+ */
+export function correctionsIn(records: readonly FindingsRecord[], corrections: readonly Correction[]): Correction[] {
+  const sessions = new Set(records.filter((record) => !isRun(record)).map((record) => record.s))
+  return corrections.filter((correction) => sessions.has(correction.s))
+}
+
+/**
  * The metric for `rule` over the window: the share of the agents' findings nobody acted on (0 with
- * none fired, so a rule switched off has none), or findings fired or corrections made per agent turn
- * (null with no turn). Corrections count by the turn they corrected, those naming the rule as one it
+ * none fired, so a rule switched off has none), or per agent turn (null with no turn) its findings
+ * fired, the stops it blocked, or the corrections made in the window's agent sessions
+ * (`correctionsIn`). Corrections count by the turn they corrected, those naming the rule as one it
  * already covers.
  */
 export function measure(evidence: MetricEvidence, metric: Metric, rule: string | null, window: Window): number | null {
@@ -56,10 +67,17 @@ export function measure(evidence: MetricEvidence, metric: Metric, rule: string |
     }
     return effectiveFalsePositiveShare({ count, fired })
   }
-  const turns = agentTurns(evidence.records.filter((record) => within(record.at, window)))
+  const records = evidence.records.filter((record) => within(record.at, window))
+  const turns = agentTurns(records)
   if (turns === 0) return null
   if (metric === "firedPerTurn") return lives.filter((life) => !isRun(life)).length / turns
-  const corrections = evidence.corrections.filter(
+  if (metric === "blockedPerTurn") {
+    const blocked = records.filter(
+      (record) => !isRun(record) && record.found.some((finding) => finding.o === "blocked" && ruleMatches(finding.r)),
+    )
+    return blocked.length / turns
+  }
+  const corrections = correctionsIn(records, evidence.corrections).filter(
     (correction) =>
       correction.outcome === "existing" && ruleMatches(correction.rule) && within(correction.turnAt, window),
   )
@@ -87,8 +105,8 @@ export interface Effect {
   /** Agent turns since the adoption. */
   turns: number
   /**
-   * `true`: the metric moved the expected way (a repair: its proposal is gone); `false`: it did not,
-   * equal included; `null`: not yet, with fewer than HELD_MIN_TURNS agent turns since, or nothing to
+   * `true`: the metric moved the expected way, or stayed at 0 when expected down from 0 (at the
+   * floor), or a repair's proposal is gone; `false`: it did not, equal included; `null`: not yet, with fewer than HELD_MIN_TURNS agent turns since, or nothing to
    * compare with.
    */
   held: boolean | null
@@ -115,5 +133,9 @@ export function effect(adopted: AdoptedEvent, evidence: MetricEvidence, proposed
   }
   const now = measure(evidence, adopted.metric, adopted.rule, since)
   if (now === null) return { ...base, now, held: null }
-  return { ...base, now, held: adopted.expected === "down" ? now < adopted.before : now > adopted.before }
+  // Down from 0 cannot go lower: staying at the floor is what the change was for (PDCA's Check needs
+  // a metric that can both pass and fail).
+  const held =
+    adopted.expected === "down" ? now < adopted.before || (adopted.before === 0 && now === 0) : now > adopted.before
+  return { ...base, now, held }
 }

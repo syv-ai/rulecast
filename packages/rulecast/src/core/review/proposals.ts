@@ -117,13 +117,16 @@ export function proposals(input: ProposalInput): Proposal[] {
   if (audit.coverage.state === "missing" && audit.coverage.path !== null) {
     out.push(repair(audit.coverage.path, "the config names a conventions doc that does not exist"))
   }
+  // A section only a candidate covers is no repair: the candidate's promotion is the action (D38).
   for (const section of audit.coverage.sections) {
-    if (section.coveredBy.length > 0) continue
+    if (section.state !== "uncovered") continue
     out.push(
       repair(`${section.file}#${section.slug}`, `nothing enforces "${section.title}" or records it as not checked`),
     )
   }
 
+  // A rule over the noise budget is demoted, and nothing else is proposed for it: the demotion wins.
+  const demoted = new Set<string>()
   for (const stat of input.stats) {
     const rule = rules.get(stat.rule)
     if (rule === undefined || !active(rule)) continue
@@ -133,18 +136,27 @@ export function proposals(input: ProposalInput): Proposal[] {
       effectiveFalsePositiveRate: stat.effectiveFalsePositiveRate,
     }
 
-    // demote
+    // demote: told in the rate's own numerator and denominator, the agents' findings (a run's are not noise).
     if (stat.overBudget) {
+      const { count, fired } = stat.effectiveFalsePositives
+      const blocking = rule.severity === "error"
+      demoted.add(rule.id)
       out.push({
         kind: "demote",
         rule: rule.id,
         subject: null,
         from: rule.severity,
-        to: rule.severity === "error" ? "warning" : "off",
-        why: `${percent(stat.effectiveFalsePositiveRate)} of its findings were left or silenced, over the ${percent(NOISE_BUDGET)} noise budget`,
-        evidence,
-        expected: { metric: "effectiveFalsePositiveRate", direction: "down" },
+        to: blocking ? "warning" : "off",
+        why: `${count} of its ${fired} agent findings (${percent(effectiveFalsePositiveShare(stat.effectiveFalsePositives))}) were left or silenced, over the ${percent(NOISE_BUDGET)} noise budget`,
+        evidence: {
+          agentFindings: fired,
+          leftOrSilenced: count,
+          effectiveFalsePositiveRate: stat.effectiveFalsePositiveRate,
+        },
+        // What the change moves (D37): un-blocking ends the blocks, switching off ends the noise.
+        expected: { metric: blocking ? "blockedPerTurn" : "effectiveFalsePositiveRate", direction: "down" },
       })
+      continue
     }
 
     // promote: a missing measure blocks it as surely as an instance does.
@@ -213,7 +225,7 @@ export function proposals(input: ProposalInput): Proposal[] {
   }
   for (const [id, count] of corrected) {
     const rule = rules.get(id)
-    if (rule === undefined || !active(rule)) continue
+    if (rule === undefined || !active(rule) || demoted.has(id)) continue
     const layer = layerOf(rule, registry)
     const above = layerAbove(layer)
     if (above === null) continue

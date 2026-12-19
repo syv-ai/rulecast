@@ -77,6 +77,7 @@ const section = (slug: string, coveredBy: string[] = []): CoveredSection => ({
   slug,
   title: slug,
   coveredBy,
+  state: coveredBy.length === 0 ? "uncovered" : "covered",
 })
 
 const project = (rules: CompiledRule[]): CompiledProject =>
@@ -164,6 +165,14 @@ describe("repair", () => {
     expect(new Set(list.map((item) => item.id)).size).toBe(list.length)
   })
 
+  test("a section only a candidate covers: no repair, the candidate's promotion is the action (D38)", () => {
+    const list = propose({
+      rules: [rule({ id: "c", severity: "candidate" })],
+      audit: { coverage: coverage([{ ...section("errors", ["c"]), state: "candidate" }]) },
+    })
+    expect(list).toEqual([])
+  })
+
   test("a conventions doc the config names but that is gone", () => {
     const list = propose({ rules: [], audit: { coverage: coverage([], { state: "missing" }) } })
     expect(summary(list)).toEqual([
@@ -174,18 +183,53 @@ describe("repair", () => {
 
 describe("demote", () => {
   test("over the noise budget: error to warning, warning to off", () => {
+    const over = {
+      fired: 10,
+      effectiveFalsePositives: { count: 2, fired: 6 },
+      effectiveFalsePositiveRate: 0.33,
+      overBudget: true,
+    }
     const list = propose({
       rules: [rule({ id: "e", severity: "error" }), rule({ id: "w", severity: "warning" })],
-      stats: [
-        stats("e", { fired: 10, effectiveFalsePositiveRate: 0.2, overBudget: true }),
-        stats("w", { fired: 10, effectiveFalsePositiveRate: 0.2, overBudget: true }),
-      ],
+      stats: [stats("e", over), stats("w", over)],
     })
     expect(summary(list)).toEqual([
       { kind: "demote", rule: "e", subject: null, from: "error", to: "warning" },
       { kind: "demote", rule: "w", subject: null, from: "warning", to: "off" },
     ])
-    expect(list[0]!.expected).toEqual({ metric: "effectiveFalsePositiveRate", direction: "down" })
+    // Un-blocking moves the blocks, not the noise; switching it off ends the noise (D37).
+    expect(list[0]!.expected).toEqual({ metric: "blockedPerTurn", direction: "down" })
+    expect(list[1]!.expected).toEqual({ metric: "effectiveFalsePositiveRate", direction: "down" })
+  })
+
+  test("its why and evidence count the agents' findings, as the rate does, not every one fired", () => {
+    const [demote] = propose({
+      rules: [rule({ id: "w", severity: "warning" })],
+      stats: [
+        stats("w", {
+          fired: 8,
+          fixed: 5,
+          effectiveFalsePositives: { count: 2, fired: 6 },
+          effectiveFalsePositiveRate: 0.33,
+          overBudget: true,
+        }),
+      ],
+    })
+    expect(demote!.why).toBe("2 of its 6 agent findings (33%) were left or silenced, over the 10% noise budget")
+    expect(demote!.evidence).toEqual({ agentFindings: 6, leftOrSilenced: 2, effectiveFalsePositiveRate: 0.33 })
+  })
+
+  test("a rule over the budget is demoted, not graduated, in the same report", () => {
+    const over = { effectiveFalsePositives: { count: 5, fired: 10 }, effectiveFalsePositiveRate: 0.5, overBudget: true }
+    const list = propose({
+      rules: [rule({ id: "d", severity: "warning" }), rule({ id: "j", severity: "warning", detector: LLM })],
+      stats: [
+        stats("d", { fired: 10, sessions: GRADUATE_MIN_SESSIONS, ...over }),
+        stats("j", { fired: 10, fixed: 8, ...over }),
+      ],
+      corrections: [existingCorrection("d")],
+    })
+    expect(list.map(({ kind, rule }) => `${kind}:${rule}`)).toEqual(["demote:d", "demote:j"])
   })
 
   test("within budget, a rule switched off or a candidate: nothing", () => {

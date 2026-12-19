@@ -32,6 +32,7 @@ import { listTranscripts, type TranscriptRef } from "../core/review/transcripts"
 import { PROPOSAL_KINDS } from "../core/review/types"
 import { agentTurns, derive, ruleStats } from "../core/stats/derive"
 import { type Evidence, type EvidenceSource, fromSources, localSource, readEvidence } from "../core/stats/sources"
+import { plural } from "../core/text"
 import { auditedRoots, auditProject } from "./audit"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
@@ -309,7 +310,7 @@ function terminal(document: ReviewDocument): string {
     const { evidence } = project
     const sources = project.sources.map((source) => `${source.label} ${source.records}`).join(", ")
     out.push(
-      `not yet reviewed: ${evidence.records} records over ${evidence.agentTurns} agent turns, ${evidence.corrections} corrections (${sources})`,
+      `not yet reviewed: ${plural(evidence.records, "record")} over ${plural(evidence.agentTurns, "agent turn")}, ${plural(evidence.corrections, "correction")} (${sources})`,
       "",
     )
     for (const kind of PROPOSAL_KINDS) {

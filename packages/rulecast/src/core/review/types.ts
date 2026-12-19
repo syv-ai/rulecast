@@ -9,8 +9,8 @@ export const PROPOSAL_KINDS = ["repair", "demote", "promote", "graduate"] as con
 export type ProposalKind = (typeof PROPOSAL_KINDS)[number]
 
 /**
- * What an adopted proposal should move: findings nobody acted on per finding fired, findings fired
- * per agent turn, or corrections per agent turn.
+ * What an adopted proposal should move: findings nobody acted on per finding fired, findings fired,
+ * stops blocked or corrections made per agent turn.
  */
-export const METRICS = ["effectiveFalsePositiveRate", "firedPerTurn", "correctionsPerTurn"] as const
+export const METRICS = ["effectiveFalsePositiveRate", "firedPerTurn", "blockedPerTurn", "correctionsPerTurn"] as const
 export type Metric = (typeof METRICS)[number]

@@ -123,7 +123,11 @@ describe("rulecast review", () => {
       adopted: [],
     })
     expect(kinds(document)).toEqual(["demote no-todo warning→off"])
-    expect(project!.proposals[0]!.evidence).toMatchObject({ fired: 6, effectiveFalsePositiveRate: 0.33 })
+    expect(project!.proposals[0]!.evidence).toEqual({
+      agentFindings: 6,
+      leftOrSilenced: 2,
+      effectiveFalsePositiveRate: 0.33,
+    })
     expect(Object.keys(project!.marks)).toEqual(["session:.:n1", "session:.:n2"])
 
     const terminal = await review(root)
@@ -138,6 +142,23 @@ describe("rulecast review", () => {
     expect(result).toMatchObject({ code: 0 })
     expect(result.stdout).toContain("nothing to propose")
     expect(result.stdout).not.toContain("Next:")
+  })
+
+  test("one of anything is singular in the terminal", async () => {
+    const root = await repo()
+    await log(root, session("s1", ["none"]))
+    const correction = {
+      s: "s1",
+      turnAt: new Date().toISOString(),
+      sentence: "x",
+      outcome: "declined",
+      rule: null,
+      layer: null,
+    }
+    expect((await review(root, "--record-correction", JSON.stringify(correction))).code).toBe(0)
+    expect((await review(root)).stdout).toContain(
+      "not yet reviewed: 1 record over 1 agent turn, 1 correction (local 1)",
+    )
   })
 
   test("nested configs with the same rule: two projects, distinct ids, and each decision in its own log", async () => {
