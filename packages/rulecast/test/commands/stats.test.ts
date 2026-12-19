@@ -799,7 +799,7 @@ describe("rulecast stats: the three numbers", () => {
     )
   })
 
-  test("the over-budget count is of rules that still deliver; a removed one is listed, not counted", async () => {
+  test("the over-budget count and list are of rules that still deliver; a removed one is no longer configured", async () => {
     const left = ["l1", "l2", "l3", "l4", "l5"].map((s, index) =>
       record(`2026-10-0${index + 1}T10:00:00.000Z`, "stop", [[`a${index}`, "old/renamed-rule", "delivered"]], s),
     )
@@ -807,9 +807,10 @@ describe("rulecast stats: the three numbers", () => {
     const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
     expect(document.rules[0]).toMatchObject({ rule: "old/renamed-rule", overBudget: true })
     expect(document.overBudget).toBe(0)
-    expect((await runCli(root, ["stats"])).stdout).toContain(
-      "effective false positives: 100% (5 of 5 agent findings)\n",
-    )
+    const text = (await runCli(root, ["stats"])).stdout
+    expect(text).toContain("effective false positives: 100% (5 of 5 agent findings)\n")
+    expect(text).not.toContain("over noise budget")
+    expect(text).toContain("no longer configured: old/renamed-rule")
   })
 
   test("with no evidence, none of them", async () => {

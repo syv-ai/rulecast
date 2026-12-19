@@ -335,8 +335,8 @@ interface HarnessCounts {
   graduated: number
   turns: number
   efp: EffectiveFalsePositives
-  /** Of the rules over the noise budget, those the config still delivers. */
-  overBudget: number
+  /** The rules over the noise budget that the config delivers now: the count and the list. */
+  overBudget: string[]
 }
 
 /**
@@ -369,7 +369,7 @@ function harnessCounts(
     ).length,
     turns: agentTurns(windowed),
     efp,
-    overBudget: rules.filter((rule) => rule.overBudget && delivering.has(rule.rule)).length,
+    overBudget: rules.filter((rule) => rule.overBudget && delivering.has(rule.rule)).map((rule) => rule.rule),
   }
 }
 
@@ -379,7 +379,7 @@ function harnessNumbers(
   return {
     correctionsPerTurn: counts.turns === 0 ? null : counts.corrections / counts.turns,
     effectiveFalsePositiveRate: counts.efp.fired === 0 ? null : effectiveFalsePositiveShare(counts.efp),
-    overBudget: counts.overBudget,
+    overBudget: counts.overBudget.length,
     graduationRate: counts.decided === 0 ? null : counts.graduated / counts.decided,
   }
 }
@@ -390,7 +390,8 @@ function harnessLines(document: StatsDocument, counts: HarnessCounts): string[] 
     document.correctionsPerTurn === null
       ? "- (no agent turns)"
       : `${Math.round(document.correctionsPerTurn * 1000) / 1000} (${counts.corrections} in ${plural(counts.turns, "turn")})`
-  const over = counts.overBudget === 0 ? "" : `; ${plural(counts.overBudget, "rule")} over the noise budget`
+  const over =
+    counts.overBudget.length === 0 ? "" : `; ${plural(counts.overBudget.length, "rule")} over the noise budget`
   const noise =
     document.effectiveFalsePositiveRate === null
       ? "- (no agent findings)"
@@ -565,7 +566,8 @@ function terminal(document: StatsDocument, counts: HarnessCounts): string {
     }
     out.push("")
   }
-  const over = document.rules.filter((rule) => rule.overBudget)
+  // Removed ones stay under "no longer configured"; disabled ones and candidates deliver nothing.
+  const over = document.rules.filter((rule) => counts.overBudget.includes(rule.rule))
   if (over.length > 0) {
     out.push(
       `over noise budget (effective false positives: agent findings left in place or silenced, above ${percent(NOISE_BUDGET)} once a rule fired ${NOISE_MIN_FIRED} times):`,
