@@ -20,7 +20,7 @@ import { type CompiledProject, compile, diagnosticText } from "../core/compile/p
 import { CONFIG_FILE } from "../core/config/load"
 import { AGENT_DIR, agentDir, COMMITTED_FILES } from "../core/delivery/persist"
 import type { DetectorRegistry } from "../core/detection/registry"
-import { delivers } from "../core/detection/select"
+import { isDelivering } from "../core/detection/select"
 import { UsageError } from "../core/errors"
 import { FINDING_ID_VERSION } from "../core/finding-id"
 import { allFiles, git } from "../core/git"
@@ -110,7 +110,7 @@ export async function baselineCommand(
   // so --force keeps what the old file had for them rather than forgiving nothing.
   const leftOut = values["no-llm"]
     ? project.rules
-        .filter((rule) => rule.enabled && delivers(rule) && rule.detector !== null && metered.has(rule.detector.kind))
+        .filter((rule) => isDelivering(rule) && rule.detector !== null && metered.has(rule.detector.kind))
         .filter((rule) => rule.stages.includes("verify") && files.some((file) => rule.matches(file)))
         .map((rule) => rule.id)
     : []

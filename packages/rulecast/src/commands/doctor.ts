@@ -25,7 +25,7 @@ import { type DetectionContext, detectionFor } from "../core/detection/context"
 import { readSourceFile } from "../core/detection/per-rule"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { runDetection } from "../core/detection/run"
-import { delivers } from "../core/detection/select"
+import { delivers, isDelivering } from "../core/detection/select"
 import { errorMessage, UsageError } from "../core/errors"
 import { typedByPath } from "../core/files"
 import { FINDING_ID_VERSION } from "../core/finding-id"
@@ -497,9 +497,7 @@ async function budgetLines(
   const lines: { rule: string; level: Level; detail: string }[] = []
   let since = ""
   const kinds = new Set(
-    project.rules.flatMap((rule) =>
-      rule.enabled && delivers(rule) && rule.detector !== null ? [rule.detector.kind] : [],
-    ),
+    project.rules.flatMap((rule) => (isDelivering(rule) && rule.detector !== null ? [rule.detector.kind] : [])),
   )
   for (const kind of kinds) {
     const budget = registry.get(kind)?.fileBudget?.(settings)
@@ -555,7 +553,7 @@ async function historyReport(
   }
   const lines: { rule: string; level: Level; detail: string }[] = []
   for (const rule of project.rules) {
-    if (!rule.enabled || !delivers(rule) || rule.detector === null) continue
+    if (!isDelivering(rule) || rule.detector === null) continue
     const times = fired.get(rule.id) ?? 0
     const ran = runs.get(rule.id) ?? 0
     if (times > 0) {
@@ -910,7 +908,7 @@ interface Neighbour {
 }
 
 /** A rule whose context the hook sends when a file it matches is first opened. */
-const sendsOnTouch = (rule: CompiledRule) => rule.enabled && delivers(rule) && rule.stages.includes("touch")
+const sendsOnTouch = (rule: CompiledRule) => isDelivering(rule) && rule.stages.includes("touch")
 
 /**
  * The other projects a hook runs for this project's files: the configs above each file's directory,

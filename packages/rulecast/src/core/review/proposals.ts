@@ -5,7 +5,7 @@ import { LAYERS, layerOf } from "../compile/layer"
 import type { CompiledProject } from "../compile/project"
 import type { CompiledRule } from "../compile/rule"
 import type { DetectorRegistry } from "../detection/registry"
-import { delivers } from "../detection/select"
+import { delivers, isDelivering } from "../detection/select"
 import { effectiveFalsePositiveShare, NOISE_BUDGET, type RuleStats } from "../stats/derive"
 import type { Correction } from "./log"
 import { type Metric, PROPOSAL_KINDS, type ProposalKind } from "./types"
@@ -52,9 +52,6 @@ export function proposalId(p: string, identity: Identity): string {
 
 const percent = (share: number) => `${Math.round(share * 100)}%`
 
-/** A rule the review can act on: switched on and delivering (a candidate only has promotion ahead of it). */
-const active = (rule: CompiledRule) => rule.enabled && delivers(rule)
-
 /** The layer above `layer` on the enforcer ladder, or null at the top. */
 const layerAbove = (layer: (typeof LAYERS)[number]) => LAYERS[LAYERS.indexOf(layer) - 1] ?? null
 
@@ -66,7 +63,7 @@ const holds = (stat: RuleStats) => stat.fired >= HOLDS_MIN_FIRED && stat.fixed /
  * the rules whose existing instances a review measures, as that costs a run over every file.
  */
 export const meetsPromoteThresholds = (rule: CompiledRule, stat: RuleStats): boolean =>
-  active(rule) &&
+  isDelivering(rule) &&
   rule.severity === "warning" &&
   holds(stat) &&
   effectiveFalsePositiveShare(stat.effectiveFalsePositives) <= BLOCKING_MAX_EFP
@@ -129,7 +126,7 @@ export function proposals(input: ProposalInput): Proposal[] {
   const demoted = new Set<string>()
   for (const stat of input.stats) {
     const rule = rules.get(stat.rule)
-    if (rule === undefined || !active(rule)) continue
+    if (rule === undefined || !isDelivering(rule)) continue
     const evidence = {
       fired: stat.fired,
       fixed: stat.fixed,
@@ -225,7 +222,7 @@ export function proposals(input: ProposalInput): Proposal[] {
   }
   for (const [id, count] of corrected) {
     const rule = rules.get(id)
-    if (rule === undefined || !active(rule) || demoted.has(id)) continue
+    if (rule === undefined || !isDelivering(rule) || demoted.has(id)) continue
     const layer = layerOf(rule, registry)
     const above = layerAbove(layer)
     if (above === null) continue

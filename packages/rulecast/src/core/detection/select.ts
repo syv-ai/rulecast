@@ -17,13 +17,21 @@ export function delivers(rule: Pick<CompiledRule, "severity">): boolean {
   return rule.severity !== "candidate"
 }
 
+/**
+ * Whether a configured rule delivers now: switched on and not a candidate. The one owner of that
+ * pair; `delivers` asks it of the severity alone.
+ */
+export function isDelivering(rule: Pick<CompiledRule, "enabled" | "severity">): boolean {
+  return rule.enabled && delivers(rule)
+}
+
 /** `backtest`: a candidate is selected too, as the rule it would be once promoted. */
 export interface SelectOptions {
   backtest?: boolean
 }
 
 const selectable = (rule: CompiledRule, options: SelectOptions) =>
-  rule.enabled && (options.backtest === true || delivers(rule))
+  options.backtest === true ? rule.enabled : isDelivering(rule)
 
 /** Rules whose detector runs on this event (their stages include it), with the files each applies to. */
 export function selectDetectorRules(

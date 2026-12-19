@@ -8,7 +8,7 @@ import { createReferenceResolver } from "../core/delivery/resolve"
 import { detectionFor } from "../core/detection/context"
 import { readSourceFile } from "../core/detection/per-rule"
 import type { DetectorRegistry } from "../core/detection/registry"
-import { delivers, selectDetectorRules } from "../core/detection/select"
+import { delivers, isDelivering, selectDetectorRules } from "../core/detection/select"
 import { errorMessage, UsageError } from "../core/errors"
 import { runExamples } from "../core/examples"
 import { unifiedDiff } from "../core/fix/diff"
@@ -278,7 +278,7 @@ async function fixProject(
   const usable: DetectorRule[] = []
   const fixing = project.rules
     .filter(isDetectorRule)
-    .filter((rule) => rule.enabled && delivers(rule) && rule.fixable && (ruleId === null || rule.id === ruleId))
+    .filter((rule) => isDelivering(rule) && rule.fixable && (ruleId === null || rule.id === ruleId))
   for (const rule of fixing) {
     const examples = await runExamples({ detection, rule, timeoutMs })
     // The good and bad examples, and the fix check on each bad one: a `baseline` example tests the

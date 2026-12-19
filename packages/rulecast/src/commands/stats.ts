@@ -8,7 +8,7 @@ import { MECHANICAL_LAYERS } from "../core/compile/layer"
 import { compile, diagnosticText } from "../core/compile/project"
 import { CONFIG_FILE } from "../core/config/load"
 import type { DetectorRegistry } from "../core/detection/registry"
-import { delivers } from "../core/detection/select"
+import { isDelivering } from "../core/detection/select"
 import { UsageError } from "../core/errors"
 import { checkoutOf, git, repositoryTop } from "../core/git"
 import { CHECKOUT_FILE, cacheHome, projectPath, projectStateDir } from "../core/home"
@@ -723,7 +723,7 @@ export async function statsCommand(
   )
   // Touch rules have no detector and never fire a finding; a candidate never runs where it could.
   const detectorRules = project.rules
-    .filter((rule) => rule.enabled && delivers(rule) && rule.detector !== null)
+    .filter((rule) => isDelivering(rule) && rule.detector !== null)
     .map((rule) => rule.id)
   const neverFired = detectorRules.filter((rule) => !fired.has(rule)).sort()
   const runs = ruleRuns(windowed)
@@ -739,7 +739,7 @@ export async function statsCommand(
     rules,
     review.state.corrections,
     from,
-    new Set(project.rules.filter((rule) => rule.enabled && delivers(rule)).map((rule) => rule.id)),
+    new Set(project.rules.filter(isDelivering).map((rule) => rule.id)),
   )
   const injectedRecords = loaded
     .flatMap((one) => one.injected)

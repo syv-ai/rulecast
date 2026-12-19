@@ -4,7 +4,7 @@ import path from "node:path"
 import { z } from "zod"
 
 import { AGENT_DIR } from "../delivery/persist"
-import { delivers } from "../detection/select"
+import { isDelivering } from "../detection/select"
 import { errorMessage, parseReported } from "../errors"
 import { FINDING_ID_VERSION } from "../finding-id"
 import { git } from "../git"
@@ -236,7 +236,7 @@ export function entryVerdict(options: {
     if (rule === undefined) return options.compiledCleanly ? "gone" : "unchecked"
     if (!options.exists(file)) return "gone"
     // Neither a disabled rule nor a candidate ran: its entries wait for it, as they would for a rule that failed.
-    if (!rule.enabled || !delivers(rule)) return "unchecked"
+    if (!isDelivering(rule)) return "unchecked"
     if (!rule.matches(file) || !rule.stages.includes("verify")) return "gone"
     return ran.get(id)?.has(file) === true ? "checked" : "unchecked"
   }

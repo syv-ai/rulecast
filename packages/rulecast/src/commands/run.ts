@@ -27,7 +27,7 @@ import { WORKTREE } from "../core/content"
 import { combineDeliveries } from "../core/delivery/combine"
 import { createReferenceResolver, resolveRuleContext } from "../core/delivery/resolve"
 import type { DetectorRegistry } from "../core/detection/registry"
-import { delivers } from "../core/detection/select"
+import { delivers, isDelivering } from "../core/detection/select"
 import { UsageError } from "../core/errors"
 import { realPath } from "../core/files"
 import { FINDING_ID_VERSION } from "../core/finding-id"
@@ -412,9 +412,7 @@ export async function checkRun(
   const files = selected.files
   const skipped = skipMetered
     ? project.rules
-        .filter(
-          (rule) => rule.enabled && delivers(rule) && rule.detector !== null && meteredKinds.has(rule.detector.kind),
-        )
+        .filter((rule) => isDelivering(rule) && rule.detector !== null && meteredKinds.has(rule.detector.kind))
         .filter((rule) => ruleId === null || rule.id === ruleId)
         .filter((rule) => rule.stages.includes("verify") && files.some((file) => rule.matches(file)))
         .map((rule) => rule.id)
