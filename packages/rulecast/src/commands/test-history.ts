@@ -67,7 +67,8 @@ export function estimate(commits: readonly HistoryCommit[]): HistoryEstimate {
 
 /**
  * Judge the rule on each commit the way a session judges an edit: against what the commit changed,
- * at the commit's content, and only what it added counts. The same path as `run --from-ref C^ --to-ref C`.
+ * at the commit's content, and only what it added counts. The same path as `run --from-ref C^ --to-ref C`,
+ * with a candidate selected as the rule it would be: the count promoting it would report.
  */
 export async function measureHistory(input: {
   root: string
@@ -96,6 +97,8 @@ export async function measureHistory(input: {
       maxContextChars: null,
       onlyRules: new Set([rule.id]),
       ignoreFileBudgets: true,
+      // A candidate is judged as the rule it would be once promoted.
+      backtest: true,
     })
     const failure = result.delivery.warnings.find((warning) => warning.includes(rule.id))
     if (result.failed && failure !== undefined) throw new Error(failure)

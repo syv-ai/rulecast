@@ -26,6 +26,7 @@ import { WORKTREE } from "../core/content"
 import { combineDeliveries } from "../core/delivery/combine"
 import { createReferenceResolver, resolveRuleContext } from "../core/delivery/resolve"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { delivers } from "../core/detection/select"
 import { FINDING_ID_VERSION } from "../core/finding-id"
 import {
   allFiles,
@@ -332,6 +333,11 @@ function baselineUse(project: CompiledProject, baseline: CommittedBaseline, resu
   }
 }
 
+/** `run` or `fix` naming a candidate: nothing would run, and a loop would read the clean exit as the rule holding. */
+export function candidateUsage(ruleId: string): UsageError {
+  return new UsageError(`${ruleId} is a candidate: it delivers nothing; rulecast test ${ruleId} --history backtests it`)
+}
+
 /** What a verify over the selected files found, before it is printed. */
 export interface RunCheck {
   result: PipelineResult
@@ -362,6 +368,7 @@ export async function checkRun(
   if (named?.enforcedBy) {
     throw new UsageError(`${ruleId} is enforced by ${named.enforcedBy.kind}: rulecast audit proves it`)
   }
+  if (named !== undefined && !delivers(named)) throw candidateUsage(named.id)
   selected ??= await selectFiles(root, io.cwd, run)
   const baselineWarnings: string[] = []
   const committed = committedBaseline ? await committedFor(root, selected, run, baselineWarnings) : null
@@ -373,7 +380,9 @@ export async function checkRun(
   const files = selected.files
   const skipped = skipMetered
     ? project.rules
-        .filter((rule) => rule.enabled && rule.detector !== null && meteredKinds.has(rule.detector.kind))
+        .filter(
+          (rule) => rule.enabled && delivers(rule) && rule.detector !== null && meteredKinds.has(rule.detector.kind),
+        )
         .filter((rule) => ruleId === null || rule.id === ruleId)
         .filter((rule) => rule.stages.includes("verify") && files.some((file) => rule.matches(file)))
         .map((rule) => rule.id)

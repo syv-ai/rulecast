@@ -134,13 +134,16 @@ export async function detectStage(run: Run, input: DetectInput): Promise<Detecte
     !skip.has(rule.detector.kind) &&
     (options.onlyRules?.has(rule.id) ?? true) &&
     (event.kind === "verify" || rule.scope !== "removed")
-  let selections = selectDetectorRules(project.rules, event.kind, files, disabled).filter(({ rule }) => wanted(rule))
+  const select = { backtest: options.backtest }
+  let selections = selectDetectorRules(project.rules, event.kind, files, disabled, select).filter(({ rule }) =>
+    wanted(rule),
+  )
   // `rulecast run --session`: a rule the session disabled that would have run here did not, which
   // makes the run incomplete. It is named under `disabled` below, once; one that would not have
   // run here changes nothing about this run, and is not named.
   const skippedHere = new Set(
     options.reportDisabled === true && disabled.size > 0
-      ? selectDetectorRules(project.rules, event.kind, files, new Set())
+      ? selectDetectorRules(project.rules, event.kind, files, new Set(), select)
           .map(({ rule }) => rule)
           .filter((rule) => disabled.has(rule.id) && wanted(rule))
           .map((rule) => rule.id)
@@ -430,9 +433,9 @@ async function deletionFindings(
   if (input.commit === null || input.deleted?.length === 0) return none
   // The git call only when a rule here could judge a deleted file at all.
   const judging = (files: readonly string[]) =>
-    selectDetectorRules(run.project.rules, input.event.kind, files, input.disabled).filter(({ rule }) =>
-      input.keep(rule),
-    )
+    selectDetectorRules(run.project.rules, input.event.kind, files, input.disabled, {
+      backtest: run.options.backtest,
+    }).filter(({ rule }) => input.keep(rule))
   if (input.deleted !== undefined && judging(input.deleted).length === 0) return none
   if (input.deleted === undefined && !run.project.rules.some((rule) => isDetectorRule(rule) && input.keep(rule))) {
     return none

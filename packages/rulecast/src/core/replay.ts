@@ -75,12 +75,15 @@ export interface ReplayInput {
   timeoutMs: number
 }
 
+/** A replay is a backtest: a candidate is judged as the rule it would be once promoted. */
+const BACKTEST = { backtest: true }
+
 /** Model calls an llm rule would make: one per file per judged event (llm groups its rules into one call). */
 export function meteredCalls(input: Omit<ReplayInput, "detection" | "timeoutMs">): number {
   const metered = (rule: DetectorRule) => input.registry.get(rule.detector.kind)?.metered === true
   let calls = 0
   for (const { stage, files } of judged(input.sessions)) {
-    const selections = selectDetectorRules(input.project.rules, stage, files, new Set()).filter(
+    const selections = selectDetectorRules(input.project.rules, stage, files, new Set(), BACKTEST).filter(
       ({ rule }) => metered(rule) && (input.onlyRules?.has(rule.id) ?? true),
     )
     calls += new Set(selections.flatMap((selection) => selection.files)).size
@@ -154,7 +157,7 @@ export async function replay(input: ReplayInput): Promise<ReplayResult> {
   for (const event of judged(input.sessions)) {
     if (event.stage === "edit") edits++
     else turns++
-    const selections = selectDetectorRules(input.project.rules, event.stage, event.files, new Set()).filter(
+    const selections = selectDetectorRules(input.project.rules, event.stage, event.files, new Set(), BACKTEST).filter(
       ({ rule }) =>
         !input.skipKinds.has(rule.detector.kind) && (input.onlyRules?.has(rule.id) ?? true) && !errors.has(rule.id),
     )

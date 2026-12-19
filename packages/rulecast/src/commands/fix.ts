@@ -8,7 +8,7 @@ import { createReferenceResolver } from "../core/delivery/resolve"
 import { detectionFor } from "../core/detection/context"
 import { readSourceFile } from "../core/detection/per-rule"
 import type { DetectorRegistry } from "../core/detection/registry"
-import { selectDetectorRules } from "../core/detection/select"
+import { delivers, selectDetectorRules } from "../core/detection/select"
 import { errorMessage } from "../core/errors"
 import { runExamples } from "../core/examples"
 import { unifiedDiff } from "../core/fix/diff"
@@ -18,6 +18,7 @@ import { displayPath } from "../core/projects"
 import type { Delivery } from "../core/types"
 import type { CliIo } from "./main"
 import {
+  candidateUsage,
   checkRun,
   compileRun,
   exitCodeForChecks,
@@ -177,10 +178,9 @@ export async function fixCommand(root: string, args: string[], registry: Detecto
     registry,
     io,
   )
-  if (
-    ruleId !== null &&
-    !projects.some(({ project }) => project.rules.some((rule) => rule.id === ruleId && rule.fixable))
-  ) {
+  const named = projects.flatMap(({ project }) => project.rules).filter((rule) => rule.id === ruleId)
+  if (ruleId !== null && named.length > 0 && !named.some(delivers)) throw candidateUsage(ruleId)
+  if (ruleId !== null && !named.some((rule) => rule.fixable && delivers(rule))) {
     const warnings = projects[0]!.project.diagnostics
       .filter((diagnostic) => diagnostic.rule === ruleId && diagnostic.level === "warning")
       .map((diagnostic) => diagnostic.message)
@@ -276,10 +276,10 @@ async function fixProject(
   // A fix is applied to code nobody reviews line by line, so it is proven on the rule's own
   // examples first, every time: `rulecast test` may not have been run since the rule last changed.
   const usable: DetectorRule[] = []
-  const candidates = project.rules
+  const fixing = project.rules
     .filter(isDetectorRule)
-    .filter((rule) => rule.enabled && rule.fixable && (ruleId === null || rule.id === ruleId))
-  for (const rule of candidates) {
+    .filter((rule) => rule.enabled && delivers(rule) && rule.fixable && (ruleId === null || rule.id === ruleId))
+  for (const rule of fixing) {
     const examples = await runExamples({ detection, rule, timeoutMs })
     // The good and bad examples, and the fix check on each bad one: a `baseline` example tests the
     // rule's sense of new against pre-existing, which says nothing about what the fix writes.

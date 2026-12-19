@@ -9,6 +9,7 @@ import { createReferenceResolver } from "../core/delivery/resolve"
 import { detectionFor } from "../core/detection/context"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { runDetection } from "../core/detection/run"
+import { delivers } from "../core/detection/select"
 import { findingIds } from "../core/finding-id"
 import { git, repositoryTop } from "../core/git"
 import { cacheHome, ensureProjectState } from "../core/home"
@@ -96,7 +97,7 @@ async function judge(
   const { root } = project
   const rules = project.rules
     .filter(isDetectorRule)
-    .filter((rule) => rule.enabled && rule.stages.includes("commit-msg"))
+    .filter((rule) => rule.enabled && delivers(rule) && rule.stages.includes("commit-msg"))
   const read = async (name: string) => (name === COMMIT_MESSAGE ? text : null)
   const resolver = createReferenceResolver(root)
   const detection = detectionFor(project, registry, ensureProjectState(cacheHome(io.env), root), resolver)

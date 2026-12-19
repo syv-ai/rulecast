@@ -23,6 +23,8 @@ export interface BaselineInput {
   detection: DetectionContext
   rules: readonly CompiledRule[]
   disabled: ReadonlySet<string>
+  /** Measure candidates too: a backtest classifies them as the rules they would be (PipelineOptions.backtest). */
+  backtest?: boolean
   limits: { editDeadlineMs: number; verifyMs: number; maxFileBytes: number }
 }
 
@@ -104,6 +106,7 @@ async function snapshotRecords(
       files: snapshotted,
       rules: input.rules,
       disabled: input.disabled,
+      backtest: input.backtest,
       read: (file) => readSourceFile(input.root, file),
       event: "edit",
       source: "disk",
@@ -173,6 +176,7 @@ export async function changesFor(
           files: missing,
           rules: input.rules,
           disabled: input.disabled,
+          backtest: input.backtest,
           read: async (file) => texts.get(file) ?? null,
           event: "verify",
           source: "memory",

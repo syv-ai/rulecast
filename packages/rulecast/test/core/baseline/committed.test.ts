@@ -16,6 +16,7 @@ import {
   writeCommittedBaseline,
 } from "../../../src/core/baseline/committed"
 import { FINDING_ID_VERSION } from "../../../src/core/finding-id"
+import type { Severity } from "../../../src/core/types"
 import { VERSION } from "../../../src/core/version"
 import { createProject } from "../../helpers/project"
 
@@ -136,17 +137,28 @@ describe("pruning", () => {
     }
   })
 
-  test("the verdict: a rule that ran on the file checked it; disabled, failed or not-run rules did not", () => {
-    const rule = (id: string, enabled = true, stages = ["verify"]) => ({
+  test("the verdict: a rule that ran on the file checked it; disabled, candidate, failed or not-run rules did not", () => {
+    const rule = (id: string, enabled = true, stages = ["verify"], severity: Severity = "warning") => ({
       id,
       enabled,
+      severity,
       stages,
       matches: (file: string) => file.endsWith(".py"),
     })
     const verdict = entryVerdict({
-      rules: [rule("ran"), rule("off", false), rule("failed"), rule("edit-only", true, ["edit"])],
+      rules: [
+        rule("ran"),
+        rule("off", false),
+        rule("candidate", true, ["verify"], "candidate"),
+        rule("failed"),
+        rule("edit-only", true, ["edit"]),
+      ],
       compiledCleanly: true,
-      ran: new Map([["ran", ["a.py"]]]),
+      // A candidate's entries are not checked even by a run that backtested it.
+      ran: new Map([
+        ["ran", ["a.py"]],
+        ["candidate", ["a.py"]],
+      ]),
       exists: (file) => file !== "deleted.py",
     })
     expect(verdict("ran", "a.py")).toBe("checked")
@@ -154,6 +166,7 @@ describe("pruning", () => {
     expect(verdict("ran", "deleted.py")).toBe("gone")
     expect(verdict("ran", "a.ts")).toBe("gone")
     expect(verdict("off", "a.py")).toBe("unchecked")
+    expect(verdict("candidate", "a.py")).toBe("unchecked")
     expect(verdict("failed", "a.py")).toBe("unchecked")
     expect(verdict("removed", "a.py")).toBe("gone")
     // A rule that no longer verifies will never check its entries again.

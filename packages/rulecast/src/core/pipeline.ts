@@ -13,7 +13,8 @@ import { agentDir, copyIntoProject, writeOverflow } from "./delivery/persist"
 import { createReferenceResolver, type ReferenceResolver } from "./delivery/resolve"
 import { type DetectionContext, detectionFor } from "./detection/context"
 import type { DetectorRegistry } from "./detection/registry"
-import { selectTouchRules } from "./detection/select"
+// `delivers` here is decide's (will the agent be told anything); a rule's is select.ts's.
+import { delivers as ruleDelivers, type SelectOptions, selectTouchRules } from "./detection/select"
 import { headCommit } from "./git"
 import { guardWrite } from "./guard"
 import { type Detected, detectStage } from "./pipeline-detect"
@@ -78,6 +79,11 @@ export interface PipelineOptions {
   ignoreFileBudgets?: boolean
   /** Run only these rules (rulecast run RULE_ID); touch rules are unaffected. */
   onlyRules?: ReadonlySet<string>
+  /**
+   * Select candidates too, as the rules they would be once promoted, in every selection this run
+   * makes (detection/select.ts `delivers`): `rulecast test --history` alone sets it.
+   */
+  backtest?: boolean
   /** verify from an agent's stop: decide block / allow / capReached. Needs a session. */
   stopGate?: boolean
   /**
@@ -665,12 +671,12 @@ function onlyBy(work: WorkState, file: string, agents: ReadonlySet<string>): boo
 
 /**
  * The project's convention docs, root-relative: the `conventions` file or folder, then each file
- * its enabled rules cite, in rule order, each once. A rule repo's docs live in the cache, not the
- * project, and are left out; so is a file that is not there.
+ * its enabled rules that deliver cite, in rule order, each once. A rule repo's docs live in the
+ * cache, not the project, and are left out; so is a file that is not there.
  */
 function conventionDocs(project: CompiledProject, root: string): string[] {
   const cited = project.rules
-    .filter((rule) => rule.enabled)
+    .filter((rule) => rule.enabled && ruleDelivers(rule))
     .flatMap((rule) => [...rule.context, ...[...rule.contextByRule.values()].flat()])
     .map((spec) => spec.path)
     .filter((file) => !path.isAbsolute(file))
@@ -719,6 +725,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
     }
   }
   const disabled = new Set(view.work.disabled.keys())
+  const select: SelectOptions = { backtest: options.backtest }
   const resolver = createReferenceResolver(root)
   // Assembled once: every detector run in this pipeline shares it (detection/context.ts).
   const detection = detectionFor(project, options.registry, run.stateDir, resolver)
@@ -739,7 +746,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
 
   let touches: CompiledRule[] = []
   if (event.kind === "touch" || event.kind === "edit") {
-    touches = selectTouchRules(project.rules, event.files, view.context.touched, disabled)
+    touches = selectTouchRules(project.rules, event.files, view.context.touched, disabled, select)
     if (session) {
       // Every file counts, not only files rules match: the agent's harness picks re-attached files from all of them.
       await appendWork(
@@ -751,7 +758,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
   if (event.kind === "reset" && session) {
     // view.context is empty: the reset record was appended above. Newest first, as the harness re-attaches them.
     const recent = (view.work.accessed.get(session.agent) ?? []).slice(-restoredFiles).reverse()
-    touches = selectTouchRules(project.rules, recent, view.context.touched, disabled)
+    touches = selectTouchRules(project.rules, recent, view.context.touched, disabled, select)
   }
 
   const baselineInput: BaselineInput = {
@@ -759,6 +766,7 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
     detection,
     rules: project.rules,
     disabled,
+    backtest: options.backtest,
     limits: {
       editDeadlineMs: run.config.timeouts.editDeadlineMs,
       verifyMs: run.config.timeouts.verifyMs,

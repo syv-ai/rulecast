@@ -13,6 +13,8 @@ export interface ContainerInput {
   files: readonly string[]
   rules: readonly CompiledRule[]
   disabled: ReadonlySet<string>
+  /** Measure candidates too (BaselineInput.backtest). */
+  backtest?: boolean
   read(file: string): Promise<string | null>
   /** Which stage's rules to measure: `edit` on the touch path, `verify` when a verify fills gaps. */
   event: DetectorEvent
@@ -55,7 +57,9 @@ export async function recordContainers(input: ContainerInput): Promise<BaselineR
   if (!input.rules.some((rule) => MEASURED(rule.scope))) return []
 
   const guards = (kind: string) => input.detection.registry.get(kind)?.guards === true
-  let selections = selectDetectorRules(input.rules, input.event, input.files, input.disabled).filter(
+  let selections = selectDetectorRules(input.rules, input.event, input.files, input.disabled, {
+    backtest: input.backtest,
+  }).filter(
     (selection) =>
       MEASURED(selection.rule.scope) &&
       input.detection.registry.get(selection.rule.detector.kind)?.metered !== true &&
