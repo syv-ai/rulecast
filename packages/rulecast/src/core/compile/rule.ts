@@ -90,8 +90,7 @@ export interface CompiledRule {
  * impossible, so there is nothing to run.
  */
 export type EnforcedBy =
-  | { kind: "external"; run: string[]; proof: CompiledDetector }
-  | { kind: "structure"; note: string }
+  { kind: "external"; run: string[]; proof: CompiledDetector } | { kind: "structure"; note: string }
 
 export interface Provenance {
   /** The correction the rule came from, as one sentence about the code. */
