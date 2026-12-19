@@ -8,7 +8,7 @@ Relative links in this file resolve against this file's own URL.
 exclude: ^vendor/
 repos:
   - repo: https://github.com/syv-ai/rulecast
-    rev: v0.21.0
+    rev: v0.22.0
     rules:
       - id: loop-safety/no-skipped-tests-python
         context: ["@AGENTS.md#tests"]
