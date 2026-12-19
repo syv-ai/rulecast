@@ -8,7 +8,7 @@ import { runDetection } from "./detection/run"
 import { selectDetectorRules } from "./detection/select"
 import type { TranscriptEdit, TranscriptSession } from "./replay-types"
 import { renderTemplate } from "./template"
-import type { DetectorEvent } from "./types"
+import type { DetectorEvent, Severity } from "./types"
 
 /**
  * `rulecast replay`: what the project's rules would have done in sessions that already happened,
@@ -36,7 +36,7 @@ export interface ReplayFinding {
 
 export interface ReplayRuleStats {
   rule: string
-  severity: "error" | "warning"
+  severity: Severity
   /** Edits the rule was run on, and those it found something new in. */
   edits: number
   editsFired: number

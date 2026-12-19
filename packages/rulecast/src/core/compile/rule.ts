@@ -217,6 +217,22 @@ export function requiresNewer(raw: unknown): string | null {
 export const FIX_WITHOUT_EXAMPLE =
   "fix ignored: a rule with fix needs at least one bad example for rulecast test to apply it to"
 
+/**
+ * Why a `severity: candidate` rule cannot be one, or null. A candidate keeps its stages, detector and
+ * examples, so promoting it is one word; it delivers nothing (dark launch), so whatever acts on a
+ * delivery contradicts it, and only a detector can be backtested.
+ */
+function candidateProblem(data: RuleEntry, context: RuleContext): string | null {
+  if (data.severity !== "candidate") return null
+  if (!data.detect) return "a candidate needs a detector to backtest"
+  const id = data.alias ?? data.id
+  if (data.escalate === true || context.config.unattended.escalate.includes(id)) {
+    return "a candidate delivers nothing to escalate"
+  }
+  if (data.refuse_write !== undefined && data.refuse_write !== false) return "a candidate delivers nothing to refuse"
+  return null
+}
+
 /** A ready rule with what `validate` should warn about it, or the diagnostic message that disables it. */
 export async function compileRule(
   input: RuleInput,
@@ -225,6 +241,9 @@ export async function compileRule(
   const { data } = input
   const tooNew = requiresNewer(data)
   if (tooNew !== null) return tooNew
+
+  const candidate = candidateProblem(data, context)
+  if (candidate !== null) return candidate
 
   const warnings: string[] = []
   let enforcedBy: EnforcedBy | null = null

@@ -3,7 +3,7 @@ import { z } from "zod"
 
 import { parseReported } from "../errors"
 import { referenceInputSchema } from "../references"
-import { LLM_PROVIDERS } from "../types"
+import { LLM_PROVIDERS, SEVERITIES } from "../types"
 
 export const STAGES = ["touch", "edit", "verify", "commit-msg"] as const
 export type Stage = (typeof STAGES)[number]
@@ -117,7 +117,7 @@ const ruleKeys = {
   exclude_types: z.array(z.string()).optional(),
   stages: stagesSchema.optional(),
   minimum_rulecast_version: versionSchema.optional(),
-  severity: z.enum(["error", "warning"]).optional(),
+  severity: z.enum(SEVERITIES).optional(),
   /** true: `error` in unattended mode, as if `unattended.escalate` named the rule. A catalog default an override can turn off. */
   escalate: z.boolean().optional(),
   /**

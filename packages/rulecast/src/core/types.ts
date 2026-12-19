@@ -20,7 +20,13 @@ export type EventKind =
   | "shell-after"
   | "agent-start"
 export type DetectorEvent = "edit" | "verify"
-export type Severity = "error" | "warning"
+/**
+ * A rule's status ladder (progressive delivery: dark launch, canary, GA). `candidate` delivers
+ * nothing and is only backtested (`rulecast test --history`); `warning` delivers; `error` blocks.
+ * Whether a rule delivers is asked of `delivers` (detection/select.ts), never of this value.
+ */
+export const SEVERITIES = ["candidate", "warning", "error"] as const
+export type Severity = (typeof SEVERITIES)[number]
 export type ReferenceMode = "inject" | "read"
 
 /**
