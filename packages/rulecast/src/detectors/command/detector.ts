@@ -10,7 +10,7 @@ import { errorMessage } from "../../core/errors"
 import type { CheckResult, Detector, DetectorResult, DetectorRuleInput, Match } from "../../core/types"
 import { onPath } from "../../core/which"
 import { isToolError, streamText, toolFailure } from "./exit"
-import { type CommandConfig, commandSchema } from "./schema"
+import { type CommandConfig, commandSchema, EXIT_OUTPUT } from "./schema"
 
 const FILES = "{{files}}"
 
@@ -41,6 +41,27 @@ function capturesOf(finding: ToolFinding, names: string[], where: string): Recor
     captures[name] = value
   }
   return captures
+}
+
+/**
+ * `output: exit`: a failed run is one whole-file finding at line 1 in each file it was given, its
+ * text what the tool said. A tool that judges a run, not a line, says nothing finer.
+ */
+function exitFindings(failure: string | null, files: readonly string[]): ToolFinding[] {
+  if (failure === null) return []
+  return files.map((file) => ({
+    file,
+    line: 1,
+    endLine: 1,
+    column: 1,
+    endColumn: null,
+    message: failure,
+    ruleId: "",
+    severity: "error",
+    text: failure,
+    properties: {},
+    wholeFile: true,
+  }))
 }
 
 /** A tool's finding as a match; `{{text}}` is the source at its range unless the tool gave its own. */
@@ -166,7 +187,10 @@ export const commandDetector: Detector<CommandConfig> = {
             notFound: `command not found: ${command}`,
           })
           if (isToolError(ran.exitCode, config)) throw new Error(toolFailure(command!, ran))
-          const findings = readOutput(config.output, streamText(ran, config.stream), dir, input.cwd)
+          const findings =
+            config.output === EXIT_OUTPUT
+              ? exitFindings(ran.exitCode === 0 ? null : toolFailure(command!, ran), files)
+              : readOutput(config.output, streamText(ran, config.stream), dir, input.cwd)
           await distribute(findings, rules, input.read, result)
         } catch (error) {
           if (pastDeadline(error, input)) throw error

@@ -34,11 +34,18 @@ const insideProject = (dir: string) => {
   return !path.posix.isAbsolute(normal) && !path.win32.isAbsolute(dir) && normal !== ".." && !normal.startsWith("../")
 }
 
+/**
+ * `exit`: the exit status is the answer, as in a shell test. A non-zero exit is one whole-file
+ * finding in each file the tool was given; nothing is read from its output. Local to `command`:
+ * the shared output reader only turns text into findings.
+ */
+export const EXIT_OUTPUT = "exit"
+
 export const commandSchema = z
   .object({
     /** argv. The element exactly "{{files}}" is replaced by the rule's files; otherwise they are appended. */
     run: z.array(z.string().min(1)).min(1),
-    output: outputSchema.default("json"),
+    output: z.union([outputSchema, z.literal(EXIT_OUTPUT)]).default("json"),
     stream: streamSchema.optional(),
     rules: ruleIdsSchema.optional(),
     exit_codes: exitCodesSchema.optional(),
@@ -60,5 +67,25 @@ export const commandSchema = z
     captures: capturesSchema,
   })
   .strict()
+  .superRefine((config, ctx) => {
+    if (config.output !== EXIT_OUTPUT) return
+    // An exit status has no stream to read, no rule ids to filter on and no fields to capture.
+    for (const key of ["stream", "rules"] as const) {
+      if (config[key] !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: `${key} reads the tool's output; output: exit reads none`,
+        })
+      }
+    }
+    if (config.captures.length > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["captures"],
+        message: "captures read the tool's output; output: exit reads none",
+      })
+    }
+  })
 
 export type CommandConfig = z.infer<typeof commandSchema>
