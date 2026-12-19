@@ -189,7 +189,7 @@ async function reviewProject(
     io,
   )
   const raised = proposals({ p, project, registry, stats, audit, corrections: fresh.corrections, existing })
-  // The developer's declines hide a proposal, blocked or not; they do not fix its problem, so
+  // The developer's declines hide a proposal, blocked or not (D51); they do not fix its problem, so
   // a repair's effect is judged by what the evidence still raises (D50, D53).
   const undeclined = <T extends Proposal>(list: readonly T[]) => list.filter(({ id }) => !state.declined.has(id))
   const stillRaised = new Set(raised.proposed.map(({ id }) => id))
@@ -247,17 +247,16 @@ async function review(
 }
 
 /**
- * The project whose current proposals include `id`. A blocked one, or an id no current proposal has,
- * is a usage error: the developer decides only what is proposed.
+ * The project whose current proposals, blocked ones included, have `id`. An id none has is a usage
+ * error: the developer decides only what this review shows.
  */
-function proposalById(projects: readonly ProjectReview[], id: string): { project: ProjectReview; proposal: Proposal } {
+function proposalById(
+  projects: readonly ProjectReview[],
+  id: string,
+): { project: ProjectReview; proposal: Proposal | BlockedProposal } {
   for (const project of projects) {
-    const proposal = project.report.proposals.find((candidate) => candidate.id === id)
+    const proposal = [...project.report.proposals, ...project.report.blocked].find((candidate) => candidate.id === id)
     if (proposal !== undefined) return { project, proposal }
-    const blocked = project.report.blocked.find((candidate) => candidate.id === id)
-    if (blocked !== undefined) {
-      throw new UsageError(`${id} is blocked: ${blocked.blockedBy} (it is proposed once nothing blocks it)`)
-    }
   }
   throw new UsageError(`no proposal "${id}" in this review (rulecast review lists them; pass the same --from)`)
 }
@@ -423,6 +422,10 @@ export async function reviewCommand(
   const { document, projects } = await review(root, values.from ?? [], registry, io)
   if (action === "adopt") {
     const { project, proposal } = proposalById(projects, values.adopt!)
+    // A blocked promotion can be declined, never adopted: what blocks it must change first (D51).
+    if ("blockedBy" in proposal) {
+      throw new UsageError(`${proposal.id} is blocked: ${proposal.blockedBy} (it is proposed once nothing blocks it)`)
+    }
     const at = new Date()
     const metric = proposal.expected?.metric ?? null
     const adopted: AdoptedEvent = {

@@ -381,6 +381,11 @@ describe("rulecast review", () => {
       stderr: expect.stringContaining(`${promote!.id} is blocked: 1 existing instance`),
     })
     expect(await reviewLog(root)).toEqual([])
+
+    // Declining it is the developer's call even while blocked, and it stays gone (D51).
+    expect((await review(root, "--decline", promote!.id)).code).toBe(0)
+    expect((await reviewLog(root)).map((event) => [event.ev, event.proposal])).toEqual([["declined", promote!.id]])
+    expect((await report(root)).projects[0]).toMatchObject({ proposals: [], blocked: [] })
   })
 
   test("the review log is untracked, not ignored, so the developer commits it", async () => {

@@ -22,7 +22,7 @@ rulecast review --format json [--from <dir>…] > <tmp>/report.json
 
 Leave the file as it is until step 5: `--done` marks exactly what it shows as reviewed.
 
-Tell the developer in one line: per project (`projects[].root`), the records, agent turns and corrections not yet reviewed (`evidence`) and the number of proposals; and how many transcripts have lines not yet reviewed (`transcripts`). If an `adopted[]` entry has `held: false`, say so: an earlier change did not have the effect it was adopted for. If a project lists `blocked[]` promotions, name each one's `rule` and `blockedBy` (for example "3 existing instances"), for information only: they are not proposals, so never ask about one, and never pass its id to `--adopt` or `--decline`.
+Tell the developer in one line: per project (`projects[].root`), the records, agent turns and corrections not yet reviewed (`evidence`) and the number of proposals; and how many transcripts have lines not yet reviewed (`transcripts`). If an `adopted[]` entry has `held: false`, say so: an earlier change did not have the effect it was adopted for. If a project lists `blocked[]` promotions, name each one's `rule` and `blockedBy` (for example "3 existing instances"), for information only: they are not proposals, so never ask about one or pass its id to `--adopt`. If the developer wants one gone for good, `--decline` its id.
 
 ## 2. Mine corrections from the transcripts
 
