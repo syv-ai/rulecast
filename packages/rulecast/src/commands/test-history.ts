@@ -7,6 +7,7 @@ import type { DetectorRegistry } from "../core/detection/registry"
 import { isNotFound } from "../core/errors"
 import { type HistoryCommit, recentCommits } from "../core/history"
 import { runPipeline } from "../core/pipeline"
+import { roundRate } from "../core/stats/derive"
 
 /** Under this many commits a rate says nothing about how often the rule is broken. */
 const SMALL_HISTORY = 10
@@ -33,7 +34,7 @@ export interface HistoryReport {
   commits: number
   /** Of those, the commits the rule found something new in. */
   commitsFired: number
-  /** `commitsFired / commits`; null when there was no commit to judge. */
+  /** `commitsFired / commits`, `roundRate`d (D52); null when there was no commit to judge. `exceeded` compares the exact share. */
   rate: number | null
   maxRate: number | null
   /** Over `--max-rate`. Never on a small sample, where the rate is not applied. */
@@ -114,14 +115,14 @@ export async function measureHistory(input: {
       })
     }
   }
-  const rate = commits.length === 0 ? null : commitsFired / commits.length
+  const share = commits.length === 0 ? null : commitsFired / commits.length
   const smallSample = commits.length < SMALL_HISTORY
   return {
     commits: commits.length,
     commitsFired,
-    rate,
+    rate: share === null ? null : roundRate(share),
     maxRate,
-    exceeded: maxRate !== null && !smallSample && rate !== null && rate > maxRate,
+    exceeded: maxRate !== null && !smallSample && share !== null && share > maxRate,
     smallSample,
     findings,
   }

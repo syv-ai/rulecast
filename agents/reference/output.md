@@ -300,7 +300,7 @@ A detector that fails on an example is not a `2`: that example fails, with the d
   "matchingFiles": 120,
   "violatingFiles": 70,
   "violations": 212,
-  "rate": 0.5833333333333334,
+  "rate": 0.5833,
   "maxRate": 0.5,
   "exceeded": true,
   "smallSample": false,
@@ -313,7 +313,7 @@ A detector that fails on an example is not a `2`: that example fails, with the d
 | `paths` | The `--against` paths, as given. |
 | `matchingFiles` | Files under the paths that the rule's own `files` and `exclude` match: the denominator. |
 | `violatingFiles`, `violations` | Matching files with at least one finding, and the findings in them. |
-| `rate` | `violatingFiles / matchingFiles`; `null` when no file matches. |
+| `rate` | `violatingFiles / matchingFiles`, to four decimals; `null` when no file matches. `exceeded` compares the exact share. |
 | `maxRate` | The `--max-rate` given, or `null`. |
 | `exceeded` | `rate` is over `maxRate`, and `smallSample` is `false`. This is what fails the rule. |
 | `smallSample` | Under 25 matching files. `--max-rate` is not applied: a share of a handful of files says nothing about the rule. |
@@ -342,7 +342,7 @@ A detector that fails on an example is not a `2`: that example fails, with the d
 |---|---|
 | `commits` | Commits judged. |
 | `commitsFired` | Of those, the commits the rule found something new in. |
-| `rate` | `commitsFired / commits`; `null` when there was no commit to judge. |
+| `rate` | `commitsFired / commits`, to four decimals; `null` when there was no commit to judge. `exceeded` compares the exact share. |
 | `maxRate`, `exceeded` | As under `against`. Not applied when `smallSample` is `true`. |
 | `smallSample` | Under 10 commits. |
 | `findings` | Every new finding, newest commit first, with the commit's subject and the rule's message. `label` is the developer's mark, when the label file has one. |

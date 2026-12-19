@@ -17,6 +17,7 @@ import { type ExampleOutcome, type ExampleResult, runExamples, skippedResult } f
 import { allFiles } from "../core/git"
 import { cacheHome, ensureProjectState } from "../core/home"
 import { fetchingRepos } from "../core/repos/provider"
+import { roundRate } from "../core/stats/derive"
 import type { CliIo } from "./main"
 import { hasProject, toProjectPath } from "./project"
 import {
@@ -283,7 +284,7 @@ interface AgainstReport {
   matchingFiles: number
   violatingFiles: number
   violations: number
-  /** `violatingFiles / matchingFiles`; null when no file matches. */
+  /** `violatingFiles / matchingFiles`, `roundRate`d (D52); null when no file matches. `exceeded` compares the exact share. */
   rate: number | null
   maxRate: number | null
   /** Over `--max-rate`. Never on a small sample, where the rate is not applied. */
@@ -320,7 +321,7 @@ async function measureAgainst(
     for (const { match } of output.findings) byFile.set(match.file, (byFile.get(match.file) ?? 0) + 1)
     violations = output.findings.length
   }
-  const rate = files.length === 0 ? null : byFile.size / files.length
+  const share = files.length === 0 ? null : byFile.size / files.length
   // A rate over a handful of files is noise, and failing a rule on it would fail rules at random
   // in a small repository; the terminal note already refuses to read anything into it.
   const smallSample = files.length < SMALL_SAMPLE
@@ -329,9 +330,9 @@ async function measureAgainst(
     matchingFiles: files.length,
     violatingFiles: byFile.size,
     violations,
-    rate,
+    rate: share === null ? null : roundRate(share),
     maxRate,
-    exceeded: maxRate !== null && !smallSample && rate !== null && rate > maxRate,
+    exceeded: maxRate !== null && !smallSample && share !== null && share > maxRate,
     smallSample,
     files: [...byFile].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([file, count]) => ({ file, count })),
   }
@@ -340,8 +341,10 @@ async function measureAgainst(
 /**
  * A rate to two decimals, or as many more as it takes to show which side of `--max-rate` it is on:
  * 126 of 250 is 0.504, over 0.5, and printed as "0.50" it read as equal to the limit it broke.
+ * From the exact share, not the rounded `rate`, as the verdict is.
  */
-function rateText(rate: number, maxRate: number): string {
+function rateText(against: AgainstReport, maxRate: number): string {
+  const rate = against.violatingFiles / against.matchingFiles
   for (let digits = 2; digits <= 6; digits++) {
     const shown = rate.toFixed(digits)
     if (Math.sign(Number(shown) - maxRate) === Math.sign(rate - maxRate)) return shown
@@ -354,7 +357,7 @@ function rateLine(against: AgainstReport): string {
   if (against.smallSample) {
     return `  --max-rate not applied: only ${plural(against.matchingFiles, "matching file")}`
   }
-  const rate = rateText(against.rate ?? 0, against.maxRate ?? 0)
+  const rate = rateText(against, against.maxRate ?? 0)
   return `  rate ${rate}: ${against.exceeded ? "over" : "within"} --max-rate ${against.maxRate}`
 }
 
@@ -403,7 +406,7 @@ function againstAllText(reports: readonly RuleReport[], maxRate: number | null):
           ? ""
           : against.smallSample
             ? "not applied (too few files)"
-            : `${rateText(against.rate ?? 0, maxRate)}${against.exceeded ? " over" : ""}`,
+            : `${rateText(against, maxRate)}${against.exceeded ? " over" : ""}`,
       )
     }
     rows.push(row)
