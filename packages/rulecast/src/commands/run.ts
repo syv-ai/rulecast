@@ -29,6 +29,7 @@ import { createReferenceResolver, resolveRuleContext } from "../core/delivery/re
 import type { DetectorRegistry } from "../core/detection/registry"
 import { delivers } from "../core/detection/select"
 import { UsageError } from "../core/errors"
+import { realPath } from "../core/files"
 import { FINDING_ID_VERSION } from "../core/finding-id"
 import {
   allFiles,
@@ -177,14 +178,17 @@ export interface SelectedFiles {
 
 /**
  * Spec §12, `run` file selection, less the `--records` directory: a run must not check the
- * evidence it writes as source (relative paths resolve against `cwd`, as `--records` does).
+ * evidence it writes as source (relative paths resolve against `cwd`, as `--records` does). Both
+ * sides are compared by real path (the root's, once), so another name for the directory does not slip through. Files
+ * named with `--files` are checked as named: naming one is deliberate.
  */
 export async function selectFiles(root: string, cwd: string, run: RunArgs): Promise<SelectedFiles> {
   const selected = await chooseFiles(root, cwd, run)
-  if (run.records === null) return selected
-  const records = path.resolve(cwd, run.records)
+  if (run.records === null || run.files !== null) return selected
+  const records = realPath(path.resolve(cwd, run.records))
+  const realRoot = realPath(root)
   const outside = (file: string) => {
-    const relative = path.relative(records, path.resolve(root, file))
+    const relative = path.relative(records, path.resolve(realRoot, file))
     return relative.startsWith("..") || path.isAbsolute(relative)
   }
   return { ...selected, files: selected.files.filter(outside) }

@@ -1,5 +1,5 @@
 import { readdirSync } from "node:fs"
-import { mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
@@ -80,6 +80,32 @@ describe("rulecast run --records", () => {
     expect(checked).toHaveLength(2)
     expect(checked[1]).toEqual(checked[0])
     expect(checked[0]).toContain("a.py")
+  })
+
+  test("named by another path to the same directory, it is still not checked as source", async () => {
+    const anyFile = { ...NO_TODO, files: "." }
+    const root = await createRepo({ ".rulecast-config.yaml": localConfig([anyFile]), "a.py": "x = 1\n" })
+    const alias = path.join(await outDir(), "alias")
+    await symlink(root, alias, "dir")
+    for (let index = 0; index < 2; index++) {
+      expect((await run(root, "--all-files", "--records", path.join(alias, "ci-out"))).code).toBe(0)
+    }
+    const checked = (await records(path.join(root, "ci-out"))).map(({ files }) => files)
+    expect(checked[1]).toEqual(checked[0])
+  })
+
+  test("a file named with --files is checked, even in the records directory, in a git work tree or not", async () => {
+    const anyFile = { ...NO_TODO, files: "." }
+    const files = { ".rulecast-config.yaml": localConfig([anyFile]), "ci-out/note.py": "# TODO\n" }
+    const plain = await outDir()
+    for (const [name, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(plain, name)), { recursive: true })
+      await writeFile(path.join(plain, name), text)
+    }
+    for (const root of [await createRepo(files), plain]) {
+      const result = await run(root, "--files", "ci-out/note.py", "--records", "ci-out", "--format", "json")
+      expect(JSON.parse(result.stdout).findings.map(({ file }: { file: string }) => file)).toEqual(["ci-out/note.py"])
+    }
   })
 
   test("on a detached HEAD the session is the commit", async () => {
