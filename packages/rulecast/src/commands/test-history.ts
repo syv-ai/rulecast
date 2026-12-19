@@ -1,6 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
-
 import type { CompiledProject } from "../core/compile/project"
 import type { DetectorRule } from "../core/compile/rule"
 import type { DetectorRegistry } from "../core/detection/registry"
@@ -8,6 +7,7 @@ import { isNotFound } from "../core/errors"
 import { type HistoryCommit, recentCommits } from "../core/history"
 import { runPipeline } from "../core/pipeline"
 import { roundRate } from "../core/stats/derive"
+import { plural, rateAgainst } from "../core/text"
 
 /** Under this many commits a rate says nothing about how often the rule is broken. */
 const SMALL_HISTORY = 10
@@ -191,8 +191,6 @@ export async function applyLabels(
   }
 }
 
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
-
 /** Characters of a finding's message shown per line; the label file has it whole. */
 const MESSAGE_PREVIEW = 100
 
@@ -212,7 +210,7 @@ export function historyText(rule: DetectorRule, history: HistoryReport): string 
   if (history.smallSample) {
     out.push(`  Only ${plural(history.commits, "commit")}: too few for the rate to say how often the rule is broken.`)
   } else if (history.maxRate !== null) {
-    const rate = (history.rate ?? 0).toFixed(2)
+    const rate = rateAgainst(history.commitsFired / history.commits, history.maxRate)
     out.push(`  rate ${rate}: ${history.exceeded ? "over" : "within"} --max-rate ${history.maxRate}`)
   }
   if (history.commitsFired * 2 > history.commits && !history.smallSample) {

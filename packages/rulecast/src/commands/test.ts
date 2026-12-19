@@ -1,6 +1,5 @@
 import path from "node:path"
 import { parseArgs } from "node:util"
-
 import { TEST_SCHEMA_VERSION } from "../adapters/cli/contract"
 import { type Layer, layerOf } from "../core/compile/layer"
 import { compile, diagnosticText } from "../core/compile/project"
@@ -18,6 +17,7 @@ import { allFiles } from "../core/git"
 import { cacheHome, ensureProjectState } from "../core/home"
 import { fetchingRepos } from "../core/repos/provider"
 import { roundRate } from "../core/stats/derive"
+import { plural, rateAgainst } from "../core/text"
 import type { CliIo } from "./main"
 import { hasProject, toProjectPath } from "./project"
 import {
@@ -163,8 +163,6 @@ function againstNote(violations: number, violatingFiles: number, matchingFiles: 
   }
   return []
 }
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 const touchRule = (id: string) => `${id} is a touch rule: it delivers context and has nothing to test\n`
 
@@ -338,19 +336,9 @@ async function measureAgainst(
   }
 }
 
-/**
- * A rate to two decimals, or as many more as it takes to show which side of `--max-rate` it is on:
- * 126 of 250 is 0.504, over 0.5, and printed as "0.50" it read as equal to the limit it broke.
- * From the exact share, not the rounded `rate`, as the verdict is.
- */
-function rateText(against: AgainstReport, maxRate: number): string {
-  const rate = against.violatingFiles / against.matchingFiles
-  for (let digits = 2; digits <= 6; digits++) {
-    const shown = rate.toFixed(digits)
-    if (Math.sign(Number(shown) - maxRate) === Math.sign(rate - maxRate)) return shown
-  }
-  return String(rate)
-}
+/** The rate beside `--max-rate`, from the exact share, not the rounded `rate`, as the verdict is. */
+const rateText = (against: AgainstReport, maxRate: number): string =>
+  rateAgainst(against.violatingFiles / against.matchingFiles, maxRate)
 
 /** The `--max-rate` verdict, for the terminal. */
 function rateLine(against: AgainstReport): string {
