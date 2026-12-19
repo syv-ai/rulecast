@@ -10,7 +10,7 @@ The developer asked for a review. Directories they named: $ARGUMENTS
 
 A review turns evidence into decisions, and the developer makes every one. `rulecast review` computes the deterministic proposals. You add what it cannot see: the corrections in the agent transcripts. Nothing changes a config or a doc until the developer approves that change. If the developer is not here to answer, stop and say so.
 
-Commands below say `rulecast`. If `rulecast` is not on the PATH, use `npx @syv-ai/rulecast`. Each directory the developer named is a `--from <dir>`: records `rulecast run --records` wrote in CI or a cloud run, or a copy of another machine's cache. Pass the same `--from` to every `rulecast review`, `--adopt` and `--decline` below, because a proposal id is found only among the proposals that evidence gives.
+Commands below say `rulecast`. If `rulecast` is not on the PATH, use `npx @syv-ai/rulecast`. Each directory the developer named is a `--from <dir>`: records `rulecast run --records` wrote in CI or a cloud run (a CI artifact download as it lands: subdirectories are read too), or a copy of another machine's cache. Pass the same `--from` to every `rulecast review`, `--adopt` and `--decline` below, because a proposal id is found only among the proposals that evidence gives.
 
 ## 1. Get the report
 

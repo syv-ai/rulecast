@@ -147,12 +147,12 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npx rulecast audit --ci
-      - run: npx rulecast run --from-ref origin/${{ github.base_ref }} --format sarif --records rulecast-records --records-session "$GITHUB_HEAD_REF" > rulecast.sarif
+      - run: npx rulecast run --from-ref origin/${{ github.base_ref }} --format sarif --records rulecast-records --records-session "run:$GITHUB_HEAD_REF" > rulecast.sarif
       - uses: github/codeql-action/upload-sarif@v4
         if: always() # rulecast exits 1 on findings and 3 when a rule could not run, which is when the upload matters
         with:
           sarif_file: rulecast.sarif
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: rulecast-records-${{ github.run_id }}-${{ github.run_attempt }}
@@ -185,23 +185,24 @@ A new git worktree on the same machine needs only step 2: rule repos are cached 
 
 `rulecast run --records <dir>` writes the run's findings to `<dir>`, so `/rulecast:review` can count them with your agents' ([The harness loop](harness-loop.md)). Each run writes one new file, `findings-<hash>.jsonl`, named after its content. Files from different jobs never clash, and the same file collected twice counts once.
 
-Runs of one session are compared in order: a finding that a later run no longer reports was fixed. A CI job checks out a single commit, so pass the PR's branch as the session:
+Runs of one session are compared in order: a finding that a later run no longer reports was fixed. A CI job checks out a single commit, so pass the PR's branch as the session, as `run:<branch>`:
 
 | CI | `--records-session` |
 |---|---|
-| GitHub Actions | `"$GITHUB_HEAD_REF"` |
-| GitLab CI | `"$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"` |
-| CircleCI | `"$CIRCLE_BRANCH"` |
-| Buildkite | `"$BUILDKITE_BRANCH"` |
+| GitHub Actions | `"run:$GITHUB_HEAD_REF"` |
+| GitLab CI | `"run:$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"` |
+| CircleCI | `"run:$CIRCLE_BRANCH"` |
+| Buildkite | `"run:$BUILDKITE_BRANCH"` |
 
-Without it, the session is `run:<branch>` when the checkout is on a branch, else `run:<commit>`.
+Without it, the session is `run:<branch>` when the checkout is on a branch, else `run:<commit>`. So CI and a local `rulecast run --records` on the same branch share a session, and a finding CI reported that you fixed locally reads as fixed.
 
-Keep `<dir>` as an artifact, as the [GitHub Actions](#github-actions) example does. A cloud agent can write it to any volume you can copy from. To review, put the files from the runs you want in one directory and pass it with `--from`:
+The variable is empty in a build that is not for a pull request, such as a GitHub Actions push build or a GitLab branch pipeline. There, leave the flag out: on a checkout that is on a branch, the default `run:<branch>` applies. Passing `"run:"` would put every such build in one session.
+
+Keep `<dir>` as an artifact, as the [GitHub Actions](#github-actions) example does. A cloud agent can write it to any volume you can copy from. To review, download the runs you want into one directory and pass it with `--from`:
 
 ```sh
-gh run download <run-id> --pattern 'rulecast-records-*' --dir downloads
-mkdir -p ci-records && cp downloads/*/findings-*.jsonl ci-records/
+gh run download <run-id> --pattern 'rulecast-records-*' --dir ci-records
 rulecast review --from ci-records
 ```
 
-`--from` reads only the files directly in the directory, and a directory that does not exist is an error, so an artifact you forgot to download does not look like a run with no findings.
+`--from` reads the records in the directory and in every directory below it, so the one folder per artifact a download makes needs no copying. The same file in two folders counts once. A directory that does not exist is an error, so an artifact you forgot to download does not look like a run with no findings.

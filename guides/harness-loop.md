@@ -31,8 +31,8 @@ The cycle is Plan-Do-Check-Act (PDCA):
 
 `rulecast review` computes these proposals from the numbers. No model is involved, so the same evidence always gives the same proposals.
 
-- **Repair.** A rule whose examples fail or are missing, a rule that does not compile, a section of your conventions doc that no rule covers, or a conventions doc that does not exist. A rule whose examples don't prove it might flag everything, or nothing.
-- **Demote.** More than 10% of a rule's findings were left in place or silenced, over at least 5 findings. That is over its noise budget (Google's Tricorder used 10%), and agents learn to ignore a noisy rule. An `error` becomes a `warning`, a `warning` is switched off.
+- **Repair.** A rule whose examples fail or are missing, a rule that does not compile, a section of your conventions doc that no rule covers, or a conventions doc that does not exist. A section only a candidate covers is not a repair: promoting the candidate is. A rule whose examples don't prove it might flag everything, or nothing.
+- **Demote.** More than 10% of a rule's findings were left in place or silenced, over at least 5 findings. That is over its noise budget (Google's Tricorder used 10%), and agents learn to ignore a noisy rule. An `error` becomes a `warning`, a `warning` is switched off. A rule up for demotion gets no other proposal in the same review.
 - **Promote.** A `warning` whose findings get fixed (80% or more, over at least 10), almost never left or silenced (2% or less), with no existing instance in the project, can block as an `error`. A `candidate` rule becomes a `warning` once `rulecast audit` proves it on its examples.
 - **Graduate.** A rule moves to a stronger kind of check. An `llm` rule whose findings get fixed could be a free, mechanical check. A detector rule that keeps firing in five or more sessions points to an API or type change that would make the mistake impossible. A correction of something a rule already covers means the rule's check did not hold.
 
@@ -56,11 +56,11 @@ rulecast review --from ci-records
 
 Local runs, CI runs and cloud runs all write the same records, so a mix of them works. [Records for review](git-hooks-ci.md#records-for-review) has the CI step.
 
-Runs of one session are compared in order. A finding that a later run no longer reports was fixed. A CI job usually checks out a single commit, not a branch, so pass the PR's branch as the session: `--records-session "$GITHUB_HEAD_REF"`.
+Runs of one session are compared in order. A finding that a later run no longer reports was fixed. A CI job usually checks out a single commit, not a branch, so pass the PR's branch as the session: `--records-session "run:$GITHUB_HEAD_REF"`. That is the session a local `rulecast run --records` on the same branch uses, so a finding CI reported and you fixed locally reads as fixed.
 
 ## The review log
 
-What a review covered is kept in `.rulecast/review.jsonl`: one line per event, appended, never rewritten. Commit it with the review's changes. A teammate's next review then starts where yours ended, and the effect of each adopted change is measured from the day it was adopted.
+What a review covered is kept in `.rulecast/review.jsonl`: one line per event, appended, never rewritten. Commit it with the review's changes. A teammate's next review then starts where yours ended. The effect of each adopted change is measured on the evidence that review reads, from the day it was adopted: what the change should move, such as the stops a demoted `error` blocked or the corrections in the agent sessions recorded since.
 
 Each review appends a line that lists everything it covered, about 30 bytes for each CI run. At 10,000 CI runs a month that is about 300 KB a month.
 
@@ -70,7 +70,7 @@ Two branches that each ran a review both append to the file. `.rulecast/.gitattr
 
 `rulecast stats` leads with three numbers:
 
-- **Corrections per agent turn.** How often you had to correct the agent. It should go down.
+- **Corrections per agent turn.** How often you had to correct the agent, counted over the agent sessions the evidence holds: on your machine, your sessions; with `--from` and the team's records, the team's. It should go down.
 - **Effective false positives.** The share of findings that were left in place or silenced, and how many rules are over the noise budget.
 - **Graduation rate.** Of the corrections a review turned into a rule or declined, the share that became a mechanical check: a detector, a check you already run, or an API change.
 
