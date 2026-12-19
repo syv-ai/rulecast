@@ -787,6 +787,22 @@ describe("rulecast stats: the three numbers", () => {
     expect(document).toMatchObject({ correctionsPerTurn: 0.25, graduationRate: 0 })
   })
 
+  test("corrections per turn and the graduation rate are rounded to four decimals (D48)", async () => {
+    const root = await harness()
+    const declined = { outcome: "declined", rule: null, layer: null } as const
+    await appendReviewEvents(root, [
+      correction("2026-10-01T10:07:00.000Z", { outcome: "rule", rule: "r", layer: "detector" }, "s7"),
+      // Decided, but in sessions this machine has no turns of: not per turn.
+      correction("2026-10-01T10:08:00.000Z", declined, "teammate"),
+      correction("2026-10-01T10:09:00.000Z", declined, "teammate"),
+    ])
+    const document = JSON.parse(
+      (await runCli(root, ["stats", "--since", "2026-10-01T10:07:00Z", "--format", "json"])).stdout,
+    )
+    // One correction in three turns; one of three corrections made a detector rule.
+    expect(document).toMatchObject({ correctionsPerTurn: 0.3333, graduationRate: 0.3333 })
+  })
+
   test("effective false positives over every rule, and how many rules are over the budget", async () => {
     const left = ["l1", "l2", "l3", "l4", "l5"].map((s, index) =>
       record(`2026-10-0${index + 1}T10:00:00.000Z`, "stop", [[`a${index}`, RULE, "delivered"]], s),

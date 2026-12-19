@@ -281,6 +281,23 @@ describe("ruleStats", () => {
     expect(ruleStats(both)[0]).toMatchObject({ suppressed: 1, suppressAttempted: 1, suppressionRate: 0.5 })
   })
 
+  test("noisy compares the exact share, not the rounded rate (D48)", () => {
+    // 9000 and 6000 of 30001 are just under 0.3 and 0.2, and round to them.
+    const fired = 30_001
+    const lives = Array.from({ length: fired }, (_, index) =>
+      life({
+        id: String(index),
+        stopsPresent: index < 9000 ? 2 : 0,
+        state: index >= fired - 6000 ? "suppressed" : "fixed",
+      }),
+    )
+    expect(ruleStats(lives)[0]).toMatchObject({
+      repeatRate: NOISY_REPEAT_RATE,
+      suppressionRate: NOISY_SUPPRESSION_RATE,
+      noisy: [],
+    })
+  })
+
   test("a rule that has fired too few times is never noisy, whatever its rates", () => {
     const lives = Array.from({ length: NOISY_MIN_FIRED - 1 }, (_, index) =>
       life({ id: String(index), state: "suppressed", stopsPresent: 3 }),

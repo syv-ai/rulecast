@@ -98,4 +98,15 @@ describe("effect", () => {
     expect(effect(adopted("correctionsPerTurn", 1 / HELD_MIN_TURNS), after, true)).toMatchObject({ held: false })
     expect(effect(adopted("correctionsPerTurn", 0.5), after, true)).toMatchObject({ held: true })
   })
+
+  test("before and now are rounded to four decimals for the report (D48)", () => {
+    // A correction in each of the first ten of thirty turns: one per three turns.
+    const corrections = Array.from({ length: 10 }, (_, index) => correction("s", 11 + index))
+    const after = evidence(turns(11, 30), corrections)
+    expect(effect(adopted("correctionsPerTurn", 2 / 3), after, true)).toMatchObject({
+      before: 0.6667,
+      now: 0.3333,
+      held: true,
+    })
+  })
 })
