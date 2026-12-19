@@ -15,6 +15,9 @@ import type { CompiledRule } from "./rule"
 export const LAYERS = ["structure", "external", "detector", "judgment", "guidance"] as const
 export type Layer = (typeof LAYERS)[number]
 
+/** The layers that hold a convention with no model and no reader: a correction graduates to one of them. */
+export const MECHANICAL_LAYERS: readonly Layer[] = ["structure", "external", "detector"]
+
 /** The layer that enforces a rule's convention. */
 export function layerOf(rule: CompiledRule, registry: DetectorRegistry): Layer {
   if (rule.enforcedBy !== null) return rule.enforcedBy.kind

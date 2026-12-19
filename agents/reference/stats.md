@@ -11,7 +11,10 @@ Relative links in this file resolve against this file's own URL.
 ```sh
 rulecast stats --since 30d --format json    # 30d, 12h or a date; default: everything in the log
 rulecast stats --worktrees '*' --format json   # every checkout of the repository; a glob over their directory names picks some
+rulecast stats --from ci-records --format json # also the records in a directory; repeatable
 ```
+
+`--from DIR` merges in the findings records a directory holds: the files `rulecast run --records` writes there (a CI job's or a cloud run's, `findings-<id>.jsonl`, one per run), and a copied log (`findings.jsonl`, `findings.1.jsonl`). Nothing else in it is read. A record is counted once however many times it is collected: named twice, copied twice, or the project's own log named again. Records of another project are left out. A directory that does not exist is a usage error, so an artifact that was never downloaded does not read as no findings.
 
 A date alone, such as `2026-09-01`, is midnight UTC. A date with a time needs its offset, as in `2026-09-01T10:00Z` or `2026-09-01T12:00+02:00`; without one it is refused, as is a date that does not exist. For `weekly`, `--since` rounds down to the Monday of its week, so the trend holds whole weeks.
 
@@ -25,6 +28,10 @@ A date alone, such as `2026-09-01`, is midnight UTC. A date with a time needs it
     "truncated": false
   },
   "sessions": 2,
+  "correctionsPerTurn": 0.05,
+  "effectiveFalsePositiveRate": 0,
+  "overBudget": 0,
+  "graduationRate": 0.5,
   "rules": [
     {
       "rule": "backend/no-httpexception",
@@ -41,7 +48,11 @@ A date alone, such as `2026-09-01`, is midnight UTC. A date with a time needs it
       "medianTurnsToFix": 1,
       "repeatRate": 0,
       "suppressionRate": 0,
-      "noisy": []
+      "noisy": [],
+      "effectiveFalsePositives": { "count": 0, "fired": 1 },
+      "effectiveFalsePositiveRate": 0,
+      "overBudget": false,
+      "sessions": 1
     }
   ],
   "neverFired": ["frontend/no-generated-edits"],
@@ -86,6 +97,10 @@ A date alone, such as `2026-09-01`, is midnight UTC. A date with a time needs it
 | `window.firstRecord`, `window.lastRecord` | The oldest and newest record in the log, or `null` when it is empty. |
 | `window.truncated` | The log has been rotated and does not reach back to `since`, so older findings may be missing. |
 | `sessions` | Agent sessions with a record in the window. |
+| `correctionsPerTurn` | Corrections recorded by a review (`rulecast review --record-correction`, in `.rulecast/review.jsonl`) whose corrected turn is in the window, per agent turn (an agent's stop; a `rulecast run` is none). It should go down as the rules take over what the developer had to say. `null` with no agent turn in the window. |
+| `effectiveFalsePositiveRate` | Over every rule, the agents' findings nobody acted on or wanted silenced, of the agents' findings (the rules' `effectiveFalsePositives` summed). The exact share, not rounded. `null` with no agent finding. |
+| `overBudget` | How many rules are over the noise budget (the rules' `overBudget`). |
+| `graduationRate` | Of the corrections in the window that made a rule or were declined, the share that made a rule at a mechanical layer: `structure`, `external` or `detector` (see `rulecast audit`). Corrections an existing rule already covered are left out. `null` with none. |
 | `rules` | One entry per rule with a finding in the window, most fired first. |
 | `neverFired` | Enabled detector rules in the current config with no finding in the window. Touch rules are left out, since they never report findings. Left out when anything in the config did not compile (see `notCompiled`). |
 | `neverRan` | Of `neverFired`, the rules no check ran at all in the window: their `files` matched nothing the agents changed. A rule that ran many times and never fired has not been broken; one that never ran may have a `files` pattern that is wrong. Left out with `neverFired`. `rulecast doctor` lists the rules that ran and never fired too, with how many times, on how many files and since when; one marked `expect: quiet` is `ok` there ([rule-format.md](rule-format.md)). |
@@ -118,6 +133,10 @@ Per rule, every count is of findings, and a finding is counted once per session 
 | `medianTurnsToFix` | Over the fixed findings, how many of the agent's stops came between the first report and the fix. `0` is fixed in the same turn. `null` when none was fixed. |
 | `repeatRate`, `suppressionRate` | `repeated / fired` and `(suppressed + suppressAttempted) / fired`, to two decimals; a finding in both counts once. |
 | `noisy` | `"repeats"` when a rule has fired at least 5 times and at least 30% of its findings repeated; `"suppressed"` when it has fired at least 5 times and its `suppressionRate` is at least 20%: suppressed, or, unattended, under an ignore the agent added or changed. A noisy rule's message may not say how to fix it, or its pattern may be too broad. |
+| `effectiveFalsePositives` | `{ "count", "fired" }`: of the agents' findings (`fired`; a `rulecast run`'s are left out, since a finding a CI run reports and nobody has fixed yet is not noise), those nobody acted on or wanted silenced (`count`): `ignored`, `suppressed`, or with a suppress attempt, each once. |
+| `effectiveFalsePositiveRate` | `count / fired` of `effectiveFalsePositives`, to two decimals; `0` with none. |
+| `overBudget` | The rule has at least 5 agent findings and more than 10% of them are effective false positives (the noise budget), on the exact share: 10% is not over. `rulecast review` proposes demoting it. |
+| `sessions` | Agent sessions the rule fired in; a `rulecast run`'s session is never one. |
 
 `weekly.rules` lists the rules with a finding in the trend's weeks, most fired first. Weeks start on Monday at 00:00 UTC. They run from the first week with data to the week of the newest record, with zeros for weeks without any:
 
@@ -140,7 +159,7 @@ Things to know when reading the counts:
 
 - A finding's identity is its [id](output.md#finding-ids), which hashes its source line. So any edit to that line, fixing it or not, counts as one fixed finding and one new one, unless the edit only adds a trailing `rulecast-ignore`.
 - A finding the context budget kept out of a delivery still counts as reported.
-- Only agent hooks write the log. `rulecast run`, git hooks and CI do not, and findings that were there before the session or are in files the user changed during it are not counted.
+- Only agent hooks write the log. `rulecast run`, git hooks and CI do not; their records come in only through `--from`, from a directory `rulecast run --records` wrote. Findings that were there before the session or are in files the user changed during it are not counted.
 
 ### The findings log
 

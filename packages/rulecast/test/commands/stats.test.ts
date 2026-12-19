@@ -8,6 +8,7 @@ import { stringify } from "yaml"
 import { STATS_SCHEMA_VERSION } from "../../src/adapters/cli/contract"
 import { parseSince } from "../../src/commands/stats"
 import { CHECKOUT_FILE } from "../../src/core/home"
+import { appendReviewEvents, type Correction, type CorrectionOutcome } from "../../src/core/review/log"
 import {
   FINDINGS_LOG,
   FINDINGS_LOG_ROTATED,
@@ -107,6 +108,10 @@ describe("rulecast stats", () => {
         truncated: false,
       },
       sessions: 2,
+      correctionsPerTurn: 0,
+      effectiveFalsePositiveRate: 0.5,
+      overBudget: 0,
+      graduationRate: null,
       rules: [
         {
           rule: RULE,
@@ -205,6 +210,10 @@ describe("rulecast stats", () => {
     expect(result.stdout).toBe(
       [
         "2 sessions since 2026-10-01T10:00:00.000Z",
+        "",
+        "corrections per agent turn: 0 (0 in 3 turns)",
+        "effective false positives: 50% (1 of 2 agent findings)",
+        "graduation rate: - (no correction made a rule or was declined)",
         "",
         "rule                      fired  blocked  refused  fixed  ignored  suppressed  prevented  open  repeated  turns to fix   efp",
         "backend/no-httpexception      1        1        0      1        0           0          0     0         0             1    0%",
@@ -687,5 +696,85 @@ describe("rulecast stats --from", () => {
     const result = await runCli(root, ["stats", "--from", "no-such-dir"])
     expect(result.code).toBe(2)
     expect(result.stderr).toContain("--from no-such-dir: no such directory")
+  })
+})
+
+describe("rulecast stats: the three numbers", () => {
+  const correction = (turnAt: string, outcome: CorrectionOutcome): Correction => ({
+    v: 1,
+    ev: "correction",
+    at: "2026-10-20T10:00:00.000Z",
+    turnAt,
+    p: ".",
+    s: "s1",
+    sentence: "x",
+    ...outcome,
+  })
+
+  /** 10 agent turns (each a stop), 3 CI runs, and two corrections: one made a detector rule, one declined. */
+  async function harness(): Promise<string> {
+    const stops = Array.from({ length: 10 }, (_, index) =>
+      record(`2026-10-01T10:${String(index).padStart(2, "0")}:00.000Z`, "stop", [], `s${index}`),
+    )
+    const runs = Array.from({ length: 3 }, (_, index) => ({
+      ...record(`2026-10-02T10:0${index}:00.000Z`, "run", []),
+      s: "run:feat",
+      a: RUN_AGENT,
+    }))
+    const root = await projectWithLog([...stops, ...runs])
+    await appendReviewEvents(root, [
+      correction("2026-10-01T10:05:00.000Z", { outcome: "rule", rule: "r", layer: "detector" }),
+      correction("2026-10-01T10:06:00.000Z", { outcome: "declined", rule: null, layer: null }),
+    ])
+    return root
+  }
+
+  test("corrections per agent turn, effective false positives and the graduation rate lead the report", async () => {
+    const root = await harness()
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document).toMatchObject({
+      correctionsPerTurn: 0.2,
+      effectiveFalsePositiveRate: null,
+      overBudget: 0,
+      graduationRate: 0.5,
+    })
+    const text = (await runCli(root, ["stats"])).stdout
+    expect(text.split("\n").slice(2, 5)).toEqual([
+      "corrections per agent turn: 0.2 (2 in 10 turns)",
+      "effective false positives: - (no agent findings)",
+      "graduation rate: 50% (1 of 2 corrections made a structure, external or detector rule)",
+    ])
+  })
+
+  test("corrections are windowed by the turn they corrected", async () => {
+    const root = await harness()
+    const document = JSON.parse(
+      (await runCli(root, ["stats", "--since", "2026-10-01T10:06:00Z", "--format", "json"])).stdout,
+    )
+    // The turns from 10:06 on (four), the declined correction alone.
+    expect(document).toMatchObject({ correctionsPerTurn: 0.25, graduationRate: 0 })
+  })
+
+  test("effective false positives over every rule, and how many rules are over the budget", async () => {
+    const left = ["l1", "l2", "l3", "l4", "l5"].map((s, index) =>
+      record(`2026-10-0${index + 1}T10:00:00.000Z`, "stop", [[`a${index}`, RULE, "delivered"]], s),
+    )
+    const root = await projectWithLog([...left, ...RECORDS.slice(0, 4)])
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document).toMatchObject({ effectiveFalsePositiveRate: 5 / 6, overBudget: 1, graduationRate: null })
+    expect((await runCli(root, ["stats"])).stdout).toContain(
+      "effective false positives: 83% (5 of 6 agent findings); 1 rule over the noise budget",
+    )
+  })
+
+  test("with no evidence, none of them", async () => {
+    const root = await projectWithLog([])
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document).toMatchObject({
+      correctionsPerTurn: null,
+      effectiveFalsePositiveRate: null,
+      overBudget: 0,
+      graduationRate: null,
+    })
   })
 })
