@@ -69,11 +69,6 @@ const report = async (cwd: string, ...args: string[]) => {
   expect(result.stderr).toBe("")
   return { code: result.code, report: JSON.parse(result.stdout) as InitReport }
 }
-const _localIds = (text: string) =>
-  (parse(text) as { repos: { repo: string; rules: { id: string }[] }[] }).repos
-    .find((repo) => repo.repo === "local")!
-    .rules.map((rule) => rule.id)
-
 describe("rulecast init: the same hooks rulecast install writes", () => {
   const REFUSING =
     "repos:\n  - repo: local\n    rules:\n      - id: gen/no-edit\n        name: Generated\n" +

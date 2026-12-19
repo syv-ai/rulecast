@@ -15,9 +15,12 @@ import { parseReference, type ReferenceSpec } from "./references"
 export interface Coverage {
   /**
    * `own`: this config names its conventions. `inherited`: an ancestor config does, and audits them
-   * against its own rules, since every config applies on its own. `none`: no config names any.
+   * against its own rules, since every config applies on its own. `missing`: this config names a
+   * file or folder that does not exist. `none`: no config names any.
    */
-  state: "none" | "inherited" | "own"
+  state: "none" | "inherited" | "own" | "missing"
+  /** What this config's `conventions` names, relative to it; null when it names none. */
+  path: string | null
   /** For `inherited`: the config that names them, relative to the repository top. */
   declaredBy: string | null
   sections: CoveredSection[]
@@ -39,14 +42,17 @@ const NOT_CHECKED = "not_checked"
 
 const isMarkdown = (file: string) => /\.mdx?$/.test(file)
 
-/** The markdown files a `conventions` value names: the file, or each one in the folder and below. */
-async function conventionFiles(root: string, conventions: string): Promise<string[]> {
+/**
+ * The markdown files a `conventions` value names: the file, or each one in the folder and below.
+ * Null when it names nothing that exists.
+ */
+async function conventionFiles(root: string, conventions: string): Promise<string[] | null> {
   const full = path.resolve(root, conventions)
   let info: Awaited<ReturnType<typeof stat>>
   try {
     info = await stat(full)
   } catch (error) {
-    if (isNotFound(error)) return []
+    if (isNotFound(error)) return null
     throw error
   }
   if (!info.isDirectory()) return [path.relative(root, full).split(path.sep).join("/")]
@@ -57,10 +63,14 @@ async function conventionFiles(root: string, conventions: string): Promise<strin
     .sort()
 }
 
-/** Each citation of a project file, with who makes it. Rule-repo citations name no project section. */
+/**
+ * Each citation of a project file, with who makes it. Rule-repo citations name no project section,
+ * and a disabled rule enforces nothing, so it covers nothing.
+ */
 function citations(project: CompiledProject): { spec: ReferenceSpec; by: string }[] {
   const out: { spec: ReferenceSpec; by: string }[] = []
   for (const rule of project.rules) {
+    if (!rule.enabled) continue
     const specs = [...rule.context, ...[...rule.contextByRule.values()].flat()]
     for (const spec of specs) if (!path.isAbsolute(spec.path)) out.push({ spec, by: rule.id })
   }
@@ -80,13 +90,15 @@ export async function coverage(project: CompiledProject): Promise<Coverage> {
   if (conventions === null) {
     const inherited = await conventionsFor(root)
     return inherited === null
-      ? { state: "none", declaredBy: null, sections: [] }
-      : { state: "inherited", declaredBy: inherited.from, sections: [] }
+      ? { state: "none", path: null, declaredBy: null, sections: [] }
+      : { state: "inherited", path: null, declaredBy: inherited.from, sections: [] }
   }
+  const files = await conventionFiles(root, conventions)
+  if (files === null) return { state: "missing", path: conventions, declaredBy: null, sections: [] }
 
   const cited = citations(project)
   const sections: CoveredSection[] = []
-  for (const file of await conventionFiles(root, conventions)) {
+  for (const file of files) {
     const markdown = await readFile(path.join(root, file), "utf8")
     const ranges = sectionRanges(markdown)
     const inFile = cited.filter(({ spec }) => spec.path === file)
@@ -103,5 +115,5 @@ export async function coverage(project: CompiledProject): Promise<Coverage> {
       sections.push({ file, slug: heading.slug, title: heading.text, coveredBy: [...new Set(coveredBy)] })
     }
   }
-  return { state: "own", declaredBy: null, sections }
+  return { state: "own", path: conventions, declaredBy: null, sections }
 }

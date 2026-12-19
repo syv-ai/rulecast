@@ -64,11 +64,17 @@ function exitFindings(failure: string | null, files: readonly string[]): ToolFin
   }))
 }
 
-/** A tool's finding as a match; `{{text}}` is the source at its range unless the tool gave its own. */
+/** What `{{text}}` is for a rule with `redact: true`: never the source, which is a secret. */
+export const REDACTED_TEXT = "[redacted]"
+
+/**
+ * A tool's finding as a match; `{{text}}` is the source at its range unless the tool gave its own,
+ * or "[redacted]" for a rule that redacts.
+ */
 export async function toMatch(
   finding: ToolFinding,
   index: number,
-  captures: string[],
+  config: Pick<CommandConfig, "captures" | "redact">,
   read: (file: string) => Promise<string | null>,
 ): Promise<Match> {
   return {
@@ -76,9 +82,10 @@ export async function toMatch(
     line: finding.line,
     endLine: finding.endLine,
     column: finding.column,
-    text: finding.text ?? excerpt(await read(finding.file), finding),
-    captures: capturesOf(finding, captures, `result ${index + 1}`),
+    text: config.redact === true ? REDACTED_TEXT : (finding.text ?? excerpt(await read(finding.file), finding)),
+    captures: capturesOf(finding, config.captures, `result ${index + 1}`),
     ...(finding.wholeFile && { wholeFile: true }),
+    ...(config.redact === true && { redacted: true }),
   }
 }
 
@@ -146,7 +153,7 @@ export async function distribute(
       for (const [index, finding] of findings.entries()) {
         if (!files.has(finding.file)) continue
         if (rule.config.rules && !rule.config.rules.includes(finding.ruleId)) continue
-        matches.push(await toMatch(finding, index, rule.config.captures, read))
+        matches.push(await toMatch(finding, index, rule.config, read))
       }
       for (const match of matches) result.findings.push({ rule: rule.id, match })
     } catch (error) {

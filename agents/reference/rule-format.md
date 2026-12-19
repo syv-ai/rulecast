@@ -276,7 +276,7 @@ In unattended mode:
 - **A finding that has blocked two stops no longer blocks.** It is reported instead, so a false
   positive, with nobody to overrule it, cannot use up the budget. A finding is the same finding when
   its rule, its file and the text it matched are the same, wherever the line has moved. When the
-  text tells nothing apart (a redacted secret, a hook's whole-file finding), the tool's rule id,
+  text tells nothing apart (a redacted secret, a whole-file finding from `output: exit`), the tool's rule id,
   message and line are compared too. A `refuse_write` finding in a protected file the agent changed
   with its shell is the exception: it keeps blocking until the change is reverted.
 - **When nothing is left that may block, the agent is held once more, to report.** This happens when

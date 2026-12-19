@@ -65,6 +65,11 @@ export const commandSchema = z
       .refine(insideProject, "cwd must be a directory inside the project, relative to its root")
       .optional(),
     captures: capturesSchema,
+    /**
+     * The source a finding points at is itself sensitive (a secrets scanner's finding): `{{text}}`
+     * is "[redacted]" and the finding's id hashes no source line.
+     */
+    redact: z.boolean().optional(),
   })
   .strict()
   .superRefine((config, ctx) => {

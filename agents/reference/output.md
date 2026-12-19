@@ -350,7 +350,7 @@ A detector that fails on an example is not a `2`: that example fails, with the d
 
 ## rulecast audit
 
-`rulecast audit` lists every rule by its layer of the enforcer ladder ([rule-format.md](rule-format.md#enforced_by)) and whether its examples prove its enforcer, and the sections of the config's `conventions` doc that nothing covers.
+`rulecast audit` audits the nearest config and every config below the directory, each on its own. For each it lists every rule by its layer of the enforcer ladder ([rule-format.md](rule-format.md#enforced_by)) and whether its examples prove its enforcer, and the sections of the config's `conventions` doc that nothing covers.
 
 ```sh
 rulecast audit --format json   # --ci runs every external check for real; --strict; --yes runs llm rules
@@ -359,7 +359,7 @@ rulecast audit --format json   # --ci runs every external check for real; --stri
 | Code | Meaning | stdout |
 |---|---|---|
 | `0` | Every proof holds. | the report |
-| `1` | A proof is broken, or a rule did not compile (a citation of a missing section is one). With `--strict`, also a rule that is `unproven` or a section nothing covers. | the report |
+| `1` | In any config: a proof is broken, a rule did not compile (a citation of a missing section is one), or the `conventions` doc it names does not exist. With `--strict`, also a rule that is `unproven` or a section nothing covers. | the report |
 | `2` | rulecast could not run: a usage error, no config or one that does not load. | empty; the message is on stderr |
 
 `--format json` prints one document:
@@ -367,12 +367,13 @@ rulecast audit --format json   # --ci runs every external check for real; --stri
 | Field | Meaning |
 |---|---|
 | `schemaVersion` | `1`, versioned apart from the other documents. |
+| `projects[]` | One per config audited, the nearest first: `root` (`.` for the nearest, else its path from there) and the fields below. |
 | `rules[]` | One per compiled rule: `id`, `layer` (`structure`, `external`, `detector`, `judgment`, `guidance`), `proof`, `recorded`, `failures` and `provenance` (whether the rule has one). |
-| `proof` | `proven`: at least one `bad` and one `good` example, and every example passed through the enforcer. `unproven`: a `bad` or a `good` example is missing. `broken`: an example failed; `failures` says which and why. `skipped`: an `llm` rule, run only with `--yes`. `n/a`: a structure or touch rule, which has nothing to run. |
+| `proof` | `proven`: at least one `bad` and one `good` example, and every example passed through the enforcer. `unproven`: a `bad` or a `good` example is missing. `broken`: an example failed; `failures` says which and why. `skipped`: an `llm` rule, run only with `--yes`. `n/a`: a structure or touch rule, which has nothing to run. `off`: a disabled rule, not run. |
 | `recorded` | An external rule's proof is a passing result of an earlier run with the same check, examples and project scripts, kept in rulecast's cache. `--ci` never reuses one. Only passing results are kept, so a broken or missing tool runs again every time. |
 | `uncompiled` | The diagnostics of rules and rule repos that did not compile. |
-| `coverage` | `state`: `own` (this config names `conventions`), `inherited` (a config above does, named in `declaredBy`, and audits them against its own rules) or `none`. `sections[]`: each heading of the conventions file, or of each markdown file in the conventions folder but `declined.md`, with `file`, `slug`, `title` and `coveredBy`: the ids of rules whose `context` cites it, a section inside it or one around it, and `not_checked` for an entry. Empty when nothing covers it. |
-| `passed` | Exit 0 exactly when `true`. |
+| `coverage` | `path`: what the config's `conventions` names, or `null`. `state`: `own` (this config names `conventions`), `missing` (it names one that does not exist), `inherited` (a config above does, named in `declaredBy`, and audits them against its own rules) or `none`. `sections[]`: each heading of the conventions file, or of each markdown file in the conventions folder but `declined.md`, with `file`, `slug`, `title` and `coveredBy`: the ids of enabled rules whose `context` cites it, a section inside it or one around it, and `not_checked` for an entry. Empty when nothing covers it. |
+| `passed` | Per project, and at the top for the run: exit 0 exactly when the top one is `true`. |
 
 ## rulecast list
 

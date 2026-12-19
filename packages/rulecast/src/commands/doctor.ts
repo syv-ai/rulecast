@@ -730,7 +730,13 @@ async function dryRun(
     // isDetectorRule, not `rule.detector === null`: narrowing the property does not narrow the
     // rule, and runDetection below takes a rule whose detector is known to be there.
     if (!isDetectorRule(rule)) {
-      lines.push({ rule: rule.id, level: "ok", detail: "context only, nothing to run" })
+      const detail =
+        rule.enforcedBy?.kind === "external"
+          ? "enforced by an external check, not run by rulecast: rulecast audit proves it"
+          : rule.enforcedBy?.kind === "structure"
+            ? "enforced by structure, nothing to run"
+            : "context only, nothing to run"
+      lines.push({ rule: rule.id, level: "ok", detail })
       continue
     }
     // A commit-msg rule judges a message, not the project's files (#79).

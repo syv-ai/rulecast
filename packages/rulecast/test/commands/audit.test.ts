@@ -1,4 +1,4 @@
-import { readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
 import { stringify } from "yaml"
@@ -72,7 +72,8 @@ const repo = (rules: unknown[], config: Record<string, unknown> = { conventions:
 
 const auditJson = async (root: string, ...flags: string[]) => {
   const result = await runCli(root, ["audit", "--format", "json", ...flags])
-  return { code: result.code, report: JSON.parse(result.stdout) }
+  const run = JSON.parse(result.stdout)
+  return { code: result.code, run, report: run.projects[0] }
 }
 
 const proofs = (report: { rules: { id: string; proof: string }[] }) =>
@@ -81,9 +82,11 @@ const proofs = (report: { rules: { id: string; proof: string }[] }) =>
 describe("rulecast audit", () => {
   test("proven, unproven, broken and n/a per rule, and the report shape", async () => {
     const root = await repo([external(), prints({ bad: [{ path: "a.py", code: "print(1)\n" }] }), structure])
-    const { code, report } = await auditJson(root)
+    const { code, run, report } = await auditJson(root)
     expect(code).toBe(0)
-    expect(report.schemaVersion).toBe(AUDIT_SCHEMA_VERSION)
+    expect(run.schemaVersion).toBe(AUDIT_SCHEMA_VERSION)
+    expect(run.projects.map((project: { root: string }) => project.root)).toEqual(["."])
+    expect(run.passed).toBe(true)
     expect(proofs(report)).toEqual({ "no-todo": "proven", "no-print": "unproven", "domain-errors": "n/a" })
     expect(report.rules.map((rule: { layer: string }) => rule.layer)).toEqual(["external", "detector", "structure"])
     expect(report.rules[0]).toMatchObject({ provenance: true, recorded: false, failures: [] })
@@ -156,6 +159,54 @@ describe("rulecast audit", () => {
     const result = await runCli(root, ["audit"])
     expect(result.code).toBe(0)
     expect(result.stdout).toContain("Conventions: no conventions doc configured")
+  })
+
+  test("a disabled rule is off: not run, and its citation covers nothing", async () => {
+    const root = await repo([{ ...external(), enabled: false }])
+    const { report } = await auditJson(root)
+    expect(report.rules[0].proof).toBe("off")
+    const todos = report.coverage.sections.find((section: { slug: string }) => section.slug === "todos")
+    expect(todos.coveredBy).toEqual([])
+  })
+
+  test("a conventions doc the config names but that is gone fails, even without --strict", async () => {
+    const root = await repo([prints()], { conventions: "docs/moved.md" })
+    const { code, report } = await auditJson(root)
+    expect(report.coverage).toMatchObject({ state: "missing", path: "docs/moved.md", sections: [] })
+    expect(code).toBe(1)
+    expect((await runCli(root, ["audit"])).stdout).toContain("Conventions: docs/moved.md does not exist")
+  })
+
+  test("every config below is audited on its own, and a broken proof in one fails the run", async () => {
+    const root = await repo([prints()])
+    await mkdir(path.join(root, "packages/api/scripts"), { recursive: true })
+    await mkdir(path.join(root, "packages/api/docs"), { recursive: true })
+    await writeFile(path.join(root, "packages/api/docs/conventions.md"), DOC)
+    await writeFile(path.join(root, "packages/api/scripts/no-todo.js"), NO_TODO)
+    await writeFile(path.join(root, "packages/api/scripts/mode"), "never")
+    await writeFile(
+      path.join(root, "packages/api/.rulecast-config.yaml"),
+      stringify({ repos: [{ repo: "local", rules: [external()] }] }),
+    )
+    const { code, run } = await auditJson(root)
+    expect(run.projects.map((project: { root: string; passed: boolean }) => [project.root, project.passed])).toEqual([
+      [".", true],
+      ["packages/api", false],
+    ])
+    expect(run.passed).toBe(false)
+    expect(code).toBe(1)
+  })
+
+  test("a good example that fired shows every line of what the tool said", async () => {
+    const root = await repo([external({ enforced_by: { external: { run: ["node", "scripts/wrapped.js"] } } })])
+    await writeFile(
+      path.join(root, "scripts/wrapped.js"),
+      'console.error("mypy....Failed\\n- hook id: mypy\\na.py:1: error: bad config"); process.exit(1)\n',
+    )
+    const { report } = await auditJson(root)
+    expect(report.rules[0].failures.find((failure: string) => failure.startsWith("good"))).toContain(
+      "mypy....Failed / - hook id: mypy / a.py:1: error: bad config",
+    )
   })
 
   test("twice leaves no scratch dirs and gives the same report", async () => {

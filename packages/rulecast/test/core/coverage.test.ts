@@ -114,10 +114,10 @@ describe("coverage", () => {
       { ".rulecast-config.yaml": stringify({ repos: [], conventions: "docs/conventions.md" }) },
       "packages/api",
     )
-    expect(result).toEqual({ state: "inherited", declaredBy: ".rulecast-config.yaml", sections: [] })
+    expect(result).toEqual({ state: "inherited", path: null, declaredBy: ".rulecast-config.yaml", sections: [] })
   })
 
   test("no conventions key anywhere: state none", async () => {
-    expect(await covered({})).toEqual({ state: "none", declaredBy: null, sections: [] })
+    expect(await covered({})).toEqual({ state: "none", path: null, declaredBy: null, sections: [] })
   })
 })

@@ -1,4 +1,3 @@
-import { AUDIT_SCHEMA_VERSION } from "../adapters/cli/contract"
 import { type Layer, layerOf } from "./compile/layer"
 import { type CompiledProject, diagnosticText } from "./compile/project"
 import { type CompiledRule, proofRule } from "./compile/rule"
@@ -15,8 +14,9 @@ import { proofKey, readProofs, recordable, writeProofs } from "./proof-cache"
  * - `broken`: an example failed.
  * - `skipped`: a metered rule, run only with consent.
  * - `n/a`: structure or guidance: nothing runs.
+ * - `off`: a disabled rule. Nothing runs, and it covers no convention.
  */
-export type ProofStatus = "proven" | "unproven" | "broken" | "skipped" | "n/a"
+export type ProofStatus = "proven" | "unproven" | "broken" | "skipped" | "n/a" | "off"
 
 export interface AuditedRule {
   id: string
@@ -29,8 +29,8 @@ export interface AuditedRule {
   provenance: boolean
 }
 
+/** One config's audit. */
 export interface AuditReport {
-  schemaVersion: number
   rules: AuditedRule[]
   /** Rules and rule repos that did not compile, as their diagnostics say it. A dead citation is one. */
   uncompiled: string[]
@@ -60,8 +60,8 @@ function statusOf(result: ExampleResult): ProofStatus {
   return kinds.has("bad") && kinds.has("good") ? "proven" : "unproven"
 }
 
-/** Characters of what a finding matched shown with a failure: an external tool's first words of stderr. */
-const MATCHED_PREVIEW = 120
+/** Characters of what a finding matched shown with a failure: an external tool's stderr, on one line. */
+const MATCHED_PREVIEW = 300
 
 /**
  * Why each example failed. A `good` example that fired also says what the enforcer matched: for an
@@ -71,7 +71,15 @@ const MATCHED_PREVIEW = 120
 function failuresOf(result: ExampleResult): string[] {
   return result.outcomes.flatMap((outcome) => {
     if (outcome.passed) return []
-    const matched = outcome.kind === "good" ? outcome.findings[0]?.text.trim().split(/\r?\n/)[0] : undefined
+    // Every line, joined: a wrapper such as pre-commit prints the hook's name first and why it failed after.
+    const matched =
+      outcome.kind === "good"
+        ? outcome.findings[0]?.text
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter((line) => line !== "")
+            .join(" / ")
+        : undefined
     const shown = matched
       ? ` (${matched.length > MATCHED_PREVIEW ? `${matched.slice(0, MATCHED_PREVIEW)}…` : matched})`
       : ""
@@ -99,12 +107,12 @@ export async function audit(input: AuditInput): Promise<AuditReport> {
     .filter((diagnostic) => diagnostic.level === "error")
     .map((diagnostic) => diagnosticText(diagnostic))
   const covered = await coverage(project)
-  const broken = rules.some((rule) => rule.proof === "broken") || uncompiled.length > 0
+  // A conventions doc the config names but that is gone is a broken config, not zero sections to cover.
+  const broken = rules.some((rule) => rule.proof === "broken") || uncompiled.length > 0 || covered.state === "missing"
   const loose =
     rules.some((rule) => rule.proof === "unproven") ||
     covered.sections.some((section) => section.coveredBy.length === 0)
   return {
-    schemaVersion: AUDIT_SCHEMA_VERSION,
     rules,
     uncompiled,
     coverage: covered,
@@ -114,6 +122,7 @@ export async function audit(input: AuditInput): Promise<AuditReport> {
   async function auditRule(rule: CompiledRule): Promise<AuditedRule> {
     const layer = layerOf(rule, registry)
     const base = { id: rule.id, layer, recorded: false, failures: [], provenance: rule.provenance !== null }
+    if (!rule.enabled) return { ...base, proof: "off" }
     const proof = proofRule(rule)
     if (proof === null) return { ...base, proof: "n/a" }
     if (!input.metered && registry.get(proof.detector.kind)?.metered === true) {

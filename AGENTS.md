@@ -58,7 +58,7 @@ Where things live:
   isolate `HOME`, `CODEX_HOME` and `PI_CODING_AGENT_DIR` in installation tests.
 - `testing/` holds the exported detector and adapter contract suites.
 - `commands/` has one file per CLI command. `init/` is the interactive setup.
-- Catalog rules live in `packages/rules-general`, `rules-loop-safety` and `rules-python`, each with `rules.yaml` and the docs its rules cite.
+- Catalog rules live in `packages/rules-general` and `rules-loop-safety`, each with `rules.yaml` and the docs its rules cite.
 - `agents/` holds docs written for coding agents (`SETUP.md`, `DRAFT-RULES.md`, `reference/`). URLs to them are pinned to a tag, never to `main`; a test enforces this.
 
 

@@ -78,3 +78,24 @@ describe("command detector, output: exit", () => {
     }
   })
 })
+
+describe("command detector, redact", () => {
+  const finding = 'echo \'[{"file":"keys.py","line":1,"message":"secret"}]\''
+
+  test("a redacting rule never carries the source line, and marks the match redacted", async () => {
+    const root = await createProject({ "keys.py": 'token = "ghp_secretsecret"\n' })
+    const command = await script(root, "scan.sh", finding)
+    const result = await run(root, ruleFor({ run: [command], redact: true }, ["keys.py"]))
+    expect(result.errors).toEqual([])
+    expect(result.findings[0]!.match.text).toBe("[redacted]")
+    expect(result.findings[0]!.match.redacted).toBe(true)
+  })
+
+  test("without redact the text is the source at the finding", async () => {
+    const root = await createProject({ "keys.py": 'token = "ghp_secretsecret"\n' })
+    const command = await script(root, "scan.sh", finding)
+    const result = await run(root, ruleFor({ run: [command] }, ["keys.py"]))
+    expect(result.findings[0]!.match.text).toContain("ghp_secretsecret")
+    expect(result.findings[0]!.match.redacted).toBeUndefined()
+  })
+})

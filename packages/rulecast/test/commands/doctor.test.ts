@@ -859,6 +859,33 @@ describe("rulecast doctor", () => {
       expect(result.code).toBe(0)
     })
 
+    test("an external or structure rule says what enforces it", async () => {
+      const root = await createRepo({
+        ".rulecast-config.yaml": localConfig([
+          {
+            id: "ext",
+            name: "External",
+            files: "\\.ts$",
+            enforced_by: { external: { run: ["true"] } },
+            context: ["@docs/x.md"],
+          },
+          {
+            id: "shape",
+            name: "Structure",
+            enforced_by: { structure: "Only the client module can call fetch" },
+            context: ["@docs/x.md"],
+          },
+        ]),
+        "docs/x.md": "# X\n",
+        "src/x.ts": "const x = 1\n",
+      })
+      const result = await doctor(root)
+      expect(result.stdout).toContain(
+        "ok       ext — enforced by an external check, not run by rulecast: rulecast audit proves it",
+      )
+      expect(result.stdout).toContain("ok       shape — enforced by structure, nothing to run")
+    })
+
     test("touch context that fits in one message is ok", async () => {
       const root = await createRepo({
         ".rulecast-config.yaml": localConfig([

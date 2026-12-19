@@ -1,5 +1,7 @@
+import path from "node:path"
 import { parseArgs } from "node:util"
 
+import { AUDIT_SCHEMA_VERSION } from "../adapters/cli/contract"
 import { type AuditReport, audit } from "../core/audit"
 import { LAYERS } from "../core/compile/layer"
 import { compile, diagnosticText } from "../core/compile/project"
@@ -8,6 +10,7 @@ import { createReferenceResolver } from "../core/delivery/resolve"
 import { detectionFor } from "../core/detection/context"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { cacheHome, ensureProjectState } from "../core/home"
+import { configRootsBelow, dedupe } from "../core/projects"
 import { fetchingRepos } from "../core/repos/provider"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
@@ -19,6 +22,20 @@ const PROOF_TEXT: Record<AuditReport["rules"][number]["proof"], string> = {
   broken: "broken",
   skipped: "skipped (llm; --yes runs it, at a cost per example)",
   "n/a": "nothing to run",
+  off: "off (enabled: false)",
+}
+
+/** One config's audit, with where it is: `.` for the one audit was run from. */
+export interface AuditedProject extends AuditReport {
+  root: string
+}
+
+/** What `rulecast audit --format json` prints: every config at or below the directory, audited on its own. */
+export interface AuditRun {
+  schemaVersion: number
+  projects: AuditedProject[]
+  /** Exit 0 exactly when true: every project passed. */
+  passed: boolean
 }
 
 /** The rule table by layer, in ladder order, then the conventions nothing accounts for. */
@@ -43,6 +60,7 @@ function terminal(report: AuditReport): string {
   const { coverage } = report
   const uncovered = coverage.sections.filter((section) => section.coveredBy.length === 0)
   if (coverage.state === "none") out.push("Conventions: no conventions doc configured", "")
+  else if (coverage.state === "missing") out.push(`Conventions: ${coverage.path} does not exist`, "")
   else if (coverage.state === "inherited") {
     out.push(`Conventions: named by ${coverage.declaredBy}, which audits them against its own rules`, "")
   } else {
@@ -58,6 +76,12 @@ function terminal(report: AuditReport): string {
   const total = `${report.rules.length} ${report.rules.length === 1 ? "rule" : "rules"}`
   out.push(`${total}${parts.length > 0 ? `: ${parts.join(", ")}` : ""}${report.passed ? "" : " — failed"}`)
   return `${out.join("\n")}\n`
+}
+
+/** Each project's table, under its path when there is more than one. */
+function terminalRun(run: AuditRun): string {
+  if (run.projects.length === 1) return terminal(run.projects[0]!)
+  return run.projects.map((project) => `== ${project.root}\n\n${terminal(project)}`).join("\n")
 }
 
 /**
@@ -86,21 +110,32 @@ export async function auditCommand(
     throw new UsageError(`unknown format "${values.format}" (use terminal or json)`)
   }
   if (!hasProject(root)) throw new Error(`no ${CONFIG_FILE} in ${io.cwd} or its parents`)
-  const project = await compile({ root, registry, repos: fetchingRepos(cacheHome(io.env)) })
-  const fatal = project.diagnostics.find((diagnostic) => diagnostic.fatal === true)
-  if (fatal !== undefined) throw new Error(`${diagnosticText(fatal)} (run ${fatal.hint ?? "rulecast validate"})`)
-
-  const stateDir = ensureProjectState(cacheHome(io.env), root)
-  const report = await audit({
-    project,
-    registry,
-    detection: detectionFor(project, registry, stateDir, createReferenceResolver(root)),
-    stateDir,
-    timeoutMs: project.config.timeouts.verifyMs,
-    metered: values.yes,
-    fresh: values.ci,
-    strict: values.strict,
-  })
-  io.stdout(values.format === "json" ? `${JSON.stringify(report, null, 2)}\n` : terminal(report))
-  return report.passed ? 0 : 1
+  // Every config applies on its own (a monorepo's package configs too), so each is audited: the
+  // nearest one and every one below the directory, as `rulecast run` reaches them.
+  const roots = dedupe([root, ...(await configRootsBelow(io.cwd))])
+  const projects: AuditedProject[] = []
+  for (const dir of roots) {
+    const project = await compile({ root: dir, registry, repos: fetchingRepos(cacheHome(io.env)) })
+    const fatal = project.diagnostics.find((diagnostic) => diagnostic.fatal === true)
+    if (fatal !== undefined) throw new Error(`${diagnosticText(fatal)} (run ${fatal.hint ?? "rulecast validate"})`)
+    const stateDir = ensureProjectState(cacheHome(io.env), dir)
+    const report = await audit({
+      project,
+      registry,
+      detection: detectionFor(project, registry, stateDir, createReferenceResolver(dir)),
+      stateDir,
+      timeoutMs: project.config.timeouts.verifyMs,
+      metered: values.yes,
+      fresh: values.ci,
+      strict: values.strict,
+    })
+    projects.push({ root: path.relative(root, dir).split(path.sep).join("/") || ".", ...report })
+  }
+  const run: AuditRun = {
+    schemaVersion: AUDIT_SCHEMA_VERSION,
+    projects,
+    passed: projects.every((project) => project.passed),
+  }
+  io.stdout(values.format === "json" ? `${JSON.stringify(run, null, 2)}\n` : terminalRun(run))
+  return run.passed ? 0 : 1
 }
