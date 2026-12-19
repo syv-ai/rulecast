@@ -164,7 +164,7 @@ The edit hook is budgeted at p95 under 500 ms on a 30-rule project with warm cac
 
 ## Status
 
-0.22. Before 1.0 the config format and `rulecast run`'s output may change.
+0.23. Before 1.0 the config format and `rulecast run`'s output may change.
 
 Next: adapters for Cursor and OpenCode; Biome; an Azure OpenAI provider.
 
