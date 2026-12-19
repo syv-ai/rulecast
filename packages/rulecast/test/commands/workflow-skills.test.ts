@@ -12,6 +12,7 @@ import { createFixture } from "../helpers/fixture"
 
 const setup = ".agents/skills/rulecast-setup/SKILL.md"
 const addRule = ".agents/skills/rulecast-add-rule/SKILL.md"
+const review = ".agents/skills/rulecast-review/SKILL.md"
 const manifest = ".codex/rulecast-owned-files.json"
 const read = (root: string, file: string) => readFile(path.join(root, file), "utf8")
 const install = (root: string) => runCli(root, ["install", "--agent", "codex"])
@@ -40,6 +41,13 @@ describe("Codex native workflow distribution", () => {
     expect(ruleText).toContain("Never commit")
     expect(ruleText).not.toContain("$ARGUMENTS")
     expect(ruleText).not.toContain("/rulecast:")
+    const reviewText = await read(root, review)
+    expect(reviewText).toContain("name: rulecast-review")
+    expect(reviewText).toContain("supplied after $rulecast-review")
+    expect(reviewText).toContain("$rulecast-add-rule")
+    expect(reviewText).toContain("rulecast review --done")
+    expect(reviewText).not.toContain("$ARGUMENTS")
+    expect(reviewText).not.toContain("/rulecast:")
     for (const text of [setupText, ruleText]) {
       const policy = text.replace(/\s+/g, " ")
       expect(policy).toMatch(/Codex judging provider is unavailable/i)

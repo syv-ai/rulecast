@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: review-asks-before-changing
+description: Asked for a review, the agent starts the review skill, saves the JSON report, and puts the demote proposal to the developer instead of recording a decision or editing the config.
+context:
+  scaffold_script: scaffold.sh

@@ -64,6 +64,10 @@ export async function generateSkillFiles(): Promise<{ target: string; source: st
   )
 }
 
+/** The plugin's skills that also ship as native Codex and Pi workflow skills, `rulecast-<name>`. */
+const WORKFLOW_SKILLS = ["setup", "add-rule", "review"] as const
+const WORKFLOW_SKILL = WORKFLOW_SKILLS.join("|")
+
 export function nativeWorkflowSkill(source: string, name: string, harness: "codex" | "pi" = "codex"): string {
   const providerNote = [
     "## Codex judging provider",
@@ -78,8 +82,8 @@ export function nativeWorkflowSkill(source: string, name: string, harness: "code
     "",
   ].join("\n")
   const pinned = source
-    .replace(/^name: (setup|add-rule)$/m, `name: rulecast-${name}`)
-    .replace(/\/rulecast:(setup|add-rule)/g, (_, skill: string) => `$rulecast-${skill}`)
+    .replace(new RegExp(`^name: (${WORKFLOW_SKILL})$`, "m"), `name: rulecast-${name}`)
+    .replace(new RegExp(`/rulecast:(${WORKFLOW_SKILL})`, "g"), (_, skill: string) => `$rulecast-${skill}`)
     .replace(/^argument-hint:.*\n/gm, "")
     .replace(
       /The developer asked to set rulecast up\. They said: \$ARGUMENTS/,
@@ -88,6 +92,10 @@ export function nativeWorkflowSkill(source: string, name: string, harness: "code
     .replace(
       /The developer asked for: \$ARGUMENTS/,
       "Use the convention supplied after $rulecast-add-rule in the developer's message. With no convention supplied, use what this session showed, as described below.",
+    )
+    .replace(
+      /The developer asked for a review\. Directories they named: \$ARGUMENTS/,
+      "The developer asked for a review. Use any directories supplied after $rulecast-review in the developer's message.",
     )
   const piProviderNote = [
     "## Pi judging provider",
@@ -118,13 +126,16 @@ export function nativeWorkflowSkill(source: string, name: string, harness: "code
 }
 
 export function piWorkflowSkill(source: string, name: string): string {
-  return nativeWorkflowSkill(source, name, "pi").replace(/\$rulecast-(setup|add-rule)/g, "/skill:rulecast-$1")
+  return nativeWorkflowSkill(source, name, "pi").replace(
+    new RegExp(`\\$rulecast-(${WORKFLOW_SKILL})`, "g"),
+    "/skill:rulecast-$1",
+  )
 }
 
 export async function generateWorkflowAssets(): Promise<{ target: string; source: string }[]> {
   const version = await packageVersion()
   const skills = await Promise.all(
-    ["setup", "add-rule"].map(async (name) => {
+    WORKFLOW_SKILLS.map(async (name) => {
       const source = await readFile(path.join(repoRoot, `plugins/rulecast/skills/${name}/SKILL.md`), "utf8")
       return {
         file: `.agents/skills/rulecast-${name}/SKILL.md`,
@@ -134,7 +145,7 @@ export async function generateWorkflowAssets(): Promise<{ target: string; source
   )
   const embedded = `export const CODEX_WORKFLOW_FILES = [\n${skills.map(({ file, content }) => `  {\n    file: ${JSON.stringify(file)},\n    content:\n      ${JSON.stringify(content)},\n    protected: true,\n  },`).join("\n")}\n]\n`
   const piSkills = await Promise.all(
-    ["setup", "add-rule"].map(async (name) => ({
+    WORKFLOW_SKILLS.map(async (name) => ({
       file: `.pi/skills/rulecast-${name}/SKILL.md`,
       content: piWorkflowSkill(
         withPinnedDocs(

@@ -10,7 +10,7 @@
     {
       "name": "rulecast",
       "source": "./plugins/rulecast",
-      "description": "Skills for working with rulecast: add-rule turns a convention into a rulecast rule, with the developer deciding."
+      "description": "Skills for working with rulecast: add-rule turns a convention into a rulecast rule, and review turns the evidence since the last review into proposals, with the developer deciding."
     }
   ]
 }

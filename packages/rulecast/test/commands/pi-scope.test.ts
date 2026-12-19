@@ -16,6 +16,7 @@ async function put(root: string, file: string, text: string) {
 }
 const setup = "skills/rulecast-setup/SKILL.md"
 const addRule = "skills/rulecast-add-rule/SKILL.md"
+const review = "skills/rulecast-review/SKILL.md"
 
 async function fixture() {
   const root = await createFixture()
@@ -48,6 +49,10 @@ describe("Pi user-wide workflows", () => {
     expect(ruleText).toContain("Offer once per convention per session")
     expect(ruleText).toContain("Never commit")
     expect(ruleText).not.toContain("$ARGUMENTS")
+    const reviewText = await read(agent, review)
+    expect(reviewText).toContain("supplied after /skill:rulecast-review")
+    expect(reviewText).toContain("/skill:rulecast-add-rule")
+    expect(reviewText).not.toContain("$ARGUMENTS")
     expect(ruleText).not.toContain("Codex judging provider")
     expect((await runCli(root, ["install", "--agent", "pi", "--scope", "personal"], "", env)).stdout).not.toContain(
       "wrote ",
