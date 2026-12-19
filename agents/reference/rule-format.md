@@ -37,6 +37,7 @@ repos:
 | `exclude` | `^$` | Regex no rule's files may match |
 | `default_stages` | none | Stages for rules without `stages` |
 | `conventions` | none | Where new conventions are written: a file, or a folder of files by area, relative to this config. A config without one uses the nearest config above that names one; `rulecast list` shows which. It may not exist yet (a warning) |
+| `review_docs` | `[]` | Docs `rulecast review` mines for conventions besides where they usually live (`AGENTS.md` or `CLAUDE.md`, a contributing guide, the README at a config's root, decision records under `adr/` or `decisions/`): files or folders, relative to this config. The `conventions` doc is never mined, even when listed |
 | `not_checked` | `[]` | Conventions considered and left without a rule: a list of `{ context: "@docs/x.md#section", reason: "…" }`. `rulecast list` shows them, so a later session does not propose the rule again. `context` is checked like a rule's, but every problem with an entry is a warning: a missing file or section, a misspelt key or a missing `reason`. `validate`, `doctor` and `list` say it, `validate` still exits 0, and the entry is ignored while the rest of the config loads |
 | `context.mode` | `inject` | Default reference mode: `inject` or `read` |
 | `context.max_bytes` | `32768` | A larger reference is delivered as `read` |

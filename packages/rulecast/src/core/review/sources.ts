@@ -6,7 +6,7 @@ import { z } from "zod"
 import { isNotFound } from "../errors"
 import type { Env } from "../home"
 import type { Adapter, TranscriptEntry } from "../types"
-import { type DocSkip, type DocUnit, docUnitsOf, listDocUnits } from "./docs"
+import { type DocScope, type DocUnit, docUnitsOf, listDocUnits } from "./docs"
 
 /**
  * What `rulecast review` gives `/rulecast:review` to mine: a projection of each source, never the raw
@@ -222,7 +222,7 @@ export async function discoverSources(input: {
   dirs: readonly string[]
   env: Env
   adapters: Discovering
-  skip: DocSkip
+  docs: DocScope
 }): Promise<SourceRef[]> {
   const units = new Map<string, UnitSource>()
   for (const dir of input.dirs) {
@@ -241,7 +241,7 @@ export async function discoverSources(input: {
       }
     }
   }
-  for (const unit of await listDocUnits(input.top, input.skip)) {
+  for (const unit of await listDocUnits(input.top, input.docs)) {
     const source = docSource(unit)
     if (!units.has(source.id)) units.set(source.id, source)
   }

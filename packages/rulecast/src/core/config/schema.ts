@@ -241,6 +241,20 @@ export const configSchema = z
      * transform (notCheckedOf), so a malformed entry is set aside rather than failing the config.
      */
     not_checked: z.unknown().optional(),
+    /**
+     * Docs `rulecast review` mines for conventions besides where they usually live (the agent doc,
+     * the contributing guide, a config root's README, decision records): files or folders, relative
+     * to this config's directory.
+     */
+    review_docs: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .refine((value) => !path.isAbsolute(value), "must be relative to the config's directory"),
+      )
+      .default([]),
     context: z
       .object({
         mode: z.enum(["inject", "read"]).default("inject"),
@@ -332,6 +346,7 @@ export const configSchema = z
     defaultStages: input.default_stages ?? null,
     conventions: input.conventions,
     ...notCheckedOf(input.not_checked),
+    reviewDocs: input.review_docs,
     context: { mode: input.context.mode, maxBytes: input.context.max_bytes },
     maxMatchesPerRule: input.max_matches_per_rule,
     maxFileBytes: input.max_file_bytes,

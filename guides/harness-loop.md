@@ -40,9 +40,9 @@ The skill adds **new lessons**: conventions no rule covers yet. It looks for the
 
 - **Agent transcripts.** Only your own words count: what you typed, your answers to the agent's questions, and your feedback when you rejected a tool call. Each comes with the few things the agent did just before it. `rulecast review --sources` prints this condensed view, so the skill never reads tool output, subagent reports or other sessions' messages, which make up nearly all of a transcript.
 - **Agent memories.** The notes your agent keeps between sessions, such as Claude Code's `memory/` files.
-- **Docs.** The README, `AGENTS.md` or `CLAUDE.md`, the contributing guide, `docs/` and decision records. Your conventions doc is left out, because review's repair proposals already cover it. So is any section a rule cites.
+- **Docs.** Where conventions usually live: `AGENTS.md` or `CLAUDE.md`, the contributing guide, the README at each config's root, and decision records. List any other docs in the config's `review_docs`. Your conventions doc is left out, because review's repair proposals already cover it. So is any section a rule cites.
 
-A lesson needs support. Either a doc states it, or it comes up in at least two sessions, where a memory counts as one. A remark in one conversation is not yet a convention. An adopted lesson goes through `/rulecast:add-rule`. Each review reads only what is new: transcripts past the line the last review reached, and memories and doc sections whose text has changed.
+A lesson needs support. Either a doc states it, or it comes up in at least two sessions, where a memory counts as one. A remark in one conversation is not yet a convention. An adopted lesson goes through `/rulecast:add-rule`. When a review finds more than 10 new lessons, as a first review of a project with few rules can, the skill puts them on a review page instead of asking about each in the chat. Each review reads only what is new: transcripts past the line the last review reached, and memories and doc sections whose text has changed.
 
 A declined proposal is not proposed again. A skipped one can come back.
 

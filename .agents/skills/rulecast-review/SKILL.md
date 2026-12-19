@@ -48,6 +48,8 @@ Skip this step when `sources` has no memory or doc and no transcript with `devel
 
 ## 3. Decide, one at a time
 
+With more than 10 new lessons, as on a first review of a project with few rules, don't ask about them in the chat: put them on the review page, as section 3a of [CONVENTIONS.md](https://raw.githubusercontent.com/syv-ai/rulecast/v0.22.0/agents/CONVENTIONS.md) describes for many candidates, with each lesson's words and sources, and read the developer's decisions back from it. A kept lesson is adopted, a declined one declined, and an undecided one skipped. Ask about the proposals and the existing corrections in the chat as below.
+
 Go through each project's proposals in the report's order (repair, demote, promote, graduate), then the new lessons, then the existing corrections grouped by rule. Ask with your harness's question tool, or in plain text if it has none, and wait for the answer before the next:
 
 - **A proposal:** what changes (`rule` or `subject`, `from` → `to`), its `why` and `evidence`, and your recommendation. Options: **adopt**; **skip** (nothing is recorded, and it can come back at a later review); **decline** (recorded, and never proposed again).

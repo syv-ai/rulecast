@@ -16,7 +16,7 @@ import { checkoutOf, insideWorkTree } from "../core/git"
 import { cacheHome, ensureProjectState, projectPath } from "../core/home"
 import { configRootsAbove, configRootsBelow, dedupe } from "../core/projects"
 import { fetchingRepos } from "../core/repos/provider"
-import { docSkip } from "../core/review/docs"
+import { docScope } from "../core/review/docs"
 import { before, type Effect, effect, HELD_MIN_TURNS, type MetricEvidence } from "../core/review/effects"
 import {
   type AdoptedEvent,
@@ -275,7 +275,7 @@ async function review(
     dirs: dedupe([topmost, ...roots]),
     env: io.env,
     adapters: ADAPTERS,
-    skip: docSkip(topmost, await workspaceProjects(topmost, projects, registry, io)),
+    docs: docScope(topmost, await workspaceProjects(topmost, projects, registry, io)),
   })
   const fresh = unreviewed(state, { records: [], sources: [] }, discovered)
   return {
