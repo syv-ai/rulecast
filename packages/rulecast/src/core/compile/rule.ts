@@ -13,6 +13,7 @@ import {
   ReferenceSyntaxError,
 } from "../references"
 import { CORE_VARIABLES, REMOVED_VARIABLES, templateVariables } from "../template"
+import { plural } from "../text"
 import type { Match, Severity } from "../types"
 import { isOlder, requiresNewerMessage, VERSION } from "../version"
 
@@ -526,8 +527,6 @@ function lineCount(code: string): number {
   const lines = code.split(/\r?\n/)
   return Math.max(1, lines.at(-1) === "" ? lines.length - 1 : lines.length)
 }
-
-const plural = (count: number, word: string) => `${count} ${count === 1 ? word : `${word}s`}`
 
 const lines = (code: string) => plural(lineCount(code), "line")
 

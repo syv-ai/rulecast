@@ -4,6 +4,7 @@ import path from "node:path"
 import { CONFIG_FILE } from "../core/config/load"
 import { errorMessage } from "../core/errors"
 import { planHooks, resolveInstallTarget } from "../core/hook-plan"
+import { plural } from "../core/text"
 import type { Adapter, InstallScope } from "../core/types"
 import {
   addCatalogRules,
@@ -61,8 +62,6 @@ export interface PlanContext {
 }
 
 export class PlanError extends Error {}
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 /** "+llm.model haiku", or "llm.model sonnet → haiku" when an existing value is replaced. */
 function settingText(change: SettingChange): string {
