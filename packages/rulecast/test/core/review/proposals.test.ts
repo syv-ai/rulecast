@@ -39,14 +39,21 @@ const stats = (id: string, extra: Partial<RuleStats> = {}): RuleStats => ({
   repeatRate: 0,
   suppressionRate: 0,
   noisy: [],
+  effectiveFalsePositives: { count: 0, fired: 0 },
   effectiveFalsePositiveRate: 0,
   overBudget: false,
   sessions: 0,
   ...extra,
 })
 
-/** Meets every promote threshold but `existing`. */
-const promotable = (id: string) => stats(id, { fired: 10, fixed: 8, effectiveFalsePositiveRate: 0.02 })
+/** Meets every promote threshold but `existing`: 1 of 50 agent findings left is exactly BLOCKING_MAX_EFP. */
+const promotable = (id: string) =>
+  stats(id, {
+    fired: 50,
+    fixed: 40,
+    effectiveFalsePositives: { count: BLOCKING_MAX_EFP * 50, fired: 50 },
+    effectiveFalsePositiveRate: 0.02,
+  })
 
 const audited = (id: string, proof: ProofStatus): AuditedRule => ({
   id,
@@ -199,13 +206,14 @@ describe("promote", () => {
     const list = propose({ rules: warning, stats: [promotable("r")], existing: { r: 0 } })
     expect(summary(list)).toEqual([{ kind: "promote", rule: "r", subject: null, from: "warning", to: "error" }])
     expect(list[0]!.expected).toEqual({ metric: "correctionsPerTurn", direction: "down" })
-    expect(list[0]!.evidence).toMatchObject({ fired: 10, fixed: 8, existing: 0 })
+    expect(list[0]!.evidence).toMatchObject({ fired: 50, fixed: 40, existing: 0 })
   })
 
   test.each([
     ["too few fired", { fired: HOLDS_MIN_FIRED - 1, fixed: HOLDS_MIN_FIRED - 1 }],
-    ["too noisy", { effectiveFalsePositiveRate: BLOCKING_MAX_EFP + 0.01 }],
-    ["too few fixed", { fixed: Math.ceil(10 * HOLDS_MIN_FIXED_SHARE) - 1 }],
+    // 0.024 shows as 0.02 to two decimals, yet is over the threshold.
+    ["too noisy", { effectiveFalsePositives: { count: 12, fired: 500 }, effectiveFalsePositiveRate: 0.02 }],
+    ["too few fixed", { fixed: Math.ceil(50 * HOLDS_MIN_FIXED_SHARE) - 1 }],
   ])("a threshold missed blocks it: %s", (_, miss) => {
     expect(propose({ rules: warning, stats: [{ ...promotable("r"), ...miss }], existing: { r: 0 } })).toEqual([])
   })

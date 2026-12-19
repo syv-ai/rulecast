@@ -172,14 +172,26 @@ export const NOISY_SUPPRESSION_RATE = 0.2
 export const NOISE_BUDGET = 0.1
 export const NOISE_MIN_FIRED = 5
 
+export interface EffectiveFalsePositives {
+  count: number
+  fired: number
+}
+
+/**
+ * The exact share, 0 with none fired: what every threshold compares (a two-decimal rate would let
+ * 0.024 pass 0.02).
+ */
+export const effectiveFalsePositiveShare = ({ count, fired }: EffectiveFalsePositives): number =>
+  fired === 0 ? 0 : count / fired
+
 /**
  * Per rule, its effective false positives (Tricorder): the agents' findings nobody acted on (still
  * there at a stop when the log ends) or wanted silenced (suppressed, or under an ignore that silenced
  * nothing), each once, `count`, out of the agents' findings, `fired`. A run's findings are left out
  * of both: one a CI run reports and nobody has fixed yet is not noise.
  */
-export function effectiveFalsePositives(lives: readonly FindingLife[]): Map<string, { count: number; fired: number }> {
-  const byRule = new Map<string, { count: number; fired: number }>()
+export function effectiveFalsePositives(lives: readonly FindingLife[]): Map<string, EffectiveFalsePositives> {
+  const byRule = new Map<string, EffectiveFalsePositives>()
   for (const life of lives) {
     if (isRun(life)) continue
     const entry = byRule.get(life.rule) ?? { count: 0, fired: 0 }
@@ -211,7 +223,9 @@ export interface RuleStats {
   /** Findings suppressed or with an attempt to suppress them, over `fired`: the agent wanted each one silenced. */
   suppressionRate: number
   noisy: ("repeats" | "suppressed")[]
-  /** `effectiveFalsePositives` over the agents' findings; 0 with none. */
+  /** The agents' findings nobody acted on or wanted silenced, of the agents' findings (`effectiveFalsePositives`). */
+  effectiveFalsePositives: EffectiveFalsePositives
+  /** Their share, to two decimals; 0 with none. Thresholds compare `effectiveFalsePositiveShare`. */
   effectiveFalsePositiveRate: number
   /** Over NOISE_BUDGET, with at least NOISE_MIN_FIRED of the agents' findings. */
   overBudget: boolean
@@ -254,7 +268,6 @@ export function ruleStats(lives: readonly FindingLife[]): RuleStats[] {
     if (fired >= NOISY_MIN_FIRED && repeatRate >= NOISY_REPEAT_RATE) noisy.push("repeats")
     if (fired >= NOISY_MIN_FIRED && suppressionRate >= NOISY_SUPPRESSION_RATE) noisy.push("suppressed")
     const efp = noise.get(rule) ?? { count: 0, fired: 0 }
-    const effectiveFalsePositiveRate = rate(efp.count, efp.fired)
     return {
       rule,
       fired,
@@ -271,9 +284,9 @@ export function ruleStats(lives: readonly FindingLife[]): RuleStats[] {
       repeatRate,
       suppressionRate,
       noisy,
-      effectiveFalsePositiveRate,
-      // On the exact ratio: the shown rate is rounded.
-      overBudget: efp.fired >= NOISE_MIN_FIRED && efp.count / efp.fired > NOISE_BUDGET,
+      effectiveFalsePositives: efp,
+      effectiveFalsePositiveRate: rate(efp.count, efp.fired),
+      overBudget: efp.fired >= NOISE_MIN_FIRED && effectiveFalsePositiveShare(efp) > NOISE_BUDGET,
       sessions: new Set(group.filter((life) => !isRun(life)).map((life) => life.session)).size,
     }
   })

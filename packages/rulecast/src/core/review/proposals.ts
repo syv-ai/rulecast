@@ -6,7 +6,7 @@ import type { CompiledProject } from "../compile/project"
 import type { CompiledRule } from "../compile/rule"
 import type { DetectorRegistry } from "../detection/registry"
 import { delivers } from "../detection/select"
-import { NOISE_BUDGET, type RuleStats } from "../stats/derive"
+import { effectiveFalsePositiveShare, NOISE_BUDGET, type RuleStats } from "../stats/derive"
 import type { Correction } from "./log"
 import { type Metric, PROPOSAL_KINDS, type ProposalKind } from "./types"
 
@@ -138,7 +138,12 @@ export function proposals(input: ProposalInput): Proposal[] {
 
     // promote: a missing measure blocks it as surely as an instance does.
     const existing = input.existing.get(rule.id)
-    if (rule.severity === "warning" && holds && stat.effectiveFalsePositiveRate <= BLOCKING_MAX_EFP && existing === 0) {
+    if (
+      rule.severity === "warning" &&
+      holds &&
+      effectiveFalsePositiveShare(stat.effectiveFalsePositives) <= BLOCKING_MAX_EFP &&
+      existing === 0
+    ) {
       out.push({
         kind: "promote",
         rule: rule.id,
