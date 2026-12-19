@@ -1,10 +1,17 @@
 import { createHash } from "node:crypto"
-import { realpathSync, statSync } from "node:fs"
+import { type Dirent, realpathSync, statSync } from "node:fs"
 import { readdir } from "node:fs/promises"
 import path from "node:path"
 
 import { isNotFound, UsageError } from "../errors"
-import { type FindingsRecord, readFindingsLog, readRecordsFile, segmentOf } from "./log"
+import {
+  FINDINGS_LOG,
+  FINDINGS_LOG_ROTATED,
+  type FindingsRecord,
+  readFindingsLog,
+  readRecordsFile,
+  segmentOf,
+} from "./log"
 
 /**
  * Where findings records come from (ports and adapters): the local cache the hooks append to, or a
@@ -53,6 +60,8 @@ const real = (dir: string) => {
 export const sessionPartition = (record: FindingsRecord, project: string): string =>
   `session:${record.p ?? project}:${record.s}`
 
+const CACHE_FILES = [FINDINGS_LOG, FINDINGS_LOG_ROTATED]
+
 /** A cache's two log files, rotated first: each record in its session's partition. */
 async function cacheRecords(dir: string, project: string): Promise<{ records: SourcedRecord[]; skipped: number }> {
   const log = await readFindingsLog(dir)
@@ -68,29 +77,45 @@ export function localSource(stateDir: string): EvidenceSource {
 }
 
 /**
- * A directory of evidence: its segments (`findings-<id>.jsonl`), each its own partition, and a copied
- * cache's `findings.jsonl` and `findings.1.jsonl`. Nothing else in it is read.
+ * A directory of evidence, and every directory below it, so a CI artifact download (one folder per
+ * artifact) is read as it lands: its segments (`findings-<id>.jsonl`), each its own partition, and
+ * any copied cache's `findings.jsonl` and `findings.1.jsonl`. A segment is content-addressed, so the
+ * same one in two folders is read once. Nothing else in it is read.
  */
 export function directorySource(dir: string): EvidenceSource {
   return {
     label: path.resolve(dir),
     key: real(dir),
     async read(project) {
-      let names: string[]
+      let entries: Dirent[]
       try {
-        names = await readdir(dir)
+        entries = await readdir(dir, { recursive: true, withFileTypes: true })
       } catch (error) {
         if (isNotFound(error)) throw new Error(`${path.resolve(dir)}: no such directory`)
         throw error
       }
-      const read = await cacheRecords(dir, project)
-      for (const name of names.sort()) {
-        const segment = segmentOf(name)
-        if (segment === null) continue
-        const file = await readRecordsFile(path.join(dir, name))
-        if (file === null) continue
-        read.records.push(...file.records.map((record) => ({ record, partition: `segment:${segment}` })))
-        read.skipped += file.skipped
+      const files = entries
+        .filter((entry) => entry.isFile())
+        .map((entry) => path.join(entry.parentPath, entry.name))
+        .sort()
+      const caches = new Set(
+        files.filter((file) => CACHE_FILES.includes(path.basename(file))).map((file) => path.dirname(file)),
+      )
+      const read: { records: SourcedRecord[]; skipped: number } = { records: [], skipped: 0 }
+      for (const cache of [...caches].sort()) {
+        const copied = await cacheRecords(cache, project)
+        read.records.push(...copied.records)
+        read.skipped += copied.skipped
+      }
+      const seen = new Set<string>()
+      for (const file of files) {
+        const segment = segmentOf(path.basename(file))
+        if (segment === null || seen.has(segment)) continue
+        seen.add(segment)
+        const segmentFile = await readRecordsFile(file)
+        if (segmentFile === null) continue
+        read.records.push(...segmentFile.records.map((record) => ({ record, partition: `segment:${segment}` })))
+        read.skipped += segmentFile.skipped
       }
       return read
     },

@@ -13,6 +13,7 @@ import { UsageError } from "../core/errors"
 import { checkoutOf, git, repositoryTop } from "../core/git"
 import { CHECKOUT_FILE, cacheHome, projectPath, projectStateDir } from "../core/home"
 import { cachedRepos } from "../core/repos/provider"
+import { correctionsIn } from "../core/review/effects"
 import { type Correction, readReviewLog } from "../core/review/log"
 import {
   agentTurns,
@@ -21,6 +22,7 @@ import {
   effectiveFalsePositiveShare,
   type FindingLife,
   isAgentTurn,
+  isRun,
   NOISE_BUDGET,
   NOISE_MIN_FIRED,
   type RuleStats,
@@ -56,6 +58,7 @@ import {
   weekOf,
   weekRows,
 } from "../core/stats/weekly"
+import { plural } from "../core/text"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
 
@@ -71,13 +74,14 @@ export interface StatsDocument {
   }
   sessions: number
   /**
-   * Corrections the developer confirmed in a review (the review log), by the turn they corrected, per
-   * agent turn: the outer measure, which the harness loop drives down. Null with no agent turn.
+   * Corrections the developer confirmed in a review (the review log), by the turn they corrected and
+   * made in one of the window's agent sessions, per agent turn: the outer measure, which the harness
+   * loop drives down. Null with no agent turn.
    */
   correctionsPerTurn: number | null
   /** The agents' findings nobody acted on or wanted silenced, over every rule; null with none. */
   effectiveFalsePositiveRate: number | null
-  /** How many rules are over the noise budget. */
+  /** How many rules the config still delivers are over the noise budget. */
   overBudget: number
   /**
    * Of the corrections that made a rule or were declined, the share that made a mechanical rule
@@ -324,13 +328,14 @@ const percent = (rate: number) => `${Math.round(rate * 100)}%`
 
 /** What the three numbers are made of, for the terminal to show beside them. */
 interface HarnessCounts {
-  /** Corrections whose corrected turn is in the window. */
+  /** Corrections whose corrected turn is in the window, made in one of its agent sessions. */
   corrections: number
   /** Of those, the ones that made a rule or were declined, and the ones that made a mechanical rule. */
   decided: number
   graduated: number
   turns: number
   efp: EffectiveFalsePositives
+  /** Of the rules over the noise budget, those the config still delivers. */
   overBudget: number
 }
 
@@ -338,13 +343,16 @@ interface HarnessCounts {
  * The harness loop's three numbers (PDCA's Check): corrections per agent turn (the outer measure),
  * effective false positives (the noise, Tricorder's) and the graduation rate (the strength). The
  * corrections come from the review log and count in the window by `turnAt`, when the corrected turn
- * happened, not when a review recorded them.
+ * happened, not when a review recorded them; per turn, only those made in the window's agent
+ * sessions (`correctionsIn`), so numerator and denominator are one sample. `windowed`: with their
+ * own session ids, not `--worktrees`' tagged ones. `delivering`: the rules the config delivers.
  */
 function harnessCounts(
   windowed: readonly FindingsRecord[],
   rules: readonly RuleStats[],
   corrections: readonly Correction[],
   from: string | undefined,
+  delivering: ReadonlySet<string>,
 ): HarnessCounts {
   const corrected = corrections.filter((correction) => from === undefined || correction.turnAt >= from)
   const decided = corrected.filter((correction) => correction.outcome !== "existing")
@@ -354,14 +362,14 @@ function harnessCounts(
     efp.fired += rule.effectiveFalsePositives.fired
   }
   return {
-    corrections: corrected.length,
+    corrections: correctionsIn(windowed, corrected).length,
     decided: decided.length,
     graduated: decided.filter(
       (correction) => correction.outcome === "rule" && MECHANICAL_LAYERS.includes(correction.layer),
     ).length,
     turns: agentTurns(windowed),
     efp,
-    overBudget: rules.filter((rule) => rule.overBudget).length,
+    overBudget: rules.filter((rule) => rule.overBudget && delivering.has(rule.rule)).length,
   }
 }
 
@@ -381,11 +389,8 @@ function harnessLines(document: StatsDocument, counts: HarnessCounts): string[] 
   const perTurn =
     document.correctionsPerTurn === null
       ? "- (no agent turns)"
-      : `${Math.round(document.correctionsPerTurn * 1000) / 1000} (${counts.corrections} in ${counts.turns} ${counts.turns === 1 ? "turn" : "turns"})`
-  const over =
-    counts.overBudget === 0
-      ? ""
-      : `; ${counts.overBudget} ${counts.overBudget === 1 ? "rule" : "rules"} over the noise budget`
+      : `${Math.round(document.correctionsPerTurn * 1000) / 1000} (${counts.corrections} in ${plural(counts.turns, "turn")})`
+  const over = counts.overBudget === 0 ? "" : `; ${plural(counts.overBudget, "rule")} over the noise budget`
   const noise =
     document.effectiveFalsePositiveRate === null
       ? "- (no agent findings)"
@@ -393,7 +398,7 @@ function harnessLines(document: StatsDocument, counts: HarnessCounts): string[] 
   const graduation =
     document.graduationRate === null
       ? "- (no correction made a rule or was declined)"
-      : `${percent(document.graduationRate)} (${counts.graduated} of ${counts.decided} corrections made a ${MECHANICAL_LAYERS.slice(0, -1).join(", ")} or ${MECHANICAL_LAYERS.at(-1)} rule)`
+      : `${percent(document.graduationRate)} (${counts.graduated} of ${plural(counts.decided, "correction")} made a ${MECHANICAL_LAYERS.slice(0, -1).join(", ")} or ${MECHANICAL_LAYERS.at(-1)} rule)`
   return [
     `corrections per agent turn: ${perTurn}`,
     `effective false positives: ${noise}`,
@@ -455,8 +460,8 @@ function weeklyLines(weekly: StatsDocument["weekly"], several: boolean): string[
       const files = rule.recurringFiles.slice(0, SHOWN_FILES).map(({ file, sessions, checkouts }) =>
         // Which checkouts, only when there are several to tell apart (`--worktrees`).
         several && checkouts !== undefined && checkouts.length > 0
-          ? `${file} (${sessions} sessions; in ${checkouts.join(", ")})`
-          : `${file} (${sessions} sessions)`,
+          ? `${file} (${plural(sessions, "session")}; in ${checkouts.join(", ")})`
+          : `${file} (${plural(sessions, "session")})`,
       )
       const more = rule.recurringFileCount - files.length
       out.push(`  ${rule.rule}: ${files.join(", ")}${more > 0 ? `, and ${more} more` : ""}`)
@@ -494,7 +499,9 @@ function injectedLines(injected: InjectedStats): string[] {
   for (const one of injected.sessions.slice(0, INJECTED_SHOWN)) {
     const heavy = injected.heavySessions.includes(one.session) ? `  (over ${count(PER_TURN_FLAG_TOKENS)} a turn)` : ""
     const rate = one.perTurn === null ? "no stop recorded" : `${count(one.perTurn)} a turn`
-    out.push(`  session ${one.session}: ${count(one.tokens)} over ${count(one.turns)} turns, ${rate}${heavy}`)
+    out.push(
+      `  session ${one.session}: ${count(one.tokens)} over ${count(one.turns)} ${one.turns === 1 ? "turn" : "turns"}, ${rate}${heavy}`,
+    )
   }
   if (injected.large.length > 0) {
     const largest = injected.large[0]!
@@ -507,7 +514,9 @@ function injectedLines(injected: InjectedStats): string[] {
     out.push("  doc sections by cost:")
     for (const doc of injected.docs.slice(0, INJECTED_SHOWN)) {
       const rules = doc.rules.length === 0 ? "" : ` (${doc.rules.join(", ")})`
-      out.push(`    ${doc.ref}: ${count(doc.tokens)} over ${count(doc.deliveries)} deliveries${rules}`)
+      out.push(
+        `    ${doc.ref}: ${count(doc.tokens)} over ${count(doc.deliveries)} ${doc.deliveries === 1 ? "delivery" : "deliveries"}${rules}`,
+      )
     }
   }
   return out
@@ -516,15 +525,13 @@ function injectedLines(injected: InjectedStats): string[] {
 function terminal(document: StatsDocument, counts: HarnessCounts): string {
   const out: string[] = []
   const since = document.window.since ?? document.window.firstRecord
-  const sessions = `${document.sessions} ${document.sessions === 1 ? "session" : "sessions"}`
+  const sessions = plural(document.sessions, "session")
   if (document.checkouts !== undefined) {
     const named = document.checkouts.map(
       (checkout) =>
         `${checkout.name}${checkout.exists ? "" : " (removed)"}${checkout.records === 0 ? " (nothing logged)" : ""}`,
     )
-    out.push(
-      `${document.checkouts.length} ${document.checkouts.length === 1 ? "checkout" : "checkouts"}: ${named.join(", ")}`,
-    )
+    out.push(`${plural(document.checkouts.length, "checkout")}: ${named.join(", ")}`)
   }
   // Only a weekly summary: the log itself holds nothing yet.
   out.push(since === null ? `${sessions} in the log` : `${sessions} since ${since}`, "")
@@ -584,7 +591,7 @@ function terminal(document: StatsDocument, counts: HarnessCounts): string {
     const runs = document.runs
     const ran = document.neverFired.filter((rule) => (runs[rule] ?? 0) > 0)
     if (ran.length > 0) {
-      const counted = ran.map((rule) => `${rule} (${runs[rule]} ${runs[rule] === 1 ? "check" : "checks"})`)
+      const counted = ran.map((rule) => `${rule} (${plural(runs[rule]!, "check")})`)
       out.push(`ran but never fired: ${counted.join(", ")}`, "")
     }
   }
@@ -597,7 +604,10 @@ function terminal(document: StatsDocument, counts: HarnessCounts): string {
   if (document.injected !== undefined) out.push(...injectedLines(document.injected), "")
   if (document.window.truncated) out.push("the log was rotated: findings older than its first record are gone", "")
   if (document.skippedLines !== undefined)
-    out.push(`${document.skippedLines} unreadable lines in the log were skipped`, "")
+    out.push(
+      `${plural(document.skippedLines, "unreadable line")} in the log ${document.skippedLines === 1 ? "was" : "were"} skipped`,
+      "",
+    )
   return `${out.join("\n").trimEnd()}\n`
 }
 
@@ -724,7 +734,13 @@ export async function statsCommand(
   )
   const review = await readReviewLog(root)
   const skippedLines = skipped + review.skipped
-  const counts = harnessCounts(windowed, rules, review.state.corrections, from)
+  const counts = harnessCounts(
+    windowed.map((record) => ({ ...record, s: sessionOf(record) })),
+    rules,
+    review.state.corrections,
+    from,
+    new Set(project.rules.filter((rule) => rule.enabled && delivers(rule)).map((rule) => rule.id)),
+  )
   const injectedRecords = loaded
     .flatMap((one) => one.injected)
     .filter((record) => from === undefined || record.at >= from)
@@ -757,8 +773,11 @@ export async function statsCommand(
       lastRecord,
       truncated: rotated && (from === undefined || (firstRecord !== null && firstRecord > from)),
     },
-    // A session that has read docs but not stopped yet is one too.
-    sessions: new Set([...windowed.map(sessionOf), ...injectedRecords.map((record) => untagged(record.s))]).size,
+    // The agents' sessions, not runs'; one that has read docs but not stopped yet is one too.
+    sessions: new Set([
+      ...windowed.filter((record) => !isRun(record)).map(sessionOf),
+      ...injectedRecords.map((record) => untagged(record.s)),
+    ]).size,
     ...harnessNumbers(counts),
     rules,
     ...(notCompiled.length > 0

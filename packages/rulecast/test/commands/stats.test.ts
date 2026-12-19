@@ -301,6 +301,7 @@ describe("rulecast stats", () => {
     const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
     expect(document.skippedLines).toBe(1)
     expect(document.rules[0]).toMatchObject({ rule: RULE, open: 1 })
+    expect((await runCli(root, ["stats"])).stdout).toContain("1 unreadable line in the log was skipped")
   })
 
   test("with no log yet it says so and exits 0", async () => {
@@ -452,6 +453,24 @@ describe("rulecast stats", () => {
         `  ${RULE}: ${USERS} (3 sessions)`,
       ].join("\n"),
     )
+  })
+})
+
+describe("rulecast stats: runs are no agent sessions (D40)", () => {
+  test("the session count, the weekly sessions and recurring files leave runs out", async () => {
+    // One file fires in two agent sessions and in a CI run's: not yet three sessions.
+    const at = (minute: number) => `2026-10-06T08:${String(minute).padStart(2, "0")}:00.000Z`
+    const records = [
+      record(at(0), "edit", [["a", RULE, "delivered"]], "s1"),
+      record(at(1), "edit", [["b", RULE, "delivered"]], "s2"),
+      { ...record(at(2), "run", [["c", RULE, "delivered"]]), s: "run:feat", a: RUN_AGENT },
+    ]
+    const root = await projectWithLog(records)
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document.sessions).toBe(2)
+    const trend = document.weekly.rules[0]
+    expect(trend.weeks.map((week: { sessions: number }) => week.sessions)).toEqual([2])
+    expect(trend.recurringFileCount).toBe(0)
   })
 })
 
@@ -686,7 +705,8 @@ describe("rulecast stats --from", () => {
     ])
     await writeSegment(dir, [run("2026-10-02T11:00:00.000Z", ".", [])])
     const document = JSON.parse((await runCli(root, ["stats", "--from", dir, "--format", "json"])).stdout)
-    expect(document.sessions).toBe(2)
+    // The agent's session; a run is none (D40).
+    expect(document.sessions).toBe(1)
     const rule = document.rules.find((entry: { rule: string }) => entry.rule === RULE)
     expect([rule.fired, rule.fixed]).toEqual([2, 2])
   })
@@ -700,13 +720,13 @@ describe("rulecast stats --from", () => {
 })
 
 describe("rulecast stats: the three numbers", () => {
-  const correction = (turnAt: string, outcome: CorrectionOutcome): Correction => ({
+  const correction = (turnAt: string, outcome: CorrectionOutcome, s: string): Correction => ({
     v: 1,
     ev: "correction",
     at: "2026-10-20T10:00:00.000Z",
     turnAt,
     p: ".",
-    s: "s1",
+    s,
     sentence: "x",
     ...outcome,
   })
@@ -723,11 +743,23 @@ describe("rulecast stats: the three numbers", () => {
     }))
     const root = await projectWithLog([...stops, ...runs])
     await appendReviewEvents(root, [
-      correction("2026-10-01T10:05:00.000Z", { outcome: "rule", rule: "r", layer: "detector" }),
-      correction("2026-10-01T10:06:00.000Z", { outcome: "declined", rule: null, layer: null }),
+      correction("2026-10-01T10:05:00.000Z", { outcome: "rule", rule: "r", layer: "detector" }, "s5"),
+      correction("2026-10-01T10:06:00.000Z", { outcome: "declined", rule: null, layer: null }, "s6"),
     ])
     return root
   }
+
+  test("corrections per turn counts only corrections made in the sessions the evidence holds (D36)", async () => {
+    const root = await harness()
+    // A teammate's session this machine has no turns of, and a run's: neither is in the sample.
+    const existing = { outcome: "existing", rule: "r", layer: null } as const
+    await appendReviewEvents(root, [
+      correction("2026-10-01T10:07:00.000Z", existing, "teammate"),
+      correction("2026-10-02T10:00:00.000Z", existing, "run:feat"),
+    ])
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document.correctionsPerTurn).toBe(0.2)
+  })
 
   test("corrections per agent turn, effective false positives and the graduation rate lead the report", async () => {
     const root = await harness()
@@ -764,6 +796,19 @@ describe("rulecast stats: the three numbers", () => {
     expect(document).toMatchObject({ effectiveFalsePositiveRate: 5 / 6, overBudget: 1, graduationRate: null })
     expect((await runCli(root, ["stats"])).stdout).toContain(
       "effective false positives: 83% (5 of 6 agent findings); 1 rule over the noise budget",
+    )
+  })
+
+  test("the over-budget count is of rules that still deliver; a removed one is listed, not counted", async () => {
+    const left = ["l1", "l2", "l3", "l4", "l5"].map((s, index) =>
+      record(`2026-10-0${index + 1}T10:00:00.000Z`, "stop", [[`a${index}`, "old/renamed-rule", "delivered"]], s),
+    )
+    const root = await projectWithLog(left)
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document.rules[0]).toMatchObject({ rule: "old/renamed-rule", overBudget: true })
+    expect(document.overBudget).toBe(0)
+    expect((await runCli(root, ["stats"])).stdout).toContain(
+      "effective false positives: 100% (5 of 5 agent findings)\n",
     )
   })
 

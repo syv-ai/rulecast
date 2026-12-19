@@ -116,6 +116,29 @@ describe("readEvidence", () => {
     expect(evidence.sources).toEqual([{ label: dir, records: 0, skipped: 0 }])
   })
 
+  test("subdirectories too, as `gh run download` lays artifacts out; one segment in two folders counts once", async () => {
+    const dir = await tempDir()
+    for (const artifact of ["records-1", "records-2"]) await mkdir(path.join(dir, artifact))
+    const segment = await writeSegment(path.join(dir, "records-1"), [RUN])
+    await writeSegment(path.join(dir, "records-2"), [RUN])
+    await mkdir(path.join(dir, "cache", "copied"), { recursive: true })
+    await writeFile(path.join(dir, "cache", "copied", FINDINGS_LOG), jsonl([A]))
+    const id = path.basename(segment).slice("findings-".length, -".jsonl".length)
+    const evidence = await readEvidence([directorySource(dir)], { project: "." })
+    expect(evidence.records).toEqual([sourced(A, "session:.:s1"), sourced(RUN, `segment:${id}`)])
+    expect(evidence.sources).toEqual([{ label: dir, records: 2, skipped: 0 }])
+  })
+
+  test("in a subdirectory, too, only evidence files are read", async () => {
+    const dir = await tempDir()
+    await mkdir(path.join(dir, "artifact"))
+    for (const name of [INJECTED_LOG, FINDINGS_WEEKLY, "findings-notahash.jsonl", "other.jsonl"]) {
+      await writeFile(path.join(dir, "artifact", name), jsonl([A]))
+    }
+    const evidence = await readEvidence([directorySource(dir)], { project: "." })
+    expect(evidence.sources).toEqual([{ label: dir, records: 0, skipped: 0 }])
+  })
+
   test("a malformed line is skipped and counted, never fatal", async () => {
     const dir = await cacheWith({ [FINDINGS_LOG]: `${jsonl([A])}{"v":1,\nnot json\n${jsonl([B])}` })
     const evidence = await readEvidence([directorySource(dir)], { project: "." })
