@@ -404,23 +404,27 @@ rulecast review --from ci-records --format json > report.json
 rulecast review --adopt <id> --from ci-records       # before making the change; same --from as the report
 rulecast review --decline <id> --from ci-records
 rulecast review --record-correction '{"s":"…","turnAt":"2026-12-18T10:04:00Z","sentence":"…","outcome":"rule","rule":"backend/no-print","layer":"detector"}' [--project packages/api]
+rulecast review --sources report.json [--source <id>…]   # what the listed sources say, for mining
 rulecast review --done report.json
 ```
 
 | Code | Meaning | stdout |
 |---|---|---|
 | `0` | The report, or the decision recorded. Proposals do not fail it: it is a report, not a gate. | the report, or one line |
-| `2` | rulecast could not run: a usage error (a proposal id that is not among the current proposals, an invalid correction, a `--done` file that is not a report, a `--from` directory that does not exist) or a config that does not load. | empty; the message is on stderr |
+| `2` | rulecast could not run: a usage error (a proposal id that is not among the current proposals, an invalid correction, a `--done` or `--sources` file that is not a report, a `--source` id the report does not list, a `--from` directory that does not exist) or a config that does not load. | empty; the message is on stderr |
 
 `--format json` prints one document:
 
 ```json
 {
-  "schemaVersion": 1,
-  "transcripts": [
-    { "harness": "claude-code", "session": "0f9c…", "path": "/home/dev/.claude/projects/…/0f9c….jsonl", "lines": 412, "fromLine": 230 }
+  "schemaVersion": 2,
+  "sources": [
+    { "kind": "transcript", "id": "transcript:claude-code:0f9c…", "harness": "claude-code", "session": "0f9c…", "path": "/home/dev/.claude/projects/…/0f9c….jsonl", "fromLine": 230, "lines": 412, "developerTurns": 6, "chars": 4210 },
+    { "kind": "memory", "id": "content:5c1d9e0a7b3f2e81", "path": "/home/dev/.claude/projects/…/memory/feedback_clock.md", "harness": "claude-code", "name": "feedback_clock.md", "chars": 412 },
+    { "kind": "doc", "id": "content:a0b7c4e19d2f6385", "path": "CONTRIBUTING.md", "heading": ["Contributing", "Times"], "line": 18, "chars": 236 }
   ],
-  "transcriptMarks": { "transcript:claude-code:0f9c…": 412 },
+  "sourceMarks": { "transcript:claude-code:0f9c…": 412, "content:5c1d9e0a7b3f2e81": true, "content:a0b7c4e19d2f6385": true },
+  "sourceBudget": 400000,
   "projects": [
     {
       "root": ".",
@@ -452,9 +456,10 @@ rulecast review --done report.json
 
 | Field | Meaning |
 |---|---|
-| `schemaVersion` | `1`, versioned apart from the other documents. |
-| `transcripts[]` | The agent transcripts of this workspace (Claude Code, Codex, Pi) with lines no review has seen: `harness`, `session`, `path`, `lines` (whole lines now) and `fromLine`, the 0-based line to read from. `running: true` marks the session running the review (Claude Code, from `CLAUDE_CODE_SESSION_ID`): `--done` marks it to its end, past `transcriptMarks`, because its later lines are the review itself. Listed once for the whole run. rulecast lists them and counts lines; it never reads what they say. The `/rulecast:review` skill mines them. |
-| `transcriptMarks` | The cursors that mark those lines reviewed, `transcript:<harness>:<session>` → `lines`. Kept in the topmost config's log in the repository. |
+| `schemaVersion` | `2`, versioned apart from the other documents. |
+| `sources[]` | What the `/rulecast:review` skill mines, with something no review has seen, listed once for the whole run. `kind` `transcript`: an agent session of this workspace (Claude Code, Codex, Pi), with `harness`, `session`, `path`, `fromLine` (the 0-based line to read from) and `lines` (whole lines now; reading stops there), `developerTurns` (the developer's messages, answers to the agent's questions and rejection feedback in that range) and `chars` (`0` when there are no developer turns: listed only so `--done` moves its cursor). `running: true` marks the session running the review (Claude Code, from `CLAUDE_CODE_SESSION_ID`): `--done` marks it to its end, past `sourceMarks`, because its later lines are the review itself. `kind` `memory`: a file the agent keeps between sessions (Claude Code's `memory/` beside the workspace's transcripts, less the `MEMORY.md` index), with `harness` and `name`. `kind` `doc`: a section of a README, `AGENTS.md`, `CLAUDE.md`, a contributing guide, a file under a `docs/` folder or a decision record (`adr/`, `decisions/`) under the topmost config, not gitignored and not in a dot-directory: `path` (relative to the topmost config), `heading` (its heading path) and `line`. The configured conventions doc is left out (`audit` covers it), and so is every section a rule cites. A memory's or doc section's `id` is `content:` and a hash of its text: the same text in two places is one source, and an edited one is a new source. `chars` is the size of what `--sources` prints for it. Not to be confused with `projects[].sources`, the evidence a project's records came from. |
+| `sourceMarks` | The cursors that mark those sources reviewed: `transcript:<harness>:<session>` → `lines`, `content:<hash>` → `true`. Kept in the topmost config's log in the repository. |
+| `sourceBudget` | The most `chars` one miner reads; past it, the skill mines the sources in batches. |
 | `projects[]` | One per config: `root`, the project's root relative to the repository top, as on records. |
 | `sources[]` | Per source read: `label` (`local`, or the directory's real path), the project's `records` in it and the `skipped` lines that were not a record. A directory named twice is listed once. |
 | `evidence` | What this review shows for the first time: `records` and `corrections` past the review log's marks, and the `agentTurns` (agent stops; a `run` is none) among those records. |
@@ -465,6 +470,8 @@ rulecast review --done report.json
 
 ### The review log
 
-`.rulecast/review.jsonl` in each project is an append-only event log, to be committed. Each line is one event: `reviewed` (the marks a `--done` appended), `adopted`, `declined` or `correction`. The state is a fold over its events, so lines in any order give the same state, and `rulecast review` writes `.rulecast/.gitattributes` with `review.jsonl merge=union` beside it: two branches' reviews merge by keeping both sides' lines. Partitions are marked as their data allows: a segment and a correction all at once, a local agent session up to a time, a transcript up to a line. Records that arrive after a review, such as an older CI job's segment collected later, are still unreviewed. A line that does not read as an event is skipped, and `review` says how many on stderr.
+`.rulecast/review.jsonl` in each project is an append-only event log, to be committed. Each line is one event: `reviewed` (the marks a `--done` appended), `adopted`, `declined` or `correction`. The state is a fold over its events, so lines in any order give the same state, and `rulecast review` writes `.rulecast/.gitattributes` with `review.jsonl merge=union` beside it: two branches' reviews merge by keeping both sides' lines. Partitions are marked as their data allows: a segment and a correction all at once, a local agent session up to a time, a transcript up to a line, a memory or doc section by its content. Records that arrive after a review, such as an older CI job's segment collected later, are still unreviewed. A line that does not read as an event is skipped, and `review` says how many on stderr.
+
+`--sources <report.json>` prints what the report's sources say, for mining, or with `--source <id>` (repeatable) only those. For a transcript: a `== <id> session <s> lines <from>-<to>` line, then each of the developer's words as `L<line> developer (<prompt|answer|rejection>, <time>): <words>`, each after at most three `L<line> agent: <what it did>` entries just before it (its text, or a tool call by name and main input), cut short; a message over 4000 characters is cut with the line to read it whole. Tool output, subagent reports, other sessions' messages, notifications, compaction summaries and injected text are left out. It reads only up to the report's `lines`. For a memory or doc section: a `== <id> memory <harness> <name>` or `== <id> doc <path> › <heading path>` line and its text, or `== <id> changed since the report; left for the next review` when it has changed since.
 
 `--record-correction` takes a JSON object with exactly these keys: `s` (the session the correction was made in), `turnAt` (when that turn happened, an ISO time in UTC ending in `Z`), `sentence` (the convention, as one sentence about the code), `outcome` and, by outcome, `rule` and `layer`: `rule` needs both, `existing` needs `rule` and takes a `layer` or `null`, and `declined` has both `null`. `stats` counts corrections by `turnAt`, and per turn only those whose `s` is an agent session in its evidence.

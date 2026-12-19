@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: review-mines-memories-and-docs
+description: With no proposals, the review mines a transcript, the agent's memories and the docs, and asks first about one of the two lessons (a convention a doc states that no rule covers, and one stated in a session and kept in a memory), leaving out a convention only one memory holds and a memory about how the agent should talk, and records nothing before the developer answers.
+context:
+  scaffold_script: scaffold.sh

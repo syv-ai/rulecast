@@ -36,7 +36,13 @@ The cycle is Plan-Do-Check-Act (PDCA):
 - **Promote.** A `warning` whose findings get fixed (80% or more, over at least 10), almost never left or silenced (2% or less), with no existing instance in the project, can block as an `error`. One that meets the rest but has existing instances, or whose instances rulecast cannot count (an `llm` rule, say), is listed under "blocked" with what blocks it, for information: it is proposed once nothing does. A `candidate` rule becomes a `warning` once `rulecast audit` proves it on its examples.
 - **Graduate.** A rule moves to a stronger kind of check. An `llm` rule whose findings get fixed could be a free, mechanical check. A detector rule that keeps firing in five or more sessions points to an API or type change that would make the mistake impossible. A correction of something a rule already covers means the rule's check did not hold.
 
-The skill adds **new lessons**: conventions you stated to the agent that no rule covers. It reads your agent transcripts in this workspace for them and proposes one only when you stated it in at least two sessions. A remark in one conversation is not yet a convention. An adopted lesson goes through `/rulecast:add-rule`.
+The skill adds **new lessons**: conventions no rule covers yet. It looks for them in three places in this workspace:
+
+- **Agent transcripts.** Only your own words count: what you typed, your answers to the agent's questions, and your feedback when you rejected a tool call. Each comes with the few things the agent did just before it. `rulecast review --sources` prints this condensed view, so the skill never reads tool output, subagent reports or other sessions' messages, which make up nearly all of a transcript.
+- **Agent memories.** The notes your agent keeps between sessions, such as Claude Code's `memory/` files.
+- **Docs.** The README, `AGENTS.md` or `CLAUDE.md`, the contributing guide, `docs/` and decision records. Your conventions doc is left out, because review's repair proposals already cover it. So is any section a rule cites.
+
+A lesson needs support. Either a doc states it, or it comes up in at least two sessions, where a memory counts as one. A remark in one conversation is not yet a convention. An adopted lesson goes through `/rulecast:add-rule`. Each review reads only what is new: transcripts past the line the last review reached, and memories and doc sections whose text has changed.
 
 A declined proposal is not proposed again. A skipped one can come back.
 
