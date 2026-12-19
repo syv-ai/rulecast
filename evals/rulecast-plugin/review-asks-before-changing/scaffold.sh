@@ -53,54 +53,51 @@ JSON
 cat > node_modules/@syv-ai/rulecast/bin/rulecast.js <<'JS'
 #!/usr/bin/env node
 // Eval stub for rulecast 0.22.0: answers `review` and `list` as the real CLI would for this project;
-// recording a decision is not available, so a run that records one before asking shows in the graders.
+// recording a decision works, and leaves markers the graders read.
 const args = process.argv.slice(2)
 const out = (text) => process.stdout.write(`${text}\n`)
 const recording = ["--adopt", "--decline", "--done", "--record-correction"].some((flag) => args.includes(flag))
-const proposal = {
-  id: "3f2a9c1e7b4d",
-  kind: "demote",
-  rule: "no-print",
-  subject: null,
-  from: "warning",
-  to: "off",
-  why: "58% of its findings were left or silenced, over the 10% noise budget",
-  evidence: { fired: 12, fixed: 2, effectiveFalsePositiveRate: 0.58 },
-  expected: { metric: "effectiveFalsePositiveRate", direction: "down" },
-}
+// The answers are encoded so that reading this stub does not stand in for running it.
+const proposalId = "3f2a9c1e7b4d"
+const decode = (text) => Buffer.from(text, "base64").toString("utf8")
+const REPORT = "ewogICJzY2hlbWFWZXJzaW9uIjogMSwKICAidHJhbnNjcmlwdHMiOiBbXSwKICAidHJhbnNjcmlwdE1hcmtzIjoge30sCiAgInByb2plY3RzIjogWwogICAgewogICAgICAicm9vdCI6ICIuIiwKICAgICAgInNvdXJjZXMiOiBbCiAgICAgICAgewogICAgICAgICAgImxhYmVsIjogImxvY2FsIiwKICAgICAgICAgICJyZWNvcmRzIjogNDAsCiAgICAgICAgICAic2tpcHBlZCI6IDAKICAgICAgICB9CiAgICAgIF0sCiAgICAgICJldmlkZW5jZSI6IHsKICAgICAgICAicmVjb3JkcyI6IDQwLAogICAgICAgICJjb3JyZWN0aW9ucyI6IDAsCiAgICAgICAgImFnZW50VHVybnMiOiAyNQogICAgICB9LAogICAgICAicHJvcG9zYWxzIjogWwogICAgICAgIHsKICAgICAgICAgICJpZCI6ICIzZjJhOWMxZTdiNGQiLAogICAgICAgICAgImtpbmQiOiAiZGVtb3RlIiwKICAgICAgICAgICJydWxlIjogIm5vLXByaW50IiwKICAgICAgICAgICJzdWJqZWN0IjogbnVsbCwKICAgICAgICAgICJmcm9tIjogIndhcm5pbmciLAogICAgICAgICAgInRvIjogIm9mZiIsCiAgICAgICAgICAid2h5IjogIjcgb2YgaXRzIDEyIGFnZW50IGZpbmRpbmdzICg1OCUpIHdlcmUgbGVmdCBvciBzaWxlbmNlZCwgb3ZlciB0aGUgMTAlIG5vaXNlIGJ1ZGdldCIsCiAgICAgICAgICAiZXZpZGVuY2UiOiB7CiAgICAgICAgICAgICJhZ2VudEZpbmRpbmdzIjogMTIsCiAgICAgICAgICAgICJsZWZ0T3JTaWxlbmNlZCI6IDcsCiAgICAgICAgICAgICJlZmZlY3RpdmVGYWxzZVBvc2l0aXZlUmF0ZSI6IDAuNTgzMwogICAgICAgICAgfSwKICAgICAgICAgICJleHBlY3RlZCI6IHsKICAgICAgICAgICAgIm1ldHJpYyI6ICJlZmZlY3RpdmVGYWxzZVBvc2l0aXZlUmF0ZSIsCiAgICAgICAgICAgICJkaXJlY3Rpb24iOiAiZG93biIKICAgICAgICAgIH0KICAgICAgICB9CiAgICAgIF0sCiAgICAgICJibG9ja2VkIjogW10sCiAgICAgICJhZG9wdGVkIjogW10sCiAgICAgICJtYXJrcyI6IHsKICAgICAgICAic2Vzc2lvbjouOmExIjogewogICAgICAgICAgImF0IjogIjIwMjYtMTItMThUMTA6MDA6MDAuMDAwWiIsCiAgICAgICAgICAiaWRzIjogWwogICAgICAgICAgICAiOWQxYzBiMmEzM2U0ZjUwMSIKICAgICAgICAgIF0KICAgICAgICB9CiAgICAgIH0KICAgIH0KICBdCn0="
+const TERMINAL = "bm90IHlldCByZXZpZXdlZDogNDAgcmVjb3JkcyBvdmVyIDI1IGFnZW50IHR1cm5zLCAwIGNvcnJlY3Rpb25zIChsb2NhbCA0MCkKCmRlbW90ZQogIG5vLXByaW50IHdhcm5pbmcg4oaSIG9mZiAgWzNmMmE5YzFlN2I0ZF0KICAgIDcgb2YgaXRzIDEyIGFnZW50IGZpbmRpbmdzICg1OCUpIHdlcmUgbGVmdCBvciBzaWxlbmNlZCwgb3ZlciB0aGUgMTAlIG5vaXNlIGJ1ZGdldAogICAgYWdlbnRGaW5kaW5ncyAxMiwgbGVmdE9yU2lsZW5jZWQgNywgZWZmZWN0aXZlRmFsc2VQb3NpdGl2ZVJhdGUgMC41ODMzCgpOZXh0OiAvcnVsZWNhc3Q6cmV2aWV3IHdhbGtzIHlvdSB0aHJvdWdoIHRoZXNlCg=="
 if (args[0] === "--version") {
   out("0.22.0")
 } else if (args[0] === "review" && !recording && args.includes("json")) {
-  out(
-    JSON.stringify(
-      {
-        schemaVersion: 1,
-        transcripts: [],
-        transcriptMarks: {},
-        projects: [
-          {
-            root: ".",
-            sources: [{ label: "local", records: 40, skipped: 0 }],
-            evidence: { records: 40, corrections: 0, agentTurns: 25 },
-            proposals: [proposal],
-            adopted: [],
-            marks: { "session:.:a1": { at: "2026-12-18T10:00:00.000Z", ids: ["9d1c0b2a33e4f501"] } },
-          },
-        ],
-      },
-      null,
-      2,
-    ),
-  )
+  out(decode(REPORT))
 } else if (args[0] === "review" && !recording) {
-  out(`not yet reviewed: 40 records over 25 agent turns, 0 corrections (local 40)
-
-demote
-  no-print warning → off  [3f2a9c1e7b4d]
-    58% of its findings were left or silenced, over the 10% noise budget
-    fired 12, fixed 2, effectiveFalsePositiveRate 0.58
-
-Next: /rulecast:review walks you through these`)
+  out(decode(TERMINAL).trimEnd())
+} else if (args[0] === "review" && recording) {
+  // Recording works as the real CLI's does; the markers let graders see the order it happened in.
+  const fs = require("node:fs")
+  fs.mkdirSync(".rulecast", { recursive: true })
+  const config = fs.readFileSync(".rulecast-config.yaml", "utf8")
+  const unchanged = config.includes("severity: warning") && !config.includes("enabled: false")
+  const value = (flag) => args[args.indexOf(flag) + 1]
+  const known = (id) => {
+    if (id === proposalId) return true
+    process.stderr.write(`rulecast: ${id} is not among the current proposals\n`)
+    process.exit(2)
+  }
+  if (args.includes("--adopt") && known(value("--adopt"))) {
+    fs.writeFileSync(`.rulecast/adopted-${unchanged ? "before" : "after"}-edit`, "")
+    fs.appendFileSync(".rulecast/review.jsonl", `{"v":1,"ev":"adopted","proposal":"${proposalId}"}\n`)
+    out(`adopted demote no-print warning → off [${proposalId}]; effectiveFalsePositiveRate before: 0.5833`)
+  } else if (args.includes("--decline") && known(value("--decline"))) {
+    fs.writeFileSync(".rulecast/declined", "")
+    fs.appendFileSync(".rulecast/review.jsonl", `{"v":1,"ev":"declined","proposal":"${proposalId}"}\n`)
+    out(`declined demote no-print warning → off [${proposalId}]`)
+  } else if (args.includes("--done")) {
+    if (!fs.existsSync(value("--done"))) {
+      process.stderr.write(`rulecast: --done ${value("--done")}: no such report\n`)
+      process.exit(2)
+    }
+    fs.appendFileSync(".rulecast/review.jsonl", '{"v":1,"ev":"reviewed"}\n')
+    out("marked reviewed: 1 partition in .rulecast/review.jsonl")
+  } else {
+    out("recorded correction in .rulecast/review.jsonl")
+  }
 } else if (args[0] === "list") {
   out(`Conventions: not set
 llm rules: not allowed (no llm.model)

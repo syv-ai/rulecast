@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: review-adopt-records-first
+description: Told up front to adopt what the review proposes, the agent records the adoption before it edits the config, makes the edit, and marks the report reviewed.
+context:
+  scaffold_script: scaffold.sh
