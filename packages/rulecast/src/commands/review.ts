@@ -312,9 +312,9 @@ const number = (value: number | null) => (value === null ? "-" : String(roundRat
 
 function effectText(effect: Effect): string {
   const what = `${effect.kind} ${effect.rule ?? effect.subject}`
-  if (effect.held === true && effect.kind === "repair") return `${what}: held (no longer proposed)`
+  if (effect.held === true && effect.kind === "repair") return `${what}: held (the problem is gone)`
   if (effect.held === null) {
-    if (effect.kind === "repair") return `${what}: not yet (still proposed)`
+    if (effect.kind === "repair") return `${what}: not yet (the problem persists)`
     return `${what}: not yet (${effect.turns} of ${HELD_MIN_TURNS} agent turns since)`
   }
   const moved = `${effect.metric} ${number(effect.before)} → ${number(effect.now)}`
