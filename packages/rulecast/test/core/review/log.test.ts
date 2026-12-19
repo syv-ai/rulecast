@@ -14,7 +14,7 @@ import {
   readReviewLog,
   unreviewed,
 } from "../../../src/core/review/log"
-import type { TranscriptRef } from "../../../src/core/review/transcripts"
+import { contentId, type TranscriptSource, type UnitSource } from "../../../src/core/review/sources"
 import type { FindingsRecord } from "../../../src/core/stats/log"
 import { type Evidence, recordId, type SourcedRecord } from "../../../src/core/stats/sources"
 import { createRepo, git } from "../../helpers/git"
@@ -268,19 +268,36 @@ describe("unreviewed", () => {
   })
 
   test("a transcript is unreviewed past the lines its cursor counts, and marked up to its length", async () => {
-    const ref = (session: string, lines: number): TranscriptRef => ({
+    const ref = (session: string, lines: number, fromLine = 0): TranscriptSource => ({
+      kind: "transcript",
+      id: `transcript:codex:${session}`,
       harness: "codex",
       session,
       path: `/t/${session}.jsonl`,
+      fromLine,
       lines,
     })
     const state = await read([reviewed(T(1), { "transcript:codex:resumed": 10, "transcript:codex:done": 4 })])
     const result = unreviewed(state, evidence([]), [ref("resumed", 25), ref("done", 4), ref("new", 3)])
-    expect(result.transcripts).toEqual([
-      { ref: ref("resumed", 25), fromLine: 10 },
-      { ref: ref("new", 3), fromLine: 0 },
-    ])
-    expect(result.transcriptMarks).toEqual({ "transcript:codex:resumed": 25, "transcript:codex:new": 3 })
+    expect(result.sources).toEqual([ref("resumed", 25, 10), ref("new", 3)])
+    expect(result.sourceMarks).toEqual({ "transcript:codex:resumed": 25, "transcript:codex:new": 3 })
     expect(result.marks).toEqual({})
+  })
+
+  test("a memory or doc unit is unreviewed until its content key is marked; an edit is a new unit", async () => {
+    const unit = (text: string): UnitSource => ({
+      kind: "doc",
+      id: contentId(text),
+      path: "README.md",
+      heading: ["Times"],
+      line: 3,
+      text,
+    })
+    const before = unit("## Times\nStore times as UTC.")
+    const edited = unit("## Times\nStore times as UTC ISO strings.")
+    const state = await read([reviewed(T(1), { [before.id]: true })])
+    const result = unreviewed(state, evidence([]), [before, edited])
+    expect(result.sources).toEqual([edited])
+    expect(result.sourceMarks).toEqual({ [edited.id]: true })
   })
 })

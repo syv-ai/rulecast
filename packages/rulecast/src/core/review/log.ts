@@ -7,7 +7,7 @@ import { AGENT_DIR, agentDir, WRITTEN_BY } from "../delivery/persist"
 import { appendRecords } from "../jsonl"
 import { readLines } from "../stats/log"
 import { type Evidence, recordId, type SourcedRecord } from "../stats/sources"
-import type { TranscriptRef } from "./transcripts"
+import type { SourceRef } from "./sources"
 import { METRICS, type Metric, PROPOSAL_KINDS, type ProposalKind } from "./types"
 
 /**
@@ -33,6 +33,7 @@ export const REVIEW_LOG_ATTRIBUTES = `${WRITTEN_BY}: two branches' review events
  * - `true`: a `segment:<id>` (one CI or cloud run, never changed once written) or a
  *   `correction:<recordId>`, reviewed whole;
  * - a number: a `transcript:<harness>:<session>`, the lines reviewed;
+ * - `true` for a `content:<hash>` too: a memory or doc unit, reviewed as it read then;
  * - `{ at, ids }`: a `session:<p>:<s>` appended in order on one machine, the time of the last record
  *   reviewed and the ids of the records of exactly that time.
  */
@@ -209,12 +210,12 @@ export interface Unreviewed {
   /** In evidence order. */
   records: SourcedRecord[]
   corrections: Correction[]
-  /** Each transcript with lines past its cursor, from that line on. */
-  transcripts: { ref: TranscriptRef; fromLine: number }[]
+  /** Each source with something unseen: a transcript from its cursor on, a unit whose content is new. */
+  sources: SourceRef[]
   /** Marks the records and corrections: for the project's own log. */
   marks: Record<string, Cursor>
-  /** Marks the transcripts: workspace-wide, for the topmost config's log. */
-  transcriptMarks: Record<string, number>
+  /** Marks the sources: workspace-wide, for the topmost config's log. */
+  sourceMarks: Record<string, Cursor>
 }
 
 const isSessionCursor = (cursor: Cursor | undefined): cursor is { at: string; ids: string[] } =>
@@ -230,10 +231,10 @@ function seen(state: ReviewState, { record, partition }: SourcedRecord): boolean
 /**
  * Per partition kind: a segment never marked is unreviewed whole, however old, so a late one is never
  * dropped; a session's records only past its cursor; a correction until its key is marked, whenever it
- * was merged in; a transcript past the lines reviewed. A session's mark is its last record's time and
- * every record of that time.
+ * was merged in; a transcript past the lines reviewed; a memory or doc unit until its content key is
+ * marked. A session's mark is its last record's time and every record of that time.
  */
-export function unreviewed(state: ReviewState, evidence: Evidence, transcripts: readonly TranscriptRef[]): Unreviewed {
+export function unreviewed(state: ReviewState, evidence: Evidence, sources: readonly SourceRef[]): Unreviewed {
   const records = evidence.records.filter((item) => !seen(state, item))
   const marks: Record<string, Cursor> = {}
   const last = new Map<string, string>()
@@ -251,15 +252,19 @@ export function unreviewed(state: ReviewState, evidence: Evidence, transcripts: 
   const corrections = state.corrections.filter((item) => !state.reviewed.has(`correction:${recordId(item)}`))
   for (const item of corrections) marks[`correction:${recordId(item)}`] = true
 
-  const listed: Unreviewed["transcripts"] = []
-  const transcriptMarks: Record<string, number> = {}
-  for (const ref of transcripts) {
-    const key = `transcript:${ref.harness}:${ref.session}`
-    const cursor = state.reviewed.get(key)
-    const fromLine = typeof cursor === "number" ? cursor : 0
-    if (ref.lines <= fromLine) continue
-    listed.push({ ref, fromLine })
-    transcriptMarks[key] = ref.lines
+  const listed: SourceRef[] = []
+  const sourceMarks: Record<string, Cursor> = {}
+  for (const source of sources) {
+    const cursor = state.reviewed.get(source.id)
+    if (source.kind === "transcript") {
+      const fromLine = typeof cursor === "number" ? cursor : 0
+      if (source.lines <= fromLine) continue
+      listed.push({ ...source, fromLine })
+      sourceMarks[source.id] = source.lines
+    } else if (cursor !== true) {
+      listed.push(source)
+      sourceMarks[source.id] = true
+    }
   }
-  return { records, corrections, transcripts: listed, marks, transcriptMarks }
+  return { records, corrections, sources: listed, marks, sourceMarks }
 }

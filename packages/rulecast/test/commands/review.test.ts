@@ -113,7 +113,8 @@ describe("rulecast review", () => {
     const root = await repo()
     await log(root, noisy())
     const document = await report(root)
-    expect(document).toMatchObject({ schemaVersion: REVIEW_SCHEMA_VERSION, transcripts: [], transcriptMarks: {} })
+    expect(REVIEW_SCHEMA_VERSION).toBe(2)
+    expect(document).toMatchObject({ schemaVersion: REVIEW_SCHEMA_VERSION, sources: [], sourceMarks: {} })
     expect(document.projects).toHaveLength(1)
     const [project] = document.projects
     expect(project).toMatchObject({
@@ -338,20 +339,31 @@ describe("rulecast review", () => {
     expect(document.projects.map((project) => project.root)).toEqual(["backend"])
     const all = await report(root)
     expect(all.projects).toHaveLength(2)
-    expect(all.transcripts).toEqual([
-      { harness: "claude-code", session: "c1", path: transcript, lines: 2, fromLine: 0 },
+    // Neither line is the developer's: listed, so --done moves its cursor, but nothing to mine.
+    expect(all.sources).toEqual([
+      {
+        kind: "transcript",
+        id: "transcript:claude-code:c1",
+        harness: "claude-code",
+        session: "c1",
+        path: transcript,
+        fromLine: 0,
+        lines: 2,
+        developerTurns: 0,
+        chars: 0,
+      },
     ])
-    expect(all.transcriptMarks).toEqual({ "transcript:claude-code:c1": 2 })
+    expect(all.sourceMarks).toEqual({ "transcript:claude-code:c1": 2 })
 
     // Run from the nested project, the marks still go to the topmost config's log.
     expect((await review(path.join(root, "backend"), "--done", await saved(document))).code).toBe(0)
     expect(await reviewLog(root)).toEqual([
       expect.objectContaining({ ev: "reviewed", keys: { "transcript:claude-code:c1": 2 } }),
     ])
-    expect((await report(root)).transcripts).toEqual([])
+    expect(await report(root)).toMatchObject({ sources: [], sourceMarks: {} })
 
     await appendFile(transcript, `${JSON.stringify({ type: "user" })}\n`)
-    expect((await report(root)).transcripts).toEqual([expect.objectContaining({ fromLine: 2, lines: 3 })])
+    expect((await report(root)).sources).toEqual([expect.objectContaining({ fromLine: 2, lines: 3 })])
   })
 
   test("the session running the review is listed as running; --done marks it to its end, so the review is never mined", async () => {
@@ -363,7 +375,7 @@ describe("rulecast review", () => {
     const inSession = { ...testEnv, CLAUDE_CODE_SESSION_ID: "self" }
 
     const document = JSON.parse((await runCli(root, ["review", "--format", "json"], "", inSession)).stdout)
-    expect(document.transcripts).toEqual([expect.objectContaining({ session: "self", lines: 1, running: true })])
+    expect(document.sources).toEqual([expect.objectContaining({ session: "self", lines: 1, running: true })])
 
     // The review's own turns: subagents' reports quoting what they mined.
     await appendFile(transcript, `${JSON.stringify({ type: "user" })}\n`.repeat(3))
@@ -371,7 +383,80 @@ describe("rulecast review", () => {
     expect(await reviewLog(root)).toEqual([
       expect.objectContaining({ ev: "reviewed", keys: { "transcript:claude-code:self": 4 } }),
     ])
-    expect((await report(root)).transcripts).toEqual([])
+    expect((await report(root)).sources).toEqual([])
+  })
+
+  test("memories and doc sections are sources: each once, marked by content, listed again when edited", async () => {
+    const root = await repo([NO_TODO], {
+      "README.md": "# App\n\n## Times\nStore times as UTC ISO strings.\n",
+      "packages/app/README.md": "# App\n\n## Times\nStore times as UTC ISO strings.\n",
+      "packages/app/.rulecast-config.yaml": localConfig([NO_TODO]),
+    })
+    const real = await realpath(root)
+    // Listed from the nested project too, whose launch dirs include the root's.
+    const memories = [real, path.join(real, "packages", "app")].map((dir) =>
+      path.join(TEST_HOME, ".claude", "projects", dir.replace(/[^A-Za-z0-9]/g, "-"), "memory"),
+    )
+    for (const dir of memories) {
+      await mkdir(dir, { recursive: true })
+      await writeFile(path.join(dir, "feedback_pathlib.md"), "Use pathlib, never os.path.\n")
+    }
+    const document = await report(root)
+    // The README mirror and the memory in two launch dirs are one unit each.
+    expect(
+      document.sources.map((source) => `${source.kind} ${source.path.startsWith("/") ? "memory" : source.path}`),
+    ).toEqual(["memory memory", "doc README.md"])
+    expect(document.sources[1]).toMatchObject({ heading: ["App", "Times"], line: 3 })
+    expect(Object.values(document.sourceMarks)).toEqual([true, true])
+
+    expect((await review(root, "--done", await saved(document))).code).toBe(0)
+    expect(await reviewLog(root)).toEqual([expect.objectContaining({ ev: "reviewed", keys: document.sourceMarks })])
+    expect(await report(root)).toMatchObject({ sources: [], sourceMarks: {} })
+
+    await writeFile(path.join(root, "README.md"), "# App\n\n## Times\nStore times as UTC.\n")
+    expect((await report(root)).sources).toEqual([expect.objectContaining({ kind: "doc", path: "README.md" })])
+  })
+
+  test("--sources prints the projection of what the report listed: only up to its lines, never an edited unit", async () => {
+    const root = await repo()
+    const launched = (await realpath(root)).replace(/[^A-Za-z0-9]/g, "-")
+    const transcript = path.join(TEST_HOME, ".claude", "projects", launched, "c1.jsonl")
+    const memory = path.join(TEST_HOME, ".claude", "projects", launched, "memory", "feedback_clock.md")
+    await mkdir(path.dirname(memory), { recursive: true })
+    await writeFile(memory, "Take the time from app/clock.py.\n")
+    const prompt = (content: string) =>
+      `${JSON.stringify({ type: "user", timestamp: "2026-12-19T10:00:00.000Z", message: { content } })}\n`
+    await writeFile(transcript, prompt("Never print; log through app/log.py."))
+    const document = await report(root)
+    const [listed, unit] = document.sources
+    expect(listed).toMatchObject({ kind: "transcript", developerTurns: 1, lines: 1 })
+    expect(unit).toMatchObject({ kind: "memory", harness: "claude-code", name: "feedback_clock.md" })
+    expect(document.sourceBudget).toBeGreaterThan(0)
+    const file = await saved(document)
+
+    await appendFile(transcript, prompt("Arrived after the report."))
+    await writeFile(memory, "Take the time from app/clock.py, always.\n")
+    const printed = await review(root, "--sources", file)
+    expect(printed.code).toBe(0)
+    expect(printed.stdout).toBe(
+      [
+        `== ${listed!.id} session c1 lines 0-1`,
+        "L0 developer (prompt, 2026-12-19T10:00:00.000Z): Never print; log through app/log.py.",
+        "",
+        `== ${unit!.id} changed since the report; left for the next review`,
+        "",
+      ].join("\n"),
+    )
+    expect((await review(root, "--sources", file, "--source", listed!.id)).stdout).not.toContain(unit!.id)
+    expect(await review(root, "--sources", file, "--source", "content:nope")).toMatchObject({ code: 2 })
+  })
+
+  test("--sources and --source are usage errors outside their pairing", async () => {
+    const root = await repo()
+    const file = await saved(await report(root))
+    expect(await review(root, "--sources", file, "--adopt", "x")).toMatchObject({ code: 2 })
+    expect(await review(root, "--source", "x")).toMatchObject({ code: 2, stderr: expect.stringContaining("--sources") })
+    expect(await review(root, "--sources", file, "--from", root)).toMatchObject({ code: 2 })
   })
 
   test("a promotion is blocked by one instance in the project, a baselined one included", async () => {

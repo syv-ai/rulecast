@@ -255,7 +255,7 @@ export const COMMANDS: CommandHelp[] = [
     name: "review",
     tier: "basic",
     synopsis:
-      "rulecast review [--from DIR] [--format terminal|json] | --adopt ID | --decline ID | --record-correction JSON [--project PATH] | --done REPORT",
+      "rulecast review [--from DIR] [--format terminal|json] | --adopt ID | --decline ID | --record-correction JSON [--project PATH] | --done REPORT | --sources REPORT [--source ID]",
     summary: "Proposals from the evidence since the last review: repair, demote, promote, graduate",
     flags: [
       [
@@ -271,6 +271,11 @@ export const COMMANDS: CommandHelp[] = [
       ],
       ["--project PATH", "With --record-correction: the project it belongs to. Default: the nearest config"],
       ["--done REPORT", "Mark exactly what a saved review --format json report showed as reviewed"],
+      [
+        "--sources REPORT",
+        "Print what a saved report's sources say, for mining: the developer's words in each transcript with the agent's actions before them, and each memory and doc section",
+      ],
+      ["--source ID", "With --sources: only this source; repeatable"],
     ],
     notes: [
       "Writes only .rulecast/review.jsonl in each project (and .rulecast/.gitattributes beside it); never a config.",

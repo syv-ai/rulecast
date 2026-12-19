@@ -127,6 +127,16 @@ function units(file: string, markdown: string, anchors: readonly (string | null)
   return out
 }
 
+/** One doc's units, nothing skipped: where `--sources` finds a unit's text again by its hash. */
+export async function docUnitsOf(top: string, file: string): Promise<DocUnit[]> {
+  try {
+    return units(file, await readFile(path.join(top, file), "utf8"), [])
+  } catch (error) {
+    if (isNotFound(error)) return []
+    throw error
+  }
+}
+
 /**
  * The doc units under `top`: its docs (`isDoc`) that git does not ignore, split into sections, less
  * what `skip` names. A file listed but gone from the disk is skipped.

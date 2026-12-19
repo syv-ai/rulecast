@@ -15,6 +15,7 @@ import { errorMessage, parseReported, UsageError } from "../core/errors"
 import { checkoutOf, insideWorkTree } from "../core/git"
 import { cacheHome, ensureProjectState, projectPath } from "../core/home"
 import { configRootsAbove, dedupe } from "../core/projects"
+import { docSkip } from "../core/review/docs"
 import { before, type Effect, effect, HELD_MIN_TURNS, type MetricEvidence } from "../core/review/effects"
 import {
   type AdoptedEvent,
@@ -35,7 +36,15 @@ import {
   type Proposal,
   proposals,
 } from "../core/review/proposals"
-import { listTranscripts, type TranscriptRef } from "../core/review/transcripts"
+import {
+  discoverSources,
+  discoverTranscripts,
+  MINER_BUDGET_CHARS,
+  renderSources,
+  type Source,
+  sizeSources,
+  sourceSchema,
+} from "../core/review/sources"
 import { PROPOSAL_KINDS } from "../core/review/types"
 import { agentTurns, derive, roundRate, ruleStats } from "../core/stats/derive"
 import { type Evidence, type EvidenceSource, fromSources, localSource, readEvidence } from "../core/stats/sources"
@@ -68,21 +77,32 @@ export interface ReviewedProject {
   marks: Record<string, Cursor>
 }
 
-/** What `rulecast review --format json` prints, and `--done` reads back. */
+/** What `rulecast review --format json` prints, and `--done` and `--sources` read back. */
 export interface ReviewDocument {
   schemaVersion: typeof REVIEW_SCHEMA_VERSION
-  /** Each transcript in the workspace with lines no review has seen, from `fromLine` (0-based) on. */
-  transcripts: (TranscriptRef & { fromLine: number })[]
-  /** The cursors that mark those lines reviewed: workspace-wide, so kept in the topmost config's log. */
-  transcriptMarks: Record<string, number>
+  /**
+   * What the skill mines, with something no review has seen: each transcript from `fromLine` (0-based)
+   * on, and each memory and doc section that is new. Pointers and sizes; `--sources` prints them.
+   */
+  sources: Source[]
+  /** The cursors that mark those sources reviewed: workspace-wide, so kept in the topmost config's log. */
+  sourceMarks: Record<string, Cursor>
+  /** The most `chars` one miner gets: past it, the skill mines the sources in batches. */
+  sourceBudget: number
   projects: ReviewedProject[]
 }
 
 /** The part of a saved report `--done` relies on. */
 const doneSchema = z.object({
   schemaVersion: z.literal(REVIEW_SCHEMA_VERSION),
-  transcriptMarks: z.record(z.string(), z.number().int().nonnegative()),
+  sourceMarks: z.record(z.string(), cursorSchema),
   projects: z.array(z.object({ root: z.string(), marks: z.record(z.string(), cursorSchema) })),
+})
+
+/** The part of a saved report `--sources` relies on. */
+const sourcesSchema = z.object({
+  schemaVersion: z.literal(REVIEW_SCHEMA_VERSION),
+  sources: z.array(sourceSchema),
 })
 
 /** The repository's top, real, or `dir` itself outside one: what a project's `p` is relative to. */
@@ -147,6 +167,7 @@ function unmeasurable(rule: CompiledRule, registry: DetectorRegistry, inGit: boo
 /** One project's report, and what `--adopt` needs to record against it. */
 interface ProjectReview {
   dir: string
+  project: CompiledProject
   report: ReviewedProject
   evidence: MetricEvidence
 }
@@ -196,6 +217,7 @@ async function reviewProject(
   const metricEvidence: MetricEvidence = { records, lives, corrections: state.corrections }
   return {
     dir,
+    project,
     evidence: metricEvidence,
     report: {
       root: p,
@@ -213,17 +235,7 @@ async function reviewProject(
   }
 }
 
-/** Listed from every project's root, so a session started in a nested one is found; once each, by harness then session. */
-async function workspaceTranscripts(topmost: string, roots: readonly string[], io: CliIo): Promise<TranscriptRef[]> {
-  const listed = new Map<string, TranscriptRef>()
-  for (const dir of dedupe([topmost, ...roots])) {
-    for (const ref of await listTranscripts(dir, io.env, ADAPTERS)) listed.set(`${ref.harness}:${ref.session}`, ref)
-  }
-  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-  return [...listed.values()].sort((a, b) => order(a.harness, b.harness) || order(a.session, b.session))
-}
-
-/** Every project's review, and the workspace's transcripts past the topmost log's cursors. */
+/** Every project's review, and the workspace's sources past the topmost log's cursors. */
 async function review(
   root: string,
   from: readonly string[],
@@ -237,13 +249,25 @@ async function review(
 
   const topmost = topmostConfig(root)
   const { state } = await readReviewLog(topmost)
-  const transcripts = unreviewed(state, { records: [], sources: [] }, await workspaceTranscripts(topmost, roots, io))
+  // Listed from every project's root too, so a session started in a nested one is found.
+  const discovered = await discoverSources({
+    top: topmost,
+    dirs: dedupe([topmost, ...roots]),
+    env: io.env,
+    adapters: ADAPTERS,
+    skip: docSkip(
+      topmost,
+      projects.map(({ project }) => project),
+    ),
+  })
+  const fresh = unreviewed(state, { records: [], sources: [] }, discovered)
   return {
     projects,
     document: {
       schemaVersion: REVIEW_SCHEMA_VERSION,
-      transcripts: transcripts.transcripts.map(({ ref, fromLine }) => ({ ...ref, fromLine })),
-      transcriptMarks: transcripts.transcriptMarks,
+      sources: await sizeSources(fresh.sources, ADAPTERS),
+      sourceMarks: fresh.sourceMarks,
+      sourceBudget: MINER_BUDGET_CHARS,
       projects: projects.map((project) => project.report),
     },
   }
@@ -287,16 +311,10 @@ async function done(root: string, file: string, io: CliIo): Promise<number> {
   // Every project is found before anything is written, so a report from elsewhere writes nothing.
   const writes = parsed.data.projects.map(({ root: p, marks }) => ({ dir: projectAt(root, p, "--done"), marks }))
   const topmost = topmostConfig(root)
-  const transcriptMarks = { ...parsed.data.transcriptMarks }
-  const listed = await workspaceTranscripts(
-    topmost,
-    writes.map(({ dir }) => dir),
-    io,
-  )
-  for (const ref of listed.filter(({ running }) => running)) {
-    transcriptMarks[`transcript:${ref.harness}:${ref.session}`] = ref.lines
-  }
-  writes.push({ dir: topmost, marks: transcriptMarks })
+  const sourceMarks = { ...parsed.data.sourceMarks }
+  const listed = await discoverTranscripts(dedupe([topmost, ...writes.map(({ dir }) => dir)]), io.env, ADAPTERS)
+  for (const ref of listed.filter(({ running }) => running)) sourceMarks[ref.id] = ref.lines
+  writes.push({ dir: topmost, marks: sourceMarks })
   // By real path: the topmost config is often one of the projects, and its log gets one event.
   const byLog = new Map<string, Record<string, Cursor>>()
   for (const { dir, marks } of writes) byLog.set(realpathSync(dir), { ...byLog.get(realpathSync(dir)), ...marks })
@@ -304,6 +322,28 @@ async function done(root: string, file: string, io: CliIo): Promise<number> {
     if (Object.keys(keys).length > 0) await appendReviewEvents(dir, [{ ...event(), ev: "reviewed", keys }])
   }
   io.stdout(`marked what ${file} showed as reviewed\n`)
+  return 0
+}
+
+/**
+ * `--sources <report.json> [--source <id>]…`: the projection of the sources a saved report listed,
+ * or of the named ones, as the skill's miner reads it. Ranges and hashes come from the report, so
+ * what arrived since it is left for the next review.
+ */
+async function printSources(root: string, file: string, ids: readonly string[], io: CliIo): Promise<number> {
+  let data: unknown
+  try {
+    data = JSON.parse(await readFile(path.resolve(io.cwd, file), "utf8"))
+  } catch (error) {
+    throw new UsageError(`--sources ${file}: ${errorMessage(error)}`)
+  }
+  const parsed = parseReported(sourcesSchema, data)
+  if (!parsed.success) throw new UsageError(`--sources ${file}: not a rulecast review report (${parsed.message})`)
+  const listed = parsed.data.sources
+  const unknown = ids.filter((id) => !listed.some((source) => source.id === id))
+  if (unknown.length > 0) throw new UsageError(`--source: ${unknown.join(", ")} not in ${file}`)
+  const chosen = ids.length === 0 ? listed : listed.filter((source) => ids.includes(source.id))
+  io.stdout(await renderSources(chosen, ADAPTERS, topmostConfig(root)))
   return 0
 }
 
@@ -343,6 +383,19 @@ function proposalHead(proposal: Proposal): string {
   return `  ${proposal.rule ?? proposal.subject}${change}  [${proposal.id}]`
 }
 
+function sourcesLine(sources: readonly Source[]): string {
+  const transcripts = sources.filter((source) => source.kind === "transcript")
+  const turns = transcripts.reduce((sum, source) => sum + source.developerTurns, 0)
+  const count = (kind: Source["kind"]) => sources.filter((source) => source.kind === kind).length
+  const chars = sources.reduce((sum, source) => sum + source.chars, 0)
+  return [
+    `${plural(transcripts.length, "transcript")} (${plural(turns, "developer turn")})`,
+    plural(count("memory"), "memory", "memories"),
+    plural(count("doc"), "doc section"),
+    `${Math.ceil(chars / 1000)}k chars`,
+  ].join(", ")
+}
+
 function terminal(document: ReviewDocument): string {
   const out: string[] = []
   const several = document.projects.length > 1
@@ -377,13 +430,7 @@ function terminal(document: ReviewDocument): string {
       out.push("adopted", ...project.adopted.map((adopted) => `  ${effectText(adopted)}  [${adopted.proposal}]`), "")
     }
   }
-  if (document.transcripts.length > 0) {
-    out.push(`transcripts with lines not yet reviewed: ${document.transcripts.length}`)
-    for (const ref of document.transcripts) {
-      out.push(`  ${ref.harness} ${ref.session}: lines ${ref.fromLine + 1}-${ref.lines}`)
-    }
-    out.push("")
-  }
+  if (document.sources.length > 0) out.push(`sources not yet reviewed: ${sourcesLine(document.sources)}`, "")
   if (document.projects.some((project) => project.proposals.length > 0)) {
     out.push("Next: /rulecast:review walks you through these")
   }
@@ -412,10 +459,12 @@ export async function reviewCommand(
       "record-correction": { type: "string" },
       project: { type: "string" },
       done: { type: "string" },
+      sources: { type: "string" },
+      source: { type: "string", multiple: true },
     },
   })
   if (positionals.length > 0) throw new UsageError(`unexpected arguments: ${positionals.join(" ")}`)
-  const actions = (["adopt", "decline", "record-correction", "done"] as const).filter(
+  const actions = (["adopt", "decline", "record-correction", "done", "sources"] as const).filter(
     (flag) => values[flag] !== undefined,
   )
   if (actions.length > 1) throw new UsageError(`--${actions.join(" and --")} cannot be combined`)
@@ -423,9 +472,10 @@ export async function reviewCommand(
   if (values.project !== undefined && action !== "record-correction") {
     throw new UsageError("--project goes with --record-correction")
   }
+  if (values.source !== undefined && action !== "sources") throw new UsageError("--source goes with --sources")
   if (values.format !== undefined && action !== undefined)
     throw new UsageError(`--format does not apply to --${action}`)
-  if (values.from !== undefined && (action === "record-correction" || action === "done")) {
+  if (values.from !== undefined && (action === "record-correction" || action === "done" || action === "sources")) {
     throw new UsageError(`--from does not apply to --${action}`)
   }
   const format = values.format ?? "terminal"
@@ -434,6 +484,7 @@ export async function reviewCommand(
   if (!hasProject(root)) throw new Error(`no ${CONFIG_FILE} in ${io.cwd} or its parents`)
 
   if (action === "done") return done(root, values.done!, io)
+  if (action === "sources") return printSources(root, values.sources!, values.source ?? [], io)
   if (action === "record-correction") return recordCorrection(root, values["record-correction"]!, values.project, io)
 
   const { document, projects } = await review(root, values.from ?? [], registry, io)

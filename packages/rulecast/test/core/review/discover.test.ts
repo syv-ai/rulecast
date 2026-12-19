@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from "vitest"
 
 import { ADAPTERS } from "../../../src/adapters"
 import type { Env } from "../../../src/core/home"
-import { listTranscripts } from "../../../src/core/review/transcripts"
+import { discoverTranscripts } from "../../../src/core/review/sources"
 
 const jsonl = (records: readonly unknown[]) => records.map((item) => `${JSON.stringify(item)}\n`).join("")
 
@@ -54,7 +54,7 @@ beforeEach(async () => {
   await mkdir(elsewhere, { recursive: true })
 })
 
-describe("listTranscripts", () => {
+describe("discoverTranscripts", () => {
   test("each agent's sessions in this workspace, with their line counts; another workspace's are not listed", async () => {
     const claude = await claudeCode(env, root, "c1", [PROMPT, PROMPT])
     await claudeCode(env, elsewhere, "c2", [PROMPT])
@@ -65,21 +65,37 @@ describe("listTranscripts", () => {
     const piFile = await pi(env, root, "p1", [PROMPT, PROMPT, PROMPT])
     await pi(env, elsewhere, "p2", [PROMPT])
 
-    expect(await listTranscripts(root, env, ADAPTERS)).toEqual([
-      { harness: "claude-code", session: "c1", path: claude, lines: 2 },
-      { harness: "codex", session: "x1", path: codexFile, lines: 2 },
-      { harness: "pi", session: "p1", path: piFile, lines: 4 },
+    expect(await discoverTranscripts([root], env, ADAPTERS)).toEqual([
+      {
+        kind: "transcript",
+        id: "transcript:claude-code:c1",
+        harness: "claude-code",
+        session: "c1",
+        path: claude,
+        fromLine: 0,
+        lines: 2,
+      },
+      {
+        kind: "transcript",
+        id: "transcript:codex:x1",
+        harness: "codex",
+        session: "x1",
+        path: codexFile,
+        fromLine: 0,
+        lines: 2,
+      },
+      { kind: "transcript", id: "transcript:pi:p1", harness: "pi", session: "p1", path: piFile, fromLine: 0, lines: 4 },
     ])
   })
 
   test("nothing recorded: nothing listed", async () => {
-    expect(await listTranscripts(root, env, ADAPTERS)).toEqual([])
+    expect(await discoverTranscripts([root], env, ADAPTERS)).toEqual([])
   })
 
   test("a line still being written is not counted until it ends", async () => {
     const file = await claudeCode(env, root, "c1", [PROMPT])
     await appendFile(file, '{"type":"user","mess')
-    expect((await listTranscripts(root, env, ADAPTERS))[0]).toMatchObject({ lines: 1 })
+    expect((await discoverTranscripts([root], env, ADAPTERS))[0]).toMatchObject({ lines: 1 })
   })
 
   test("a resumed session appends: the same file, its earlier lines unchanged, the new ones counted", async () => {
@@ -88,10 +104,10 @@ describe("listTranscripts", () => {
       await codex(env, root, "x1", [PROMPT]),
       await pi(env, root, "p1", [PROMPT]),
     ]
-    const before = await listTranscripts(root, env, ADAPTERS)
+    const before = await discoverTranscripts([root], env, ADAPTERS)
     const earlier = await Promise.all(files.map((file) => readFile(file, "utf8")))
     for (const file of files) await appendFile(file, jsonl([PROMPT, PROMPT]))
-    const after = await listTranscripts(root, env, ADAPTERS)
+    const after = await discoverTranscripts([root], env, ADAPTERS)
     expect(after.map(({ path, lines }) => ({ path, lines }))).toEqual(
       before.map(({ path, lines }) => ({ path, lines: lines + 2 })),
     )

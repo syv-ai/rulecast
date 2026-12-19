@@ -27,7 +27,7 @@ export const AUDIT_SCHEMA_VERSION = 1
 export const STATS_SCHEMA_VERSION = 1
 
 /** `rulecast review --format json`'s document (commands/review.ts), which `review --done` reads back. */
-export const REVIEW_SCHEMA_VERSION = 1
+export const REVIEW_SCHEMA_VERSION = 2
 
 /** `rulecast run` and `try-repo`. Other commands use 2 for whatever they found wrong. */
 export const EXIT = {
