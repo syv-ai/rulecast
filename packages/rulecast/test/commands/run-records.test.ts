@@ -69,6 +69,19 @@ describe("rulecast run --records", () => {
     expect(derive(written)).toEqual([expect.objectContaining({ state: "fixed", turnsToFix: 1 })])
   })
 
+  test("a records directory inside the repository is not checked as source", async () => {
+    // A rule over every file, so a segment checked as source would show in `files`.
+    const anyFile = { ...NO_TODO, files: "." }
+    const root = await createRepo({ ".rulecast-config.yaml": localConfig([anyFile]), "a.py": "x = 1\n" })
+    for (let index = 0; index < 2; index++) {
+      expect((await run(root, "--all-files", "--records", "ci-out")).code).toBe(0)
+    }
+    const checked = (await records(path.join(root, "ci-out"))).map(({ files }) => files)
+    expect(checked).toHaveLength(2)
+    expect(checked[1]).toEqual(checked[0])
+    expect(checked[0]).toContain("a.py")
+  })
+
   test("on a detached HEAD the session is the commit", async () => {
     const root = await createRepo({ ".rulecast-config.yaml": localConfig([NO_TODO]), "a.py": "x = 1\n" })
     const sha = await git(root, "rev-parse", "HEAD")

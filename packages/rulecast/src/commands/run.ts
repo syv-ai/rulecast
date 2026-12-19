@@ -175,8 +175,22 @@ export interface SelectedFiles {
   content: ContentSource
 }
 
-/** Spec §12, `run` file selection. */
+/**
+ * Spec §12, `run` file selection, less the `--records` directory: a run must not check the
+ * evidence it writes as source (relative paths resolve against `cwd`, as `--records` does).
+ */
 export async function selectFiles(root: string, cwd: string, run: RunArgs): Promise<SelectedFiles> {
+  const selected = await chooseFiles(root, cwd, run)
+  if (run.records === null) return selected
+  const records = path.resolve(cwd, run.records)
+  const outside = (file: string) => {
+    const relative = path.relative(records, path.resolve(root, file))
+    return relative.startsWith("..") || path.isAbsolute(relative)
+  }
+  return { ...selected, files: selected.files.filter(outside) }
+}
+
+async function chooseFiles(root: string, cwd: string, run: RunArgs): Promise<SelectedFiles> {
   if (run.files !== null) {
     const files = run.files
       .map((file) => toProjectPath(root, cwd, file))
