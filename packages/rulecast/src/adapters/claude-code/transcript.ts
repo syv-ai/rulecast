@@ -130,25 +130,127 @@ interface ToolResult {
 
 interface TranscriptRecord {
   type?: string
+  timestamp?: string
   isMeta?: boolean
+  isCompactSummary?: boolean
   message?: { content?: unknown }
   toolUseResult?: unknown
 }
 
-/** A prompt the person typed: not a tool result, not injected (`isMeta`), not a command or notification (`<…>`). */
-function isPrompt(record: TranscriptRecord): boolean {
-  if (record.type !== "user" || record.toolUseResult !== undefined || record.isMeta === true) return false
-  const content = record.message?.content
-  const text =
-    typeof content === "string"
-      ? content
-      : Array.isArray(content)
-        ? content.some((part) => (part as { type?: string })?.type === "tool_result")
-          ? null
-          : ((content.find((part) => (part as { type?: string })?.type === "text") as { text?: string } | undefined)
-              ?.text ?? null)
-        : null
-  return text !== null && !text.trimStart().startsWith("<")
+interface Part {
+  type?: string
+  text?: string
+  name?: string
+  input?: Record<string, unknown>
+  content?: unknown
+  is_error?: boolean
+}
+
+/**
+ * What one record says, as `rulecast review` mines it: the developer's own words (a `prompt` they
+ * typed, an `answer` to the agent's question, their feedback on a tool call they `rejection`-ed),
+ * another session's message (`agent-message`), or what the agent did (`agent`: its text, and each
+ * tool call by name and primary input). Everything else says nothing: tool results, subagent
+ * reports, injected text (`isMeta`), compaction summaries, commands and notifications (`<…>`).
+ */
+export interface Classified {
+  kind: "prompt" | "answer" | "rejection" | "agent-message" | "agent"
+  text: string
+  at: string | null
+}
+
+const AGENT_MESSAGE = "Another Claude session sent a message:"
+const ANSWERED = "User has answered your questions: "
+const REJECTED = "The user doesn't want to proceed with this tool use."
+const REJECTION_FEEDBACK = "the user said:\n"
+const INTERRUPTED = "[Request interrupted by user"
+/** The input that says what a tool call was about, in order of preference. */
+const PRIMARY_INPUTS = ["file_path", "command", "pattern", "description", "url"]
+
+function asParts(content: unknown): Part[] {
+  if (typeof content === "string") return [{ type: "text", text: content }]
+  return Array.isArray(content) ? content.filter((part): part is Part => typeof part === "object" && part !== null) : []
+}
+
+function resultText(content: unknown): string {
+  return asParts(content)
+    .map((part) => part.text ?? "")
+    .join("\n")
+}
+
+/** The developer's answers, from the result's `answers` when present, else from its text. */
+function answerText(record: TranscriptRecord, result: string): string {
+  const answers = (record.toolUseResult as { answers?: unknown } | undefined)?.answers
+  if (typeof answers === "object" && answers !== null && !Array.isArray(answers)) {
+    return Object.entries(answers)
+      .map(([question, answer]) => `"${question}" = "${String(answer)}"`)
+      .join("\n")
+  }
+  const text = result.slice(ANSWERED.length)
+  const end = text.lastIndexOf(". You can now continue")
+  return end === -1 ? text : text.slice(0, end)
+}
+
+/** The feedback a rejection carries, or null when the developer gave none. */
+function rejectionFeedback(result: string): string | null {
+  const start = result.indexOf(REJECTION_FEEDBACK)
+  if (start === -1) return null
+  const feedback = result.slice(start + REJECTION_FEEDBACK.length)
+  const end = feedback.indexOf("\n\nNote: ")
+  return (end === -1 ? feedback : feedback.slice(0, end)).trim() || null
+}
+
+function userRecord(record: TranscriptRecord, at: string | null): Classified[] {
+  if (record.isMeta === true || record.isCompactSummary === true) return []
+  const out: Classified[] = []
+  for (const part of asParts(record.message?.content)) {
+    if (part.type === "tool_result") {
+      const result = resultText(part.content)
+      if (result.startsWith(ANSWERED)) out.push({ kind: "answer", text: answerText(record, result), at })
+      else if (part.is_error === true && result.startsWith(REJECTED)) {
+        const feedback = rejectionFeedback(result)
+        if (feedback !== null) out.push({ kind: "rejection", text: feedback, at })
+      }
+      continue
+    }
+    if (part.type !== "text" || part.text === undefined) continue
+    const text = part.text.trim()
+    if (text === "" || text.startsWith("<") || text.startsWith(INTERRUPTED)) continue
+    if (text.startsWith(AGENT_MESSAGE)) {
+      const body = text.match(/<agent-message[^>]*>\n?([\s\S]*?)\n?<\/agent-message>/)
+      out.push({ kind: "agent-message", text: (body?.[1] ?? text).trim(), at })
+    } else out.push({ kind: "prompt", text, at })
+  }
+  return out
+}
+
+function agentRecord(record: TranscriptRecord, at: string | null): Classified[] {
+  const out: Classified[] = []
+  for (const part of asParts(record.message?.content)) {
+    if (part.type === "text" && part.text !== undefined && part.text.trim() !== "") {
+      out.push({ kind: "agent", text: part.text.trim(), at })
+    } else if (part.type === "tool_use" && part.name !== undefined) {
+      const key = PRIMARY_INPUTS.find((name) => typeof part.input?.[name] === "string")
+      out.push({ kind: "agent", text: key === undefined ? part.name : `${part.name} ${part.input![key]}`, at })
+    }
+  }
+  return out
+}
+
+/** One record's words, in the order they appear in it; none for a record that says nothing. */
+export function classifyRecord(value: unknown): Classified[] {
+  if (typeof value !== "object" || value === null) return []
+  const record = value as TranscriptRecord
+  const at = typeof record.timestamp === "string" ? record.timestamp : null
+  if (record.type === "user") return userRecord(record, at)
+  if (record.type === "assistant") return agentRecord(record, at)
+  return []
+}
+
+/** Where replay starts a turn: a prompt the developer typed, or another session's message. */
+function startsTurn(record: TranscriptRecord): boolean {
+  if (record.toolUseResult !== undefined) return false
+  return classifyRecord(record).some(({ kind }) => kind === "prompt" || kind === "agent-message")
 }
 
 /** Edit's own semantics: the first occurrence, or every one with `replaceAll`; null when it is not there. */
@@ -179,7 +281,7 @@ async function readAgent(file: string, root: string): Promise<Omit<TranscriptAge
     } catch {
       continue
     }
-    if (isPrompt(record)) {
+    if (startsTurn(record)) {
       turn = { index: turns.length, edits: [] }
       turns.push(turn)
       continue

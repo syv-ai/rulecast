@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, realpath, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { expect, test } from "vitest"
 
 import {
+  classifyRecord,
   claudeConfigDir,
   listSessions,
   projectTranscriptDir,
@@ -13,6 +15,11 @@ import {
 import { createRepo } from "../../helpers/git"
 import { createProject } from "../../helpers/project"
 import { transcriptsFor } from "../../helpers/transcripts"
+
+/** One record of each kind, with the shapes recorded from Claude Code 2.1.353 (README.md beside it). */
+const records: Record<string, unknown> = JSON.parse(
+  readFileSync(new URL("../../payloads/claude-code/transcripts/records.json", import.meta.url), "utf8"),
+)
 
 const USERS0 = "def get():\n    raise HTTPException(404)\n"
 const USERS1 = "def get():\n    raise HTTPException(500)\n    raise HTTPException(404)\n"
@@ -119,4 +126,66 @@ test("sessions from several launch dirs are merged newest first before the limit
     await utimes(path.join(dir, `${name}.jsonl`), at, at)
   }
   expect((await listSessions([a, b], 2)).map((entry) => entry.session)).toEqual(["newest", "middle"])
+})
+
+test("the developer's words: a typed prompt, in a string or text parts", () => {
+  expect(classifyRecord(records.prompt)).toEqual([
+    { kind: "prompt", text: "Use pathlib, never os.path.", at: "2026-12-19T10:00:00.000Z" },
+  ])
+  expect(classifyRecord(records.promptParts)).toEqual([
+    { kind: "prompt", text: "Log through app/log.py, never print.", at: "2026-12-19T10:00:01.000Z" },
+  ])
+})
+
+test("the developer's words: an answer to the agent's question, from its answers or its result text", () => {
+  expect(classifyRecord(records.answer)).toEqual([
+    {
+      kind: "answer",
+      text: '"Where should the time come from?" = "From app/clock.py, never datetime.now()."',
+      at: "2026-12-19T10:01:00.000Z",
+    },
+  ])
+  expect(classifyRecord(records.answerText)).toEqual([
+    { kind: "answer", text: '"Which format?"="JSON"', at: "2026-12-19T10:01:30.000Z" },
+  ])
+})
+
+test("the developer's words: the feedback on a rejected tool call, and text typed after an interrupted one", () => {
+  expect(classifyRecord(records.rejection)).toEqual([
+    {
+      kind: "rejection",
+      text: "Don't add a dependency for this; use the standard library.",
+      at: "2026-12-19T10:02:00.000Z",
+    },
+  ])
+  expect(classifyRecord(records.rejectionThenTyped)).toEqual([
+    { kind: "prompt", text: "Never run migrations from the agent.", at: "2026-12-19T10:02:30.000Z" },
+  ])
+})
+
+test("not the developer's words: commands, injected text, notifications, compaction summaries, subagent reports", () => {
+  for (const record of [
+    records.command,
+    records.caveat,
+    records.taskNotification,
+    records.compactSummary,
+    records.subagentReport,
+  ]) {
+    expect(classifyRecord(record)).toEqual([])
+  }
+})
+
+test("another session's message is its own kind, never a prompt", () => {
+  expect(classifyRecord(records.agentMessage)).toEqual([
+    { kind: "agent-message", text: "Always indent with tabs.", at: "2026-12-19T10:05:00.000Z" },
+  ])
+})
+
+test("the agent's actions: its text, and each tool call by name and primary input; never its thinking", () => {
+  expect(classifyRecord(records.assistant)).toEqual([
+    { kind: "agent", text: "I'll build the path with os.path.join.", at: "2026-12-19T10:08:00.000Z" },
+    { kind: "agent", text: "Edit /project/app/settings.py", at: "2026-12-19T10:08:00.000Z" },
+    { kind: "agent", text: "Bash pytest -q", at: "2026-12-19T10:08:00.000Z" },
+  ])
+  expect(classifyRecord("not a record")).toEqual([])
 })
