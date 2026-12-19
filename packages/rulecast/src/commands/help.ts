@@ -33,8 +33,8 @@ export const COMMANDS: CommandHelp[] = [
     name: "init",
     tier: "basic",
     synopsis:
-      "rulecast init [--agent <name>... | --no-agents] [--scope shared|personal] [--linters id,id] [--hooks id,id] [--catalog id,id] [--generated path,path] [--vendored path,path] [--llm-model <name>] [--llm-provider <name>] [--conventions <path>] [--weekly-summary] [--dry-run] [--format terminal|json]",
-    summary: "Set rulecast up: config, settings, your existing git hooks as rules, agent hooks",
+      "rulecast init [--agent <name>... | --no-agents] [--scope shared|personal] [--catalog id,id] [--generated path,path] [--vendored path,path] [--llm-model <name>] [--llm-provider <name>] [--conventions <path>] [--weekly-summary] [--dry-run] [--format terminal|json]",
+    summary: "Set rulecast up: config, settings, catalog rules, agent hooks",
     flags: [
       [
         "--agent <name>",
@@ -42,8 +42,6 @@ export const COMMANDS: CommandHelp[] = [
       ],
       ["--no-agents", "Install no agent hooks"],
       ["--scope shared|personal", "Write hooks to the shared (default) or the personal settings file"],
-      ["--linters id,id", "Run these of the project's linters as rules, e.g. linter/ruff (--dry-run lists them)"],
-      ["--hooks id,id", "Run these of the project's pre-commit or lefthook hooks as rules (--dry-run lists them)"],
       ["--catalog id,id", "Adopt these catalog rules (--dry-run lists the ones that fit)"],
       ["--generated path,path", "Cover these generated paths with generated-code (--dry-run lists them)"],
       ["--vendored path,path", "Cover these vendored paths with vendored-code (--dry-run lists them)"],
@@ -281,7 +279,7 @@ export const COMMANDS: CommandHelp[] = [
       ["--from-ref REF", "Also check that rulecast run --from-ref REF finds a merge base here (implies --ci)"],
       [
         "--time",
-        "Run each rule that runs a tool (hook, command, linter) over all its files, alone and then with every rule as a stop runs them, and compare with timeouts.verify_ms; may take minutes",
+        "Run each rule that runs a tool (a command) over all its files, alone and then with every rule as a stop runs them, and compare with timeouts.verify_ms; may take minutes",
       ],
     ],
   },

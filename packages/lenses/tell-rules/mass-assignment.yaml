@@ -1,5 +1,5 @@
 # Tell for the lens `mass-assignment`. Verdict: keep, but unmeasured. No hits, so precision could not be measured.
-# Detectors: linter, ast-grep; each rule's description says why.
+# Detectors: command (ruff), ast-grep; each rule's description says why.
 # Measured on a 12-repository corpus, 2026-10-14. Evidence: ../tells-tested.yaml and
 # docs/evidence/2026-10-13-tells-on-a-corpus.md.
 exclude: (^|/)(vendor|node_modules|syntax-tests|benchmarks|fixtures|testdata|snapshots)/|\.min\.js$|\.d\.ts$
@@ -12,12 +12,12 @@ repos:
         files: \.py$
         exclude: (^|/)(tests?|testing)/|(^|/)test_[^/]*\.py$|_test\.py$|(^|/)conftest\.py$
         severity: warning
-        description: "linter ruff DJ007 (__all__ in a ModelForm's fields): an existing lint rule for the Django form part of the tell. The DRF serializer and request-body forms have no lint rule and are in lens/mass-assignment-py."
+        description: "ruff DJ007, through a command rule (__all__ in a ModelForm's fields): an existing lint rule for the Django form part of the tell. The DRF serializer and request-body forms have no lint rule and are in lens/mass-assignment-py."
         detect:
-          linter:
-            tool: ruff
-            rules:
-              - DJ007
+          command:
+            run: [ruff, check, --extend-select, DJ007, --output-format, sarif, --exit-zero, "{{files}}"]
+            output: sarif
+            rules: [DJ007]
         message: "{{file}}:{{line}} {{message}}. List the editable fields."
         examples:
           good:

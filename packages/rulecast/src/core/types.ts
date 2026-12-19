@@ -234,15 +234,9 @@ export interface DetectorRun<Config> {
   /**
    * Attach each finding's `fix`, for a rule whose config carries one. Set only by `rulecast fix`
    * and `rulecast test`, never on a hook's path: rulecast never rewrites an agent's file behind its
-   * back (detectors/hook/modified.ts). Absent: false, and a detector computes no edit.
+   * back. Absent: false, and a detector computes no edit.
    */
   fixes?: boolean
-  /**
-   * Run by an agent's hook, where another agent may be editing the same files: a detector that
-   * changes files (a formatter hook) leaves its change in place, and only reports it. Absent: it
-   * puts the files back (detectors/hook/modified.ts).
-   */
-  leaveChanges?: boolean
 }
 
 /**
@@ -303,11 +297,6 @@ export interface Detector<Config> {
   /** Input is unknown: schemas may apply defaults and refinements. */
   schema: ZodType<Config, unknown>
   captures(config: Config): string[]
-  /**
-   * Whether `id` can ever be one of this rule's `{{ruleId}}` values: null when it can, else why
-   * not. Asked of each `context_by_rule` key at compile, so the core knows no tool's id form.
-   */
-  checkRuleId?(config: Config, id: string): string | null
   events(config: Config): DetectorEvent[]
   /**
    * Whether this detector reads only through `read`, and so can judge a write before it happens
@@ -364,11 +353,6 @@ export interface Detector<Config> {
    * never stashes to make them equal (spec §12).
    */
   wholeProject?(config: Config): boolean
-  /**
-   * Its tool may change files while it runs and puts them back after (a formatter run as a hook).
-   * The core runs such a kind after every other kind, alone, so nothing reads a file mid-change.
-   */
-  changesFiles?: boolean
   /**
    * Captures whose value differs between two runs over the same content (a model's `reason`). A
    * finding's id (core/finding-id.ts) leaves them out, so it stays the same from run to run.

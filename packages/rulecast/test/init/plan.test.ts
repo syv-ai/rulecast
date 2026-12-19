@@ -40,13 +40,13 @@ function context(files: Record<string, string>, overrides: Partial<PlanContext> 
 describe("planInit", () => {
   test("a new project gets a config and shared hooks", async () => {
     const changes = await planInit(
-      { hooks: [], catalog: null, settings, agents: [{ adapter: claude, scope: "shared" }] },
+      { catalog: null, settings, agents: [{ adapter: claude, scope: "shared" }] },
       context({}),
     )
     expect(changes).toEqual([
       {
         file: CONFIG_FILE,
-        content: newConfigText([], settings),
+        content: newConfigText(settings),
         created: true,
         summary: "new, conventions, llm",
         commit: true,
@@ -65,11 +65,11 @@ describe("planInit", () => {
   test("personal scope merges into existing settings and is not for committing", async () => {
     const existing = { hooks: { Stop: [{ hooks: [{ type: "command", command: "dash stop" }] }] }, model: "opus" }
     const files = {
-      [CONFIG_FILE]: newConfigText([], settings),
+      [CONFIG_FILE]: newConfigText(settings),
       ".claude/settings.local.json": JSON.stringify(existing),
     }
     const changes = await planInit(
-      { hooks: [], catalog: null, settings, agents: [{ adapter: claude, scope: "personal" }] },
+      { catalog: null, settings, agents: [{ adapter: claude, scope: "personal" }] },
       context(files),
     )
     expect(changes).toEqual([
@@ -86,8 +86,8 @@ describe("planInit", () => {
   })
 
   test("settings current and the script missing: only the script is planned", async () => {
-    const files = { [CONFIG_FILE]: newConfigText([], settings), ".claude/settings.json": merged({}) }
-    const selections = { hooks: [], catalog: null, settings, agents: [{ adapter: claude, scope: "shared" as const }] }
+    const files = { [CONFIG_FILE]: newConfigText(settings), ".claude/settings.json": merged({}) }
+    const selections = { catalog: null, settings, agents: [{ adapter: claude, scope: "shared" as const }] }
     expect(await planInit(selections, context(files))).toEqual([script(true)])
     const edited = await planInit(selections, context({ ...files, [HOOK_SCRIPT_FILE]: "echo edited\n" }))
     expect(edited).toEqual([{ ...script(true), created: false }])
@@ -95,56 +95,47 @@ describe("planInit", () => {
 
   test("re-running changes nothing that is already there", async () => {
     const files = {
-      [CONFIG_FILE]: newConfigText([], settings),
+      [CONFIG_FILE]: newConfigText(settings),
       ".claude/settings.local.json": merged({}, PERSONAL_COMMAND),
       [HOOK_SCRIPT_FILE]: HOOK_SCRIPT,
     }
-    const selections = { hooks: [], catalog: null, settings, agents: [{ adapter: claude, scope: "personal" as const }] }
+    const selections = { catalog: null, settings, agents: [{ adapter: claude, scope: "personal" as const }] }
     expect(await planInit(selections, context(files))).toEqual([])
   })
 
   test("a scope that would run rulecast twice is refused, as install refuses it, and nothing is planned", async () => {
-    const files = { [CONFIG_FILE]: newConfigText([], settings) }
-    const selections = { hooks: [], catalog: null, settings, agents: [{ adapter: claude, scope: "shared" as const }] }
+    const files = { [CONFIG_FILE]: newConfigText(settings) }
+    const selections = { catalog: null, settings, agents: [{ adapter: claude, scope: "shared" as const }] }
     const conflict = async () => "sessions started here would run rulecast twice"
     await expect(planInit(selections, { ...context(files), conflict })).rejects.toThrow("would run rulecast twice")
   })
 
   test("settings are added to an existing config", async () => {
     const files = { [CONFIG_FILE]: newConfigText() }
-    const [change] = await planInit(
-      { hooks: [], catalog: null, settings: { llmModel: "haiku" }, agents: [] },
-      context(files),
-    )
+    const [change] = await planInit({ catalog: null, settings: { llmModel: "haiku" }, agents: [] }, context(files))
     expect(change).toMatchObject({ file: CONFIG_FILE, created: false, summary: "+llm.model haiku" })
     expect(change!.content).toContain("model: haiku")
   })
 
   test("the weekly summary is named for a new config, and as a change for an existing one", async () => {
-    const created = await planInit(
-      { hooks: [], catalog: null, settings: { weeklySummary: true }, agents: [] },
-      context({}),
-    )
+    const created = await planInit({ catalog: null, settings: { weeklySummary: true }, agents: [] }, context({}))
     expect(created[0]).toMatchObject({ created: true, summary: "new, stats" })
     const files = { [CONFIG_FILE]: "stats:\n  weekly_summary: false\nrepos: []\n" }
-    const [change] = await planInit(
-      { hooks: [], catalog: null, settings: { weeklySummary: true }, agents: [] },
-      context(files),
-    )
+    const [change] = await planInit({ catalog: null, settings: { weeklySummary: true }, agents: [] }, context(files))
     expect(change!.summary).toBe("stats.weekly_summary false → true")
   })
 
   test("a replaced setting is named with its old value; an unchanged one is not named", async () => {
-    const files = { [CONFIG_FILE]: newConfigText([], { conventions: "docs/old/", llmModel: "haiku" }) }
+    const files = { [CONFIG_FILE]: newConfigText({ conventions: "docs/old/", llmModel: "haiku" }) }
     const [change] = await planInit(
-      { hooks: [], catalog: null, settings: { conventions: "docs/new/", llmModel: "haiku" }, agents: [] },
+      { catalog: null, settings: { conventions: "docs/new/", llmModel: "haiku" }, agents: [] },
       context(files),
     )
     expect(change!.summary).toBe("conventions docs/old/ → docs/new/")
   })
 
   test("with nothing chosen a new config has only the local repo", async () => {
-    const [change] = await planInit({ hooks: [], catalog: null, settings: {}, agents: [] }, context({}))
+    const [change] = await planInit({ catalog: null, settings: {}, agents: [] }, context({}))
     expect(change).toMatchObject({ file: CONFIG_FILE, created: true, summary: "new, no rules yet" })
   })
 
@@ -157,7 +148,7 @@ describe("planInit", () => {
         { id: "generated-code", context: null, files: "x|^web/client/" },
       ],
     }
-    const [created] = await planInit({ hooks: [], catalog, settings: {}, agents: [] }, context({}))
+    const [created] = await planInit({ catalog, settings: {}, agents: [] }, context({}))
     expect(created).toMatchObject({ created: true, summary: "new, 2 catalog rules" })
     expect(parse(created!.content).repos).toEqual([
       { repo: "local", rules: [] },
@@ -169,7 +160,7 @@ describe("planInit", () => {
     ])
 
     const [changed] = await planInit(
-      { hooks: [], catalog, settings: { llmModel: "haiku" }, agents: [] },
+      { catalog, settings: { llmModel: "haiku" }, agents: [] },
       context({ [CONFIG_FILE]: newConfigText() }),
     )
     expect(changed).toMatchObject({ created: false, summary: "+2 catalog rules, +llm.model haiku" })
@@ -177,17 +168,13 @@ describe("planInit", () => {
       addCatalogRules(setSettings(newConfigText(), { llmModel: "haiku" }).text, ref, catalog.rules),
     )
     // Planned again on what it wrote, nothing changes.
-    const again = await planInit(
-      { hooks: [], catalog, settings: {}, agents: [] },
-      context({ [CONFIG_FILE]: created!.content }),
-    )
+    const again = await planInit({ catalog, settings: {}, agents: [] }, context({ [CONFIG_FILE]: created!.content }))
     expect(again).toEqual([])
   })
 
   test("unreadable settings name their file", async () => {
     const files = { ".claude/settings.json": "{ nope" }
     const selections = {
-      hooks: [],
       catalog: null,
       settings: {},
       agents: [{ adapter: claude, scope: "shared" as const }],

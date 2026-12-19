@@ -28,7 +28,7 @@ import { runDetection } from "../core/detection/run"
 import { errorMessage } from "../core/errors"
 import { typedByPath } from "../core/files"
 import { FINDING_ID_VERSION } from "../core/finding-id"
-import { allFiles, isShallow, mergeBase, repositoryTop } from "../core/git"
+import { allFiles, isShallow, mergeBase } from "../core/git"
 import { cacheHome, ensureProjectState } from "../core/home"
 import { runPipeline } from "../core/pipeline"
 import { configRootsAbove } from "../core/projects"
@@ -41,17 +41,6 @@ import { type FindingsLog, readFindingsLog, readWeeklyRollup } from "../core/sta
 import { rulesRun } from "../core/stats/runs"
 import type { WeekRow } from "../core/stats/weekly"
 import { isOlder, VERSION } from "../core/version"
-import {
-  FILE_TEMPLATE,
-  findLefthookJob,
-  lefthookCommand,
-  lefthookDump,
-  preCommitHookScope,
-} from "../detectors/hook/resolve"
-import { type HookConfig, hookName } from "../detectors/hook/schema"
-import { filesSaid, filterText, type RuleFilter, verdictOf } from "../detectors/hook/scope"
-import { rebaseJob } from "../init/hooks"
-import { coveredByHooks } from "./doctor-covered"
 import { agentHookChecks, hooksWithoutProject, installRemedy, judgedGuard, unfetchedRepos } from "./doctor-hooks"
 import {
   configLabel,
@@ -255,17 +244,12 @@ export async function doctorCommand(
     env: io.env,
     timeoutMs: CHECK_TIMEOUT_MS,
   })
-  const everyChange = await everyChangeHooks(project, AbortSignal.timeout(CHECK_TIMEOUT_MS))
-  if (results.length > 0 || everyChange.length > 0) {
+  if (results.length > 0) {
     io.stdout("\nenvironment\n")
     for (const result of results) {
       count(result.level)
       const rules = result.level === "ok" ? "" : naming(result.rules)
       io.stdout(line(result.level, result.what, `${result.detail}${rules}`))
-    }
-    for (const result of everyChange) {
-      count(result.level)
-      io.stdout(line(result.level, result.rule, result.detail))
     }
   }
   // Rules that cannot run here: said once, above, and not timed again (--time).
@@ -416,11 +400,10 @@ export async function doctorCommand(
       io.stdout(line(check.level, check.what, check.detail))
     }
   }
-  // The dry run and --time run the project's tools, a formatter hook among them, which rewrites files
-  // until it is put back. Ctrl-C there ends the tools (core/detection/tool.ts forwards it), lets the
-  // rule being run put back what it changed, and stops before the next.
+  // The dry run and --time run the project's tools. Ctrl-C there ends the tools
+  // (core/detection/tool.ts forwards it) and stops before the next rule.
   const stop: { signal: NodeJS.Signals | null } = { signal: null }
-  // Ends the detection running now, so a hook rule does not go on to its next hook's tool.
+  // Ends the detection running now, so a rule does not go on to its next tool.
   const cancel = new AbortController()
   const interrupt = (signal: NodeJS.Signals) => {
     stop.signal ??= signal
@@ -468,16 +451,8 @@ export async function doctorCommand(
     for (const signal of INTERRUPTS) process.off(signal, interrupt)
   }
   if (stop.signal !== null) {
-    io.stderr("rulecast: doctor interrupted; the tools it ran have stopped, and files they changed are put back\n")
+    io.stderr("rulecast: doctor interrupted; the tools it ran have stopped\n")
     return 128 + constants.signals[stop.signal]
-  }
-
-  if ("files" in listed) {
-    const covered = await coveredByHooks(project, listed.files, AbortSignal.timeout(CHECK_TIMEOUT_MS)).catch(() => [])
-    if (covered.length > 0) {
-      io.stdout("\nalready in the git hooks\n")
-      for (const result of covered) io.stdout(line(result.level, result.rule, result.detail))
-    }
   }
 
   const history = await historyReport(project, findingsLog, stateDir, registry)
@@ -608,112 +583,6 @@ async function historyReport(
   return { heading: `history (${sources.join("; ")})`, lines: [...lines, ...budgets.lines] }
 }
 
-/** A rule that picks no files of its own: every change reaches its detector. */
-const unfiltered = ({ patterns }: DetectorRule) =>
-  patterns.files === "" &&
-  patterns.types.every((tag) => tag === "file") &&
-  patterns.typesOr.length === 0 &&
-  patterns.excludeTypes.length === 0
-
-/**
- * Hook rules that run a whole-project hook on every change, docs included: the hook does not get
- * the files it is run on (always_run, pass_filenames: false, a lefthook job with no files
- * template), and the rule names no files. pre-commit still skips a pass_filenames: false hook when
- * no file matches its filter, so only one with none counts. hk applies a step's glob and types to
- * the files it is given, so its rules are not here. Also, as information, the rules of pre-commit
- * hooks that do get their files and have a filter the rule could take: the detector narrows to it,
- * but the rule still selects every file.
- */
-async function everyChangeHooks(
-  project: CompiledProject,
-  signal: AbortSignal,
-): Promise<{ rule: string; detail: string; level: "warning" | "info" }[]> {
-  const rules = project.rules.filter(
-    (rule): rule is DetectorRule =>
-      isDetectorRule(rule) && rule.enabled && rule.detector.kind === "hook" && unfiltered(rule),
-  )
-  if (rules.length === 0) return []
-  const top = await repositoryTop(project.root).catch(() => project.root)
-  const relative = path.relative(top, project.root)
-  const prefix = relative === "" ? "" : `${relative.split(path.sep).join("/")}/`
-  const found: { rule: string; detail: string; level: "warning" | "info" }[] = []
-  const say = (rule: DetectorRule, hook: string, detail: string) =>
-    found.push({ rule: rule.id, detail: `runs ${hook} on every change, docs included${detail}`, level: "warning" })
-  const NAME_THEM = "add `files` or `types_or` to the rule naming the files it checks"
-  const NONE = `, and the hook names no files or types; ${NAME_THEM}`
-  const UNKNOWN = `, and the hook's manifest isn't on disk, so its filter is unknown; ${NAME_THEM}`
-  const WHOLE = `, and the hook's files and types take in every file in this project; ${NAME_THEM}`
-  const only = (said: string, filter: RuleFilter) =>
-    `; its hook only cares about ${said}; add ${filterText(filter)} to the rule to run it only then`
-  let dump: unknown
-  for (const rule of rules) {
-    const config = rule.detector.config as HookConfig
-    try {
-      if (config["pre-commit"] !== undefined) {
-        const scope = await preCommitHookScope(top, config["pre-commit"])
-        if (scope === null) continue
-        const hook = hookName(config)
-        if (scope.filter === null) {
-          // A remote hook with no clone and no filter of its own in the config.
-          if (scope.alwaysRun === true) say(rule, hook, UNKNOWN)
-          continue
-        }
-        const verdict = verdictOf(scope.filter, prefix)
-        // pre-commit skips a pass_filenames: false hook itself when no file matches its filter.
-        const whatever = scope.alwaysRun === true || scope.passFilenames === false
-        if (verdict.kind === "none" && whatever) say(rule, hook, NONE)
-        else if (verdict.kind === "whole" && whatever) say(rule, hook, WHOLE)
-        else if (scope.alwaysRun !== true) {
-          // pre-commit gives the hook only its filter's files, and the detector narrows to them too,
-          // but the rule still selects the rest: `rulecast list` and what a stop takes say so.
-          if (verdict.kind === "filter") {
-            found.push({
-              rule: rule.id,
-              // A pass_filenames: false hook is given no files: its filter only decides when it runs.
-              detail: `selects every file, but its hook ${hook} ${scope.passFilenames === false ? `only runs when ${filesSaid(verdict.rule)} changed` : `is only given ${filesSaid(verdict.rule, true)}`}; add ${filterText(verdict.rule)} to the rule so it selects the same`,
-              level: "info",
-            })
-          }
-        } else if (verdict.kind === "filter") {
-          const said =
-            verdict.left === null
-              ? filesSaid(verdict.rule, true)
-              : `${filesSaid(verdict.rule, true)}, narrowed further by ${verdict.left.parts}, which a rule can't match (${verdict.left.why})`
-          say(rule, hook, only(said, verdict.rule))
-        } else if (verdict.kind === "left") {
-          say(
-            rule,
-            hook,
-            `; its hook's filter, ${verdict.parts}, can't be matched by a rule (${verdict.why}); ${NAME_THEM}`,
-          )
-        }
-      } else if (config.lefthook !== undefined) {
-        if (dump === undefined) {
-          const command = await lefthookCommand(project.root, top, signal)
-          dump = command === null ? null : await lefthookDump(command, top, signal)
-        }
-        const job = findLefthookJob(dump, config.lefthook)
-        if (job === null || FILE_TEMPLATE.test(job.run)) continue
-        const root = job.root === "" ? "" : `${job.root}/`
-        const rebased = rebaseJob(job.globs, root, prefix)
-        if (job.globs.length === 0 && root === "") say(rule, config.lefthook, NONE)
-        else if (!("files" in rebased)) continue
-        else if (rebased.files === null) say(rule, config.lefthook, WHOLE)
-        else {
-          const where =
-            job.globs.length === 0
-              ? `files under ${root}`
-              : `files matching ${job.globs.join(" or ")}${root === "" ? "" : ` under ${root}`}`
-          say(rule, config.lefthook, only(where, { files: rebased.files }))
-        }
-      }
-    } catch {
-      // The environment checks above say what is wrong with the hook manager.
-    }
-  }
-  return found
-}
-
 /** "2026-03-02 (228 days ago)": a date says when, the count says whether to worry. */
 function dated(date: Date, now: Date): string {
   const days = Math.max(0, Math.floor((now.getTime() - date.getTime()) / DAY_MS))
@@ -823,7 +692,7 @@ interface DryRunLine {
   failed?: boolean
 }
 
-/** What doctor stops on, once the rule being run has ended and put back what it changed. */
+/** What doctor stops on, once the rule being run has ended. */
 const INTERRUPTS = ["SIGINT", "SIGTERM"] as const
 
 const DRY_RUN_FOOTER = "the dry run tries one file per rule; rulecast run --all-files checks them all"

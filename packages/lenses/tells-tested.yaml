@@ -1,7 +1,8 @@
 # The 30 agent-prone tells, run as rulecast rules over a 12-repository corpus. Per rule: hits, hits per repository,
 # sampled hits and how many were real; verdict keep (>=70% real), rewrite, or null. `run`: 2026-10-13 is the first run (regex
 # and ast-grep only); the 18 tells kept or rewritten then were re-measured on 2026-10-14 with detectors chosen in the order
-# linter, command, ast-grep, regex (`detectors` says which and why). The rules are in tell-rules/<lens-id>.yaml; the
+# linter, command, ast-grep, regex (`detectors` says which and why; the linter rules have run as command rules
+# since 0.22.0 removed the linter detector). The rules are in tell-rules/<lens-id>.yaml; the
 # rules behind the 12 null verdicts were removed, and their numbers here are the record. Seed for the catalog-rules plan.
 - id: poltergeist
   rules:
@@ -449,7 +450,7 @@
   rules:
     - lens/hard-coded-secrets-gitleaks
   detectors:
-    lens/hard-coded-secrets-gitleaks: "linter gitleaks: an established secrets scanner (known credential formats
+    lens/hard-coded-secrets-gitleaks: "command gitleaks: an established secrets scanner (known credential formats
       plus entropy), replacing hand-written regex and ast-grep"
   hits:
     lens/hard-coded-secrets-gitleaks: 1
@@ -507,7 +508,7 @@
     - lens/mass-assignment-py
     - lens/mass-assignment-ts
   detectors:
-    lens/mass-assignment-py-django: linter ruff DJ007 (fields = '__all__' in a ModelForm)
+    lens/mass-assignment-py-django: command ruff DJ007 (fields = '__all__' in a ModelForm)
     lens/mass-assignment-py: "ast-grep: no ruff rule covers request-body splats, setattr loops or DRF serializer __all__"
     lens/mass-assignment-ts: "ast-grep: no oxlint rule matches"
   hits:
@@ -603,7 +604,7 @@
   rules:
     - lens/swallowed-errors-py
   detectors:
-    lens/swallowed-errors-py: linter ruff S110
+    lens/swallowed-errors-py: command ruff S110
   hits:
     lens/swallowed-errors-py: 2
   by_repo:
@@ -780,8 +781,8 @@
     - lens/dead-code-cs
   detectors:
     lens/dead-code-py: ast-grep (ruff has no unreachable-code or if-False rule)
-    lens/dead-code-ts: linter oxlint no-unreachable, no-constant-condition
-    lens/dead-code-js: linter oxlint no-unreachable, no-constant-condition
+    lens/dead-code-ts: command oxlint no-unreachable, no-constant-condition
+    lens/dead-code-js: command oxlint no-unreachable, no-constant-condition
     lens/dead-code-go: regex fallback
     lens/dead-code-rs: regex fallback
     lens/dead-code-java: regex fallback

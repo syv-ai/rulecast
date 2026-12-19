@@ -66,8 +66,8 @@ export interface PipelineOptions {
    */
   shareBudget?: (delivers: boolean) => Promise<number | null>
   /**
-   * Run by an agent's hook (commands/hook.ts): a formatter hook leaves its change in the files
-   * (DetectorRun.leaveChanges), since another agent may be editing them. The CLI and doctor put them back.
+   * Run by an agent's hook (commands/hook.ts): a setting such as a detector's budget is logged
+   * rather than said, since nobody at an agent's stop can change it.
    */
   agentHook?: boolean
   /** Recently accessed files the agent re-attaches after compaction (adapter.restoredFiles); reset re-delivers their touch context. */

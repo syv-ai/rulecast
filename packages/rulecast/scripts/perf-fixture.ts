@@ -7,8 +7,8 @@ import { fileURLToPath } from "node:url"
 
 import { localConfig } from "../test/helpers/config"
 import { createRepo } from "../test/helpers/git"
-import { linkTool } from "../test/helpers/linters"
 import { claudeCodePayload } from "../test/helpers/payloads"
+import { linkTool } from "../test/helpers/tools"
 import { buildBinary, hostTarget } from "./build-binary"
 
 const packageDir = fileURLToPath(new URL("../", import.meta.url))
@@ -53,7 +53,7 @@ const FILE = "src/feature/orders.ts"
 const REGEX_RULES = 12
 const PATH_RULES = 5
 const AST_RULES = 8
-const LINTER_RULES = 4
+const TOOL_RULES = 4
 const EVENTS = 50
 
 /** Spec §13's requirement: the edit hook under this at p95, with warm caches. */
@@ -72,11 +72,11 @@ interface RuleCounts {
   regex: number
   path: number
   ast: number
-  linter: number
+  tool: number
   command: number
 }
 
-const COUNTS: RuleCounts = { regex: REGEX_RULES, path: PATH_RULES, ast: AST_RULES, linter: LINTER_RULES, command: 1 }
+const COUNTS: RuleCounts = { regex: REGEX_RULES, path: PATH_RULES, ast: AST_RULES, tool: TOOL_RULES, command: 1 }
 
 /**
  * The perf rules, `counts` of each kind. `id` prefixes the rule ids, `word` the regex rules' call
@@ -118,13 +118,16 @@ function perfRules(
       message: `{{file}}:{{line}} calls banned${i}({{ARGS}}).`,
     })
   }
-  for (let i = 0; i < counts.linter; i++) {
+  for (let i = 0; i < counts.tool; i++) {
     rules.push({
       id: `${id}/lint-${i}`,
       name: `Lint ${i}`,
       files,
       severity: "warning",
-      detect: { linter: { tool: "oxlint" } },
+      // A real linter run as a project tool, the four rules sharing one run of it.
+      detect: {
+        command: { run: ["node_modules/.bin/oxlint", "--format", "checkstyle", "{{files}}"], output: "checkstyle" },
+      },
       message: "{{file}}:{{line}} {{ruleId}}: {{message}}",
     })
   }
@@ -146,7 +149,7 @@ const conventions = (topics: number) =>
 
 const source = () => `${Array.from({ length: 300 }, (_, i) => `export const value${i} = compute(${i})`).join("\n")}\n`
 
-/** Spec §13: 30 rules across ast-grep, regex, path, a linter and command. */
+/** Spec §13: 30 rules across ast-grep, regex, path and command (a linter among them). */
 function perfProject(): Record<string, string> {
   return {
     ".rulecast-config.yaml": localConfig(perfRules(COUNTS, { id: "perf", word: "forbidden", files: "^src/.*\\.ts$" })),
@@ -185,7 +188,7 @@ export interface Measurement {
   rules: number
 }
 
-const RULES = REGEX_RULES + PATH_RULES + AST_RULES + LINTER_RULES + 1
+const RULES = REGEX_RULES + PATH_RULES + AST_RULES + TOOL_RULES + 1
 
 function percentiles(times: number[], rules = RULES): Measurement {
   const sorted = [...times].sort((a, b) => a - b)
@@ -362,7 +365,7 @@ export async function measureNewWorktree(): Promise<WorktreeMeasurement> {
     const payload = (name: string) => claudeCodePayload(name, { root: bare, file: FILE, sessionId: "perf-no-deps" })
     runHook(bare, payload("session-start.startup"))
     appendFileSync(path.join(bare, FILE), "export const first = forbidden0(42)\n")
-    // pnpm puts the workspace's node_modules/.bin on the PATH, where the linter would be found.
+    // pnpm puts the workspace's node_modules/.bin on the PATH; the tool rules name the project's own.
     const PATH = (process.env.PATH ?? "").split(path.delimiter).filter((dir) => !dir.includes("node_modules"))
     const noDeps = { ...process.env, PATH: PATH.join(path.delimiter) }
     const edited = runHook(bare, payload("post-tool-use.edit"), HOME, noDeps).stdout
@@ -390,11 +393,11 @@ const PACKAGE = "backend"
 const NESTED_FILE = `${PACKAGE}/${FILE}`
 
 /** The top config's share of the perf rules: repository-wide checks on every TypeScript file. */
-const TOP_COUNTS: RuleCounts = { regex: 6, path: 2, ast: 2, linter: 0, command: 0 }
+const TOP_COUNTS: RuleCounts = { regex: 6, path: 2, ast: 2, tool: 0, command: 0 }
 /** The package's share: its own regex and structure rules, and the tools that run in it. */
-const PACKAGE_COUNTS: RuleCounts = { regex: 6, path: 3, ast: 6, linter: LINTER_RULES, command: 1 }
+const PACKAGE_COUNTS: RuleCounts = { regex: 6, path: 3, ast: 6, tool: TOOL_RULES, command: 1 }
 
-const count = (counts: RuleCounts) => counts.regex + counts.path + counts.ast + counts.linter + counts.command
+const count = (counts: RuleCounts) => counts.regex + counts.path + counts.ast + counts.tool + counts.command
 const NESTED_RULES = count(TOP_COUNTS) + count(PACKAGE_COUNTS)
 
 /**

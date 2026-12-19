@@ -127,6 +127,12 @@ export function proofRule(rule: CompiledRule): DetectorRule | null {
   return { ...rule, detector: rule.enforcedBy.proof, message: rule.name, stages: ["verify"] }
 }
 
+/**
+ * Detectors removed in 0.22.0: a check another tool runs is recorded with `enforced_by: external`,
+ * and its own output explains itself, so rulecast no longer runs linters or git hooks as rules.
+ */
+const REMOVED_DETECTORS = new Set(["linter", "hook"])
+
 /** Keys only a rule rulecast runs can use, refused on an `enforced_by` rule. */
 const DETECTOR_ONLY_KEYS = ["message", "stages", "scope", "refuse_write", "expect", "context_by_rule"] as const
 
@@ -233,7 +239,11 @@ export async function compileRule(
   if (data.detect) {
     const [kind, rawConfig] = Object.entries(data.detect)[0]!
     const implementation = context.registry.get(kind)
-    if (!implementation) return `unknown detector "${kind}"`
+    if (!implementation) {
+      return REMOVED_DETECTORS.has(kind)
+        ? `unknown detector "${kind}": removed in 0.22.0, use enforced_by: external`
+        : `unknown detector "${kind}"`
+    }
     // Asked of the detector, not of its kind name: a plugin that can fix needs no edit here.
     if (
       implementation.fixable === undefined &&
@@ -367,11 +377,8 @@ export async function compileRule(
     if (detector === null || !detector.captures.includes("ruleId")) {
       return `context_by_rule needs a detector that reports rule ids; ${detector?.kind ?? "a rule without detect"} does not`
     }
-    const checkRuleId = context.registry.get(detector.kind)?.checkRuleId
     for (const [ruleId, value] of Object.entries(data.context_by_rule)) {
       const prefix = `context_by_rule.${ruleId}: `
-      const problem = checkRuleId?.(detector.config, ruleId) ?? null
-      if (problem !== null) return `${prefix}${problem}`
       const root = input.contextByRuleRoot ?? input.contextRoot
       const specs = await compileReferences(Array.isArray(value) ? value : [value], context, root, prefix)
       if (typeof specs === "string") return specs

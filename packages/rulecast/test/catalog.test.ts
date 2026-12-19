@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process"
 import { readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -20,19 +19,6 @@ import { createProject } from "./helpers/project"
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url))
 
-/**
- * Catalog rules on ruff run the real one from PATH: it is not an npm package, so it cannot be a
- * workspace devDependency (plan 5b). CI installs it. Without it, those rules are skipped by name
- * rather than passing on a tool that never ran.
- */
-const RUFF_INSTALLED = spawnSync("ruff", ["--version"]).status === 0
-function skippedForRuff(rule: CompiledRule | undefined): boolean {
-  if (RUFF_INSTALLED || rule?.detector?.kind !== "linter") return false
-  if ((rule.detector.config as { tool?: string }).tool !== "ruff") return false
-  console.log(`skipping ${rule.id}: ruff not installed`)
-  return true
-}
-
 const CATALOG = [
   "generated-code",
   "vendored-code",
@@ -47,7 +33,6 @@ const CATALOG = [
   "loop-safety/no-config-suppressions-js",
   "loop-safety/no-lowered-thresholds",
   "loop-safety/protected-loop-config",
-  "python/no-silent-except",
 ]
 
 interface Case {
@@ -205,27 +190,6 @@ const cases: Case[] = [
     fires: true,
   },
   { rule: "vendored-code", kind: "verify", file: "src/vendors/list.ts", content: "export {}\n", fires: false },
-  {
-    rule: "python/no-silent-except",
-    kind: "verify",
-    file: "app/services/users.py",
-    content: "def get():\n    try:\n        fetch()\n    except Exception:\n        pass\n",
-    fires: true,
-  },
-  {
-    rule: "python/no-silent-except",
-    kind: "verify",
-    file: "app/services/users.py",
-    content: "def get():\n    try:\n        fetch()\n    except Exception:\n        log.exception('fetch failed')\n",
-    fires: false,
-  },
-  {
-    rule: "python/no-silent-except",
-    kind: "verify",
-    file: "app/services/users.py",
-    content: "def get():\n    try:\n        fetch()\n    except KeyError:\n        pass\n",
-    fires: false,
-  },
   {
     rule: "loop-safety/no-skipped-tests-python",
     kind: "verify",
@@ -675,7 +639,6 @@ describe("catalog rule examples", () => {
     CATALOG,
   )("%s passes its own examples", async (id) => {
     const rule = rules.find((one) => one.id === id)
-    if (skippedForRuff(rule)) return
     expect(rule, id).toBeDefined()
     if (rule === undefined) return
     if (!isDetectorRule(rule)) {
@@ -723,7 +686,6 @@ describe("catalog rules", () => {
   })
 
   test.each(cases)("$rule on $file ($kind) fires: $fires", async ({ rule, kind, file, content, fires, before }) => {
-    if (skippedForRuff(rules.find((one) => one.id === rule))) return
     let root: string
     let baseCommit: string | undefined
     if (before === undefined) root = await createProject({ [file]: content })

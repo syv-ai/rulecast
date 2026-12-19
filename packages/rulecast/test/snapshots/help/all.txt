@@ -1,6 +1,6 @@
 usage: rulecast <command> [flags]
 
-  init        Set rulecast up: config, settings, your existing git hooks as rules, agent hooks
+  init        Set rulecast up: config, settings, catalog rules, agent hooks
   install     Add the agent hooks, or upgrade them, and fetch missing rule repos
   uninstall   Remove the agent hooks rulecast added
   run         Check staged files (the default), changed files, or everything

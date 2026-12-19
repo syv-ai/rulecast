@@ -1,4 +1,5 @@
-import { readdir } from "node:fs/promises"
+import { chmod, readdir } from "node:fs/promises"
+import path from "node:path"
 import { describe, expect, test } from "vitest"
 
 import type { CompiledRule, DetectorRule } from "../../src/core/compile/rule"
@@ -14,7 +15,6 @@ import {
 } from "../../src/core/examples"
 import { defaultDetectorSettings } from "../../src/core/types"
 import { registry } from "../helpers/fixture"
-import { brokenTool, linkTool, stubTool } from "../helpers/linters"
 import { createProject } from "../helpers/project"
 import { rule as compiledRule } from "../helpers/rules"
 
@@ -39,6 +39,16 @@ const run = (root: string, rule: DetectorRule): Promise<ExampleResult> =>
     rule,
     timeoutMs: 60_000,
   })
+
+/** A tool that cannot be run: every run of a rule on it is an error. */
+const BROKEN = { kind: "command", config: { run: ["./no-such-command"], output: "json", captures: [] }, captures: [] }
+
+/** grep, read as `file:line: text`: a real external program, given the example's path. */
+const grepFor = (pattern: string, run: string[] = ["grep", "-Hn", pattern]) => ({
+  kind: "command",
+  config: { run, output: { lines: "gcc-nocol" }, captures: [] },
+  captures: [],
+})
 
 const regexRule = (examples: Partial<RuleExamples>) =>
   detectorRule({
@@ -113,11 +123,10 @@ describe("runExamples", () => {
 
   test("the scratch directory is gone afterwards, including when a detector fails", async () => {
     const root = await createProject({})
-    await brokenTool(root, "ruff")
     await run(
       root,
       detectorRule({
-        detector: { kind: "linter", config: { tool: "ruff", rules: ["T201"] }, captures: [] },
+        detector: BROKEN,
         message: "{{file}}:{{line}}",
         examples: { good: [], bad: [{ path: PY, code: "print(1)\n" }] },
       }),
@@ -128,11 +137,10 @@ describe("runExamples", () => {
 
   test("a detector that fails is a failure carrying its message, not a quiet pass", async () => {
     const root = await createProject({})
-    await brokenTool(root, "ruff")
     const result = await run(
       root,
       detectorRule({
-        detector: { kind: "linter", config: { tool: "ruff", rules: ["T201"] }, captures: [] },
+        detector: BROKEN,
         message: "{{file}}:{{line}}",
         examples: { good: [{ path: PY, code: "pass\n" }], bad: [] },
       }),
@@ -163,28 +171,28 @@ describe("runExamples", () => {
     expect(result.outcomes[1]?.findings[0]?.message).toBe(`${PY}:2 404`)
   })
 
-  test("a linter rule runs the tool the project provides, not whatever is on PATH", async () => {
-    const root = await createProject({})
-    await stubTool(root, "ruff")
+  test("a command rule runs the project's own script, from the project root", async () => {
+    // The example is written to a scratch directory, yet ./bin/check.sh is the project's.
+    const root = await createProject({ "bin/check.sh": '#!/bin/sh\nexec grep -Hn "print(" "$@"\n' })
+    await chmod(path.join(root, "bin/check.sh"), 0o755)
     const result = await run(
       root,
       detectorRule({
-        // The recording reports T201 in app/a.py, so that is the example's path.
-        detector: { kind: "linter", config: { tool: "ruff", rules: ["T201"] }, captures: [] },
+        detector: grepFor("print(", ["./bin/check.sh"]),
         message: "{{file}}:{{line}} print found",
-        examples: { good: [], bad: [{ path: "app/a.py", code: "print(1)\n" }] },
+        examples: { good: [], bad: [{ path: PY, code: "x = 1\nprint(1)\n", expect: { lines: [2] } }] },
       }),
     )
-    expect(result.outcomes[0]?.error).toBeUndefined()
+    expect(result.outcomes.map((outcome) => [outcome.passed, outcome.error])).toEqual([[true, undefined]])
+    expect(result.outcomes[0]?.findings[0]?.message).toBe(`${PY}:2 print found`)
   })
 
   test("a real external tool runs against the example and separates good from bad", async () => {
     const root = await createProject({})
-    await linkTool(root, "oxlint")
     const result = await run(
       root,
       detectorRule({
-        detector: { kind: "linter", config: { tool: "oxlint", rules: ["no-debugger"] }, captures: [] },
+        detector: grepFor("debugger"),
         message: "{{file}}:{{line}} debugger",
         examples: {
           good: [{ path: "app/a.js", code: "const a = 1\nexport default a\n" }],
@@ -342,12 +350,11 @@ describe("baseline examples", () => {
 
   test("a detector that fails on the before fails the outcome, and leaves no scratch directory", async () => {
     const root = await createProject({})
-    await brokenTool(root, "ruff")
     const result = await run(
       root,
       detectorRule({
         scope: "container",
-        detector: { kind: "linter", config: { tool: "ruff", rules: ["T201"] }, captures: [] },
+        detector: BROKEN,
         message: "{{file}}:{{line}}",
         examples: {
           baseline: [{ path: PY, before: "print(1)\n", after: "print(1)\n", expect: { new: [], preexisting: [1] } }],

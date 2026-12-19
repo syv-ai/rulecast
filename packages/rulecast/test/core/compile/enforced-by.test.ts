@@ -179,3 +179,11 @@ describe("selection", () => {
     expect(selectTouchRules(project.rules, files, new Set(), new Set())).toEqual([])
   })
 })
+
+describe("removed detectors", () => {
+  test.each(["linter", "hook"])("%s is gone with a hint", async (kind) => {
+    expect(await errorsOf({ id: "old", name: "Old", detect: { [kind]: { tool: "ruff" } }, message: "m" })).toEqual([
+      `unknown detector "${kind}": removed in 0.22.0, use enforced_by: external`,
+    ])
+  })
+})

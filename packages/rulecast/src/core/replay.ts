@@ -18,7 +18,7 @@ import type { DetectorEvent } from "./types"
  * session, and `rulecast stats` must not count it.
  *
  * Content comes from the transcript, not the disk, so only rules whose detector reads content can
- * run (`regex`, `path`, `ast-grep`, `llm`, linters that take stdin). A rule whose tool needs the
+ * run (`regex`, `path`, `ast-grep`, `llm`). A rule whose tool needs the
  * files on disk, a `command` script or a whole-project tool, is skipped and named, and so is a
  * `scope: removed` or `container` rule.
  */

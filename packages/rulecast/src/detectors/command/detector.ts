@@ -131,7 +131,7 @@ const runDir = (config: CommandConfig, root: string) => (config.cwd ? path.resol
 
 /**
  * A tool's findings handed to every rule of the run that selected the finding's file and whose
- * `rules` admit its rule id. Shared with `hook`, which reads its runs the same way.
+ * `rules` admit its rule id.
  */
 export async function distribute(
   findings: ToolFinding[],

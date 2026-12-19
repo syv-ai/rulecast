@@ -107,7 +107,7 @@ function emptyResult(rule: string): ExampleResult {
  *
  * Each example is written to disk and checked through the same `runDetection` the pipeline uses,
  * one example per run. Writing to disk rather than serving the content from memory is what makes
- * `linter`, `command` and `llm` rules testable at all: those detectors hand a path to another
+ * `command` and `llm` rules testable at all: those detectors hand a path to another
  * program. One run per example, rather than all of them batched, is what makes a failure
  * attributable — a finding in the first example would otherwise mask a miss in the third.
  *

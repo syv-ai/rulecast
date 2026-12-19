@@ -18,7 +18,6 @@ import { catalogFiles, createCatalogRepo } from "../helpers/catalog"
 import { runCli } from "../helpers/cli"
 import { createRepo, git } from "../helpers/git"
 import { testEnv } from "../helpers/home"
-import { stubTool } from "../helpers/linters"
 import { createProject } from "../helpers/project"
 import { createRuleRepo } from "../helpers/rule-repo"
 
@@ -70,7 +69,7 @@ const report = async (cwd: string, ...args: string[]) => {
   expect(result.stderr).toBe("")
   return { code: result.code, report: JSON.parse(result.stdout) as InitReport }
 }
-const localIds = (text: string) =>
+const _localIds = (text: string) =>
   (parse(text) as { repos: { repo: string; rules: { id: string }[] }[] }).repos
     .find((repo) => repo.repo === "local")!
     .rules.map((rule) => rule.id)
@@ -253,7 +252,7 @@ describe("rulecast init", () => {
 
   test("--dry-run writes nothing, and its planned content is exactly what a real run writes", async () => {
     const root = await createRepo(HOOKS)
-    const args = ["--hooks", "hook/types", "--llm-model", "haiku", "--conventions", "docs/conventions/"]
+    const args = ["--llm-model", "haiku", "--conventions", "docs/conventions/"]
     const dry = await report(root, ...args, "--dry-run")
     expect(dry.code).toBe(0)
     expect(dry.report.written).toBe(false)
@@ -299,144 +298,11 @@ describe("rulecast init", () => {
     expect(found.detected.stack).toContain("python")
     expect(found.detected.docs[0]).toEqual({ file: "AGENTS.md", headings: ["Agents", "Errors"] })
     expect(found.detected.agents).toContainEqual({ name: "claude-code", label: "Claude Code", supported: true })
-    expect(found.hooks.offered.map((hook) => [hook.id, hook.modifies, hook.runs])).toEqual([
-      ["hook/types", null, "./types.sh"],
-      ["hook/black", true, undefined],
-    ])
-    // A script init cannot see into is named, not called read-only (plan 21, #5).
-    expect((await init(root, "--dry-run")).stdout).toContain(
-      "hook/types (may change files: runs ./types.sh), hook/black (changes files)",
-    )
     expect(found.config).toEqual({
       exists: true,
       conventions: { path: "docs/c.md", from: CONFIG_FILE },
       llm: { model: null, provider: "claude-code" },
       stats: { weeklySummary: false },
-    })
-  })
-
-  test("--hooks wraps only the hooks it names, and they validate", async () => {
-    const root = await createRepo(HOOKS)
-    const result = await init(root, "--hooks", "hook/types")
-    expect(result.code).toBe(0)
-    expect(result.stdout).toContain("Offered as rules with --hooks: hook/black (changes files)")
-    expect(localIds(await read(root, CONFIG_FILE))).toEqual(["hook/types"])
-    expect(result.stdout).toContain("new, 1 hook rule")
-    expect(result.stdout).toContain("rulecast validate: 1 rule valid")
-  })
-
-  test("offers linter rules and writes the chosen ones", async () => {
-    const root = await createRepo({
-      ...PROJECT,
-      "eslint.config.mjs": "export default []\n",
-      "src/a.js": "x\n",
-      "docs/conventions.md": "# Conventions\n\n## Comparisons\nAlways `eqeqeq`.\n",
-    })
-    await stubTool(root, "eslint")
-    await writeFile(
-      path.join(root, "node_modules", ".bin", "eslint.recording.json"),
-      '{"rules":{"eqeqeq":[2],"no-unused-vars":[2],"no-console":[1]}}',
-    )
-    const { report: dry } = await report(root, "--dry-run")
-    expect(dry.linters.offered).toEqual([
-      {
-        id: "linter/eslint",
-        tool: "eslint",
-        config: "eslint.config.mjs",
-        errorRules: ["eqeqeq", "no-unused-vars"],
-        warningRules: 1,
-        configured: false,
-        candidates: [{ ruleId: "eqeqeq", ref: "@docs/conventions.md#comparisons" }],
-      },
-    ])
-    expect((await init(root, "--dry-run")).stdout).toContain(
-      "Linters\nOffered as rules with --linters: linter/eslint (2 error rules, 1 warning not delivered)\n",
-    )
-
-    const result = await init(root, "--no-agents", "--linters", "linter/eslint")
-    expect(result.code).toBe(0)
-    expect(result.stdout).toContain("new, 1 linter rule")
-    expect(result.stdout).toContain("rulecast validate: 1 rule valid")
-    expect(result.stdout).not.toContain("Offered as rules with --linters")
-    const written = parse(await read(root, CONFIG_FILE)) as { repos: { rules: Record<string, unknown>[] }[] }
-    // No stages: eslint's rule runs at the stop. And no context_by_rule: that is the developer's.
-    expect(written.repos[0]!.rules).toEqual([
-      {
-        id: "linter/eslint",
-        name: "ESLint errors",
-        types_or: ["javascript", "jsx", "ts", "tsx"],
-        detect: { linter: { tool: "eslint" } },
-        message: "{{message}} ({{ruleId}})",
-      },
-    ])
-    const again = await report(root, "--dry-run")
-    expect(again.report.linters.offered[0]!.configured).toBe(true)
-  })
-
-  test("an unknown --linters id names what is offered", async () => {
-    const root = await createRepo(PROJECT)
-    const result = await init(root, "--linters", "linter/ruff")
-    expect(result.code).toBe(2)
-    expect(result.stderr).toContain('"linter/ruff" is not a linter offered here (none are)')
-  })
-
-  test("a ruff pre-commit hook says it is the same as linter/ruff", async () => {
-    const root = await createRepo({
-      ...PROJECT,
-      "pyproject.toml": "[project]\nname = 'x'\n\n[tool.ruff.lint]\nselect = ['F']\n",
-      ".pre-commit-config.yaml":
-        "repos:\n  - repo: https://github.com/astral-sh/ruff-pre-commit\n    rev: v0.14.0\n    hooks:\n      - id: ruff-check\n" +
-        // A local hook names the linter only in its name, as the FastAPI template's does.
-        "  - repo: local\n    hooks:\n      - id: local-ruff-check\n        name: ruff check\n        entry: uv run ruff check\n        language: system\n",
-    })
-    await stubTool(root, "ruff")
-    await writeFile(
-      path.join(root, "node_modules", ".bin", "ruff.recording.json"),
-      "linter.rules.enabled = [\n\tunused-import (F401),\n]\n",
-    )
-    const { report: dry } = await report(root, "--dry-run")
-    expect(dry.linters.offered.map((linter) => [linter.id, linter.errorRules])).toEqual([["linter/ruff", ["F401"]]])
-    expect(dry.hooks.offered).toContainEqual(expect.objectContaining({ id: "hook/ruff-check", sameAs: "linter/ruff" }))
-    expect(dry.hooks.offered).toContainEqual(
-      expect.objectContaining({ id: "hook/local-ruff-check", sameAs: "linter/ruff" }),
-    )
-    expect((await init(root, "--dry-run")).stdout).toContain(
-      "hook/ruff-check (same as linter/ruff: offer that instead)",
-    )
-  })
-
-  test("without --hooks no hook is wrapped, and the terminal output names the ones on offer", async () => {
-    const root = await createRepo(HOOKS)
-    const result = await init(root, "--dry-run")
-    expect(result.stdout).toContain(
-      "Offered as rules with --hooks: hook/types (may change files: runs ./types.sh), hook/black (changes files)",
-    )
-    expect(result.stdout).toContain("Nothing written (--dry-run).")
-  })
-
-  test("an always_run hook: its rule gets the hook's types; one with none is said to run on every change", async () => {
-    const always = (id: string, types: string) =>
-      `      - id: ${id}\n        name: ${id}\n        entry: uv run mypy app/\n        language: system\n        always_run: true\n${types}`
-    const root = await createRepo({
-      ...PROJECT,
-      ".pre-commit-config.yaml": `repos:\n  - repo: local\n    hooks:\n${always("tsc", "        types_or: [ts, tsx]\n")}${always("whole", "")}`,
-    })
-    const dry = await init(root, "--dry-run")
-    expect(dry.stdout).toContain(
-      "Offered as rules with --hooks: hook/tsc, hook/whole (runs on every change: always_run, and it names no files or types)",
-    )
-    const json = (await report(root, "--dry-run")).report
-    expect(json.hooks.offered).toContainEqual(
-      expect.objectContaining({ id: "hook/whole", everyChange: "always_run, and it names no files or types" }),
-    )
-    expect((await init(root, "--hooks", "hook/tsc")).code).toBe(0)
-    const config = parse(await read(root, CONFIG_FILE)) as { repos: { repo: string; rules: unknown[] }[] }
-    expect(config.repos.find((repo) => repo.repo === "local")!.rules[0]).toMatchObject({
-      id: "hook/tsc",
-      types_or: ["ts", "tsx"],
-      description:
-        "Runs only when a TypeScript or TSX file changed: the hook is always_run, so pre-commit would run it on every commit. " +
-        "Changing only a config file it reads, such as tsconfig.json, doesn't run it.",
     })
   })
 
@@ -556,35 +422,6 @@ describe("rulecast init", () => {
     expect(await read(root, CONFIG_FILE)).toBe(config)
   })
 
-  test("in a package, the hooks are read at the git top; the ones not offered are named with why", async () => {
-    const top = await createRepo({
-      ...PROJECT,
-      "lefthook.yml":
-        "pre-commit:\n  jobs:\n    - name: lint\n      glob: '{a,b}/*.py'\n      run: ruff check\n    - name: web\n      root: frontend/\n      run: eslint\n    - name: pytest\n      root: backend/\n      glob: '*.py'\n      run: pytest\n",
-      "backend/app.py": "x = 1\n",
-    })
-    const backend = path.join(top, "backend")
-    const result = await init(backend, "--hooks", "hook/pre-commit-pytest")
-    expect(result.code).toBe(0)
-    expect(result.stdout).toContain(
-      "Not offered from ../lefthook.yml: lint (glob {a,b}/*.py can't be rebased onto backend)",
-    )
-    expect(result.stdout).toContain("Not offered from ../lefthook.yml: web (runs outside backend)")
-    expect(result.stdout).toContain("1 hook rule cites no doc section: its config is outside this project.")
-    const config = parse(await read(backend, CONFIG_FILE)) as {
-      repos: { repo: string; rules: { id: string; files?: string; description?: string }[] }[]
-    }
-    const local = config.repos.find((repo) => repo.repo === "local")!
-    expect(local.rules.map((rule) => [rule.id, rule.files, rule.description])).toEqual([
-      [
-        "hook/pre-commit-pytest",
-        "^.*\\.py$",
-        "Runs the lefthook job pytest from ../lefthook.yml. No doc section: the config is outside this project.",
-      ],
-    ])
-    expect(result.stdout).toContain("rulecast validate: 1 rule valid")
-  })
-
   test("the JSON report adds committers, packages, git hooks, CI, generated paths and the catalog's fit", async () => {
     const root = await createRepo(FULLSTACK)
     const { code, report: found } = await report(root, "--dry-run")
@@ -613,18 +450,18 @@ describe("rulecast init", () => {
     ])
     const catalogReport = found.catalog as { label: string; rules: CatalogFit[] }
     expect(catalogReport.label).toMatch(/@v0\.2\.0$/)
-    const fit = catalogReport.rules.find((rule) => rule.id === "python/no-silent-except")!
+    const fit = catalogReport.rules.find((rule) => rule.id === "generated-code")!
     expect(fit).toMatchObject({ pack: null, metered: false, installed: false })
     expect(fit.matching).toBe(2)
     expect(catalogReport.rules.find((rule) => rule.id === "loop-safety/no-new-suppressions")!.pack).toBe("loop-safety")
     const text = (await init(root, "--dry-run")).stdout
-    expect(text).toContain("Fits, with --catalog: generated-code (2 files), python/no-silent-except (2 files)")
+    expect(text).toContain("Fits, with --catalog: generated-code (2 files)\n")
     expect(text).toContain("Offered with --generated: frontend/src/client/ (3 files)")
   })
 
   test("--catalog and --generated write catalog rules with the files override, and they validate", async () => {
     const root = await createRepo(FULLSTACK)
-    const args = ["--no-agents", "--catalog", "python/no-silent-except", "--generated", "frontend/src/client/"]
+    const args = ["--no-agents", "--catalog", "vendored-code", "--generated", "frontend/src/client/"]
     const dry = await report(root, ...args, "--dry-run")
     const real = await report(root, ...args)
     expect(real.code).toBe(0)
@@ -635,20 +472,14 @@ describe("rulecast init", () => {
     const rules = (parse(written) as { repos: { repo: string; rules: { id: string; files?: string }[] }[] }).repos.find(
       (repo) => repo.repo !== "local",
     )!.rules
-    expect(rules.map((rule) => rule.id)).toEqual(["python/no-silent-except", "generated-code"])
+    expect(rules.map((rule) => rule.id)).toEqual(["vendored-code", "generated-code"])
     expect(rules[1]!.files).toMatch(/\|\^frontend\/src\/client\/$/)
     expect(new RegExp(rules[1]!.files!).test("frontend/src/client/index.ts")).toBe(true)
   })
 
   test("re-running with the same --catalog and --generated changes nothing", async () => {
     const root = await createRepo(FULLSTACK)
-    const args = [
-      "--no-agents",
-      "--catalog",
-      "python/no-silent-except,generated-code",
-      "--generated",
-      "frontend/src/client/",
-    ]
+    const args = ["--no-agents", "--catalog", "vendored-code,generated-code", "--generated", "frontend/src/client/"]
     const first = await init(root, ...args)
     expect(first.code).toBe(0)
     // What it just wrote is not offered again.
@@ -705,7 +536,7 @@ describe("rulecast init", () => {
     // Without the catalog there is no rule to adopt them with: no path is offered.
     expect(found.generated).toEqual([])
     expect(found.vendored).toEqual([])
-    const real = await runCli(root, ["init", "--catalog", "python/no-silent-except"], "", offline)
+    const real = await runCli(root, ["init", "--catalog", "vendored-code"], "", offline)
     expect(real.code).not.toBe(0)
     expect(real.stderr).toContain("the catalog could not be loaded")
     expect(existsSync(path.join(root, CONFIG_FILE))).toBe(false)
@@ -771,12 +602,11 @@ describe("rulecast init", () => {
     expect(found.detected.committers).toBeNull()
   })
 
-  test("unknown agents, scopes, hooks, providers and formats are usage errors that write nothing", async () => {
+  test("unknown agents, scopes, providers and formats are usage errors that write nothing", async () => {
     const root = await createRepo(HOOKS)
     for (const args of [
       ["--agent", "vim"],
       ["--scope", "team"],
-      ["--hooks", "hook/nope"],
       ["--llm-provider", "gemini"],
       ["--format", "yaml"],
       ["--conventions", "/abs/docs"],

@@ -146,7 +146,7 @@ const ruleKeys = {
   context: z.array(referenceInputSchema).optional(),
   /**
    * Sections delivered with the findings of one lint rule only, keyed by the rule id exactly as
-   * `{{ruleId}}` shows it. For detectors that report rule ids (linter, command, hook).
+   * `{{ruleId}}` shows it. For detectors that report rule ids (command).
    */
   context_by_rule: z
     .record(z.string(), z.union([referenceInputSchema, z.array(referenceInputSchema).nonempty()]))

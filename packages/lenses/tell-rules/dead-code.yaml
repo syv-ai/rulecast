@@ -1,5 +1,5 @@
 # Tell for the lens `dead-code`. Verdict: keep, but unmeasured. No hits, so precision could not be measured.
-# Detectors: ast-grep, linter, regex; each rule's description says why.
+# Detectors: ast-grep, command (oxlint), regex; each rule's description says why.
 # Measured on a 12-repository corpus, 2026-10-14. Evidence: ../tells-tested.yaml and
 # docs/evidence/2026-10-13-tells-on-a-corpus.md.
 exclude: (^|/)(node_modules|vendor|third_party|dist|build|playground_editor|syntax-tests|benchmarks|testdata|fixtures|snapshots)/|\.min\.(js|css)$|\.d\.ts$|(^|/)front-end/js/highlight\.js$
@@ -65,13 +65,12 @@ repos:
         exclude: (^|/)(__tests__|tests?|e2e|cypress)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)([Gg]enerated|[Mm]igrations|alembic)/|\.(gen|generated)\.\w+$|\.Designer\.cs$
         severity: warning
         detect:
-          linter:
-            tool: oxlint
-            rules:
-              - no-unreachable
-              - no-constant-condition
+          command:
+            run: [oxlint, -A, all, -D, no-unreachable, -D, no-constant-condition, --format, checkstyle, "{{files}}"]
+            output: checkstyle
+            rules: ["eslint(no-unreachable)", "eslint(no-constant-condition)"]
         message: "{{file}}:{{line}} can never run or never branch. Delete it."
-        description: linter oxlint no-unreachable and no-constant-condition (loops on while(true) are allowed by default). Commented-out blocks, the third part of the tell, are lava-flow's rules.
+        description: oxlint no-unreachable and no-constant-condition, through a command rule (loops on while(true) are allowed by default). Commented-out blocks, the third part of the tell, are lava-flow's rules.
         examples:
           good:
             - path: src/pay.ts
@@ -108,13 +107,12 @@ repos:
         exclude: (^|/)(__tests__|tests?|e2e|cypress)/|\.(test|spec)\.[cm]?[jt]sx?$|(^|/)([Gg]enerated|[Mm]igrations|alembic)/|\.(gen|generated)\.\w+$|\.Designer\.cs$
         severity: warning
         detect:
-          linter:
-            tool: oxlint
-            rules:
-              - no-unreachable
-              - no-constant-condition
+          command:
+            run: [oxlint, -A, all, -D, no-unreachable, -D, no-constant-condition, --format, checkstyle, "{{files}}"]
+            output: checkstyle
+            rules: ["eslint(no-unreachable)", "eslint(no-constant-condition)"]
         message: "{{file}}:{{line}} can never run or never branch. Delete it."
-        description: linter oxlint no-unreachable and no-constant-condition (loops on while(true) are allowed by default). Commented-out blocks, the third part of the tell, are lava-flow's rules.
+        description: oxlint no-unreachable and no-constant-condition, through a command rule (loops on while(true) are allowed by default). Commented-out blocks, the third part of the tell, are lava-flow's rules.
         examples:
           good:
             - path: src/pay.js
