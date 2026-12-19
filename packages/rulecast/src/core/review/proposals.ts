@@ -7,6 +7,7 @@ import type { CompiledRule } from "../compile/rule"
 import type { DetectorRegistry } from "../detection/registry"
 import { delivers, isDelivering } from "../detection/select"
 import { effectiveFalsePositiveShare, NOISE_BUDGET, type RuleStats } from "../stats/derive"
+import { plural } from "../text"
 import type { Correction } from "./log"
 import { type Metric, PROPOSAL_KINDS, type ProposalKind } from "./types"
 
@@ -29,6 +30,25 @@ export interface Proposal {
   /** What adopting it should move, and which way; null for a repair, whose effect is that it goes away. */
   expected: { metric: Metric; direction: "down" | "up" } | null
 }
+
+/** A promotion that meets every threshold but one a change elsewhere must clear first (D49). */
+export interface BlockedProposal extends Proposal {
+  /** What blocks it, e.g. `3 existing instances` or `unmeasured: llm rule`. */
+  blockedBy: string
+}
+
+/** A review's proposals: what the developer decides, and what is shown for information only. */
+export interface ProposalSet {
+  proposed: Proposal[]
+  /** Each with the id it would have once unblocked, so a decline of it holds then too. */
+  blocked: BlockedProposal[]
+}
+
+/**
+ * A rule's existing instances in the project, or why they could not be counted: either blocks a
+ * promotion to `error`, as surely as the other.
+ */
+export type Existing = number | { unmeasured: string }
 
 /**
  * Blocking needs near-zero effective false positives (spec §3.4, as Tricorder promotes a check to
@@ -78,15 +98,26 @@ export interface ProposalInput {
   /** The corrections in the review window. */
   corrections: readonly Correction[]
   /** Existing instances per rule, measured only for rules that meet every other promote threshold. */
-  existing: ReadonlyMap<string, number | "unmeasured">
+  existing: ReadonlyMap<string, Existing>
   declined: ReadonlySet<string>
 }
 
-/** Repair, demote, promote, graduate; then by rule id and subject. Declined ids and rules not in the project are left out. */
-export function proposals(input: ProposalInput): Proposal[] {
+/** What blocks a promotion with these existing instances, or null when none exist. */
+function blocker(existing: Existing | undefined): string | null {
+  if (existing === 0) return null
+  if (existing === undefined) return "unmeasured: not measured"
+  return typeof existing === "number" ? plural(existing, "existing instance") : `unmeasured: ${existing.unmeasured}`
+}
+
+/**
+ * Repair, demote, promote, graduate; then by rule id and subject. Declined ids and rules not in the
+ * project are left out, of the blocked ones too.
+ */
+export function proposals(input: ProposalInput): ProposalSet {
   const { project, registry, audit } = input
   const rules = new Map(project.rules.map((rule) => [rule.id, rule]))
   const out: Omit<Proposal, "id">[] = []
+  const blocked: Omit<BlockedProposal, "id">[] = []
 
   // repair
   for (const audited of audit.rules) {
@@ -156,19 +187,22 @@ export function proposals(input: ProposalInput): Proposal[] {
       continue
     }
 
-    // promote: a missing measure blocks it as surely as an instance does.
-    const existing = input.existing.get(rule.id)
-    if (meetsPromoteThresholds(rule, stat) && existing === 0) {
-      out.push({
+    // promote: a missing measure blocks it as surely as an instance does; a blocked one is shown, not dropped.
+    if (meetsPromoteThresholds(rule, stat)) {
+      const existing = input.existing.get(rule.id)
+      const blockedBy = blocker(existing)
+      const promote: Omit<Proposal, "id"> = {
         kind: "promote",
         rule: rule.id,
         subject: null,
         from: "warning",
         to: "error",
-        why: "its findings get fixed, near-zero are left or silenced, and none exist in the project",
-        evidence: { ...evidence, existing },
+        why: `its findings get fixed and near-zero are left or silenced${blockedBy === null ? ", and none exist in the project" : ""}`,
+        evidence: { ...evidence, existing: typeof existing === "number" ? existing : "unmeasured" },
         expected: { metric: "correctionsPerTurn", direction: "down" },
-      })
+      }
+      if (blockedBy === null) out.push(promote)
+      else blocked.push({ ...promote, blockedBy })
     }
 
     // graduate
@@ -238,8 +272,13 @@ export function proposals(input: ProposalInput): Proposal[] {
     })
   }
 
-  const byId = new Map<string, Proposal>()
-  for (const item of out) {
+  return { proposed: settled(input, out), blocked: settled(input, blocked) }
+}
+
+/** Each with its id, once, declined ids left out; in PROPOSAL_KINDS order, then by rule and subject. */
+function settled<T extends Omit<Proposal, "id">>(input: ProposalInput, items: readonly T[]): (T & { id: string })[] {
+  const byId = new Map<string, T & { id: string }>()
+  for (const item of items) {
     const id = proposalId(input.p, item)
     if (!input.declined.has(id) && !byId.has(id)) byId.set(id, { id, ...item })
   }

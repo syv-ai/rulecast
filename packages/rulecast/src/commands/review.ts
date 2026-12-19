@@ -7,6 +7,7 @@ import { z } from "zod"
 import { ADAPTERS } from "../adapters"
 import { REVIEW_SCHEMA_VERSION } from "../adapters/cli/contract"
 import type { CompiledProject } from "../core/compile/project"
+import type { CompiledRule } from "../core/compile/rule"
 import { CONFIG_FILE } from "../core/config/load"
 import { AGENT_DIR } from "../core/delivery/persist"
 import type { DetectorRegistry } from "../core/detection/registry"
@@ -27,7 +28,13 @@ import {
   readReviewLog,
   unreviewed,
 } from "../core/review/log"
-import { meetsPromoteThresholds, type Proposal, proposals } from "../core/review/proposals"
+import {
+  type BlockedProposal,
+  type Existing,
+  meetsPromoteThresholds,
+  type Proposal,
+  proposals,
+} from "../core/review/proposals"
 import { listTranscripts, type TranscriptRef } from "../core/review/transcripts"
 import { PROPOSAL_KINDS } from "../core/review/types"
 import { agentTurns, derive, roundRate, ruleStats } from "../core/stats/derive"
@@ -54,6 +61,8 @@ export interface ReviewedProject {
   /** What is shown for the first time: records and corrections past the watermark, and the agent turns among those records. */
   evidence: { records: number; corrections: number; agentTurns: number }
   proposals: Proposal[]
+  /** Promotions only a change elsewhere can unblock: shown for information, never adoptable (D49). */
+  blocked: BlockedProposal[]
   adopted: Effect[]
   /** The cursors that mark everything shown for this project as reviewed: what `--done` appends to its log. */
   marks: Record<string, Cursor>
@@ -102,28 +111,37 @@ const projectOf = (io: CliIo, dir: string) => projectPath(ensureProjectState(cac
  * The project's existing instances of each rule that meets every other promote threshold: the rule
  * run over every file, as `rulecast run <id> --all-files`, its findings counted with the baseline's
  * pre-existing ones. A rule that costs money to run (metered), is proven by another tool, or cannot
- * run here (outside git, or incomplete) is `"unmeasured"`, which blocks the promotion as an instance would.
+ * run here (outside git, or incomplete) is unmeasured, with why, which blocks the promotion as an
+ * instance would.
  */
 async function existingInstances(
   project: CompiledProject,
   candidates: readonly string[],
   registry: DetectorRegistry,
   io: CliIo,
-): Promise<Map<string, number | "unmeasured">> {
-  const existing = new Map<string, number | "unmeasured">()
+): Promise<Map<string, Existing>> {
+  const existing = new Map<string, Existing>()
   const inGit = candidates.length > 0 && (await insideWorkTree(project.root))
   for (const id of candidates) {
     const rule = project.rules.find((candidate) => candidate.id === id)!
-    const metered = rule.detector !== null && registry.get(rule.detector.kind)?.metered === true
-    if (!inGit || metered || rule.detector === null || rule.enforcedBy) {
-      existing.set(id, "unmeasured")
+    const unmeasured = unmeasurable(rule, registry, inGit)
+    if (unmeasured !== null) {
+      existing.set(id, { unmeasured })
       continue
     }
     const run = parseRunArgs([id, "--all-files", "--format", "json"])
     const check = await checkRun({ project, ruleId: id, run, registry, io, committedBaseline: true })
-    existing.set(id, check.complete ? (check.result.findings ?? []).length : "unmeasured")
+    existing.set(id, check.complete ? (check.result.findings ?? []).length : { unmeasured: "the run did not complete" })
   }
   return existing
+}
+
+/** Why a run over every file cannot count `rule`'s existing instances here, or null when it can. */
+function unmeasurable(rule: CompiledRule, registry: DetectorRegistry, inGit: boolean): string | null {
+  if (rule.detector !== null && registry.get(rule.detector.kind)?.metered === true) return "llm rule"
+  if (rule.enforcedBy) return "proven by another tool"
+  if (rule.detector === null) return "no detector"
+  return inGit ? null : "not in a git work tree"
 }
 
 /** One project's report, and what `--adopt` needs to record against it. */
@@ -170,7 +188,7 @@ async function reviewProject(
     registry,
     io,
   )
-  const shown = proposals({
+  const { proposed: shown, blocked } = proposals({
     p,
     project,
     registry,
@@ -194,6 +212,7 @@ async function reviewProject(
         agentTurns: agentTurns(fresh.records.map(({ record }) => record)),
       },
       proposals: shown,
+      blocked,
       adopted: state.adopted.map((adopted) => effect(adopted, metricEvidence, ids.has(adopted.proposal))),
       marks: fresh.marks,
     },
@@ -233,11 +252,18 @@ async function review(
   }
 }
 
-/** The project whose current proposals include `id`; an id no current proposal has is a usage error. */
+/**
+ * The project whose current proposals include `id`. A blocked one, or an id no current proposal has,
+ * is a usage error: the developer decides only what is proposed.
+ */
 function proposalById(projects: readonly ProjectReview[], id: string): { project: ProjectReview; proposal: Proposal } {
   for (const project of projects) {
     const proposal = project.report.proposals.find((candidate) => candidate.id === id)
     if (proposal !== undefined) return { project, proposal }
+    const blocked = project.report.blocked.find((candidate) => candidate.id === id)
+    if (blocked !== undefined) {
+      throw new UsageError(`${id} is blocked: ${blocked.blockedBy} (it is proposed once nothing blocks it)`)
+    }
   }
   throw new UsageError(`no proposal "${id}" in this review (rulecast review lists them; pass the same --from)`)
 }
@@ -302,6 +328,11 @@ function effectText(effect: Effect): string {
   return `${what}: ${effect.held ? "held" : "did not hold"} (${moved})`
 }
 
+function proposalHead(proposal: Proposal): string {
+  const change = proposal.from === null ? "" : ` ${proposal.from} → ${proposal.to}`
+  return `  ${proposal.rule ?? proposal.subject}${change}  [${proposal.id}]`
+}
+
 function terminal(document: ReviewDocument): string {
   const out: string[] = []
   const several = document.projects.length > 1
@@ -318,14 +349,20 @@ function terminal(document: ReviewDocument): string {
       if (items.length === 0) continue
       out.push(kind)
       for (const proposal of items) {
-        const change = proposal.from === null ? "" : ` ${proposal.from} → ${proposal.to}`
-        out.push(`  ${proposal.rule ?? proposal.subject}${change}  [${proposal.id}]`, `    ${proposal.why}`)
+        out.push(proposalHead(proposal), `    ${proposal.why}`)
         const shown = Object.entries(proposal.evidence).map(([key, value]) => `${key} ${value}`)
         if (shown.length > 0) out.push(`    ${shown.join(", ")}`)
       }
       out.push("")
     }
     if (project.proposals.length === 0) out.push("nothing to propose", "")
+    if (project.blocked.length > 0) {
+      out.push(
+        "blocked",
+        ...project.blocked.flatMap((blocked) => [proposalHead(blocked), `    ${blocked.blockedBy}`]),
+        "",
+      )
+    }
     if (project.adopted.length > 0) {
       out.push("adopted", ...project.adopted.map((adopted) => `  ${effectText(adopted)}  [${adopted.proposal}]`), "")
     }

@@ -348,9 +348,29 @@ describe("rulecast review", () => {
     expect(kinds(await report(root))).toEqual(["promote no-todo warning→error"])
     expect((await report(root)).projects[0]!.proposals[0]!.evidence).toMatchObject({ existing: 0 })
 
+    const [promote] = (await report(root)).projects[0]!.proposals
+
     await writeFile(path.join(root, "a.py"), "x = 1  # TODO\n")
     expect((await runCli(root, ["baseline"])).code).toBe(0)
-    expect(kinds(await report(root))).toEqual([])
+    const blocked = (await report(root)).projects[0]!
+    expect(blocked.proposals).toEqual([])
+    // Shown, with the id it would have unblocked and what blocks it (D49).
+    expect(blocked.blocked).toEqual([
+      {
+        ...promote,
+        why: expect.any(String),
+        evidence: { ...promote!.evidence, existing: 1 },
+        blockedBy: "1 existing instance",
+      },
+    ])
+    expect((await review(root)).stdout).toContain(
+      `nothing to propose\n\nblocked\n  no-todo warning → error  [${promote!.id}]\n    1 existing instance\n`,
+    )
+    expect(await review(root, "--adopt", promote!.id)).toMatchObject({
+      code: 2,
+      stderr: expect.stringContaining(`${promote!.id} is blocked: 1 existing instance`),
+    })
+    expect(await reviewLog(root)).toEqual([])
   })
 
   test("the review log is untracked, not ignored, so the developer commits it", async () => {

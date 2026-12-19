@@ -10,6 +10,7 @@ import type { Coverage, CoveredSection } from "../../../src/core/coverage"
 import { appendReviewEvents, type Correction, readReviewLog } from "../../../src/core/review/log"
 import {
   BLOCKING_MAX_EFP,
+  type Existing,
   GRADUATE_MIN_SESSIONS,
   HOLDS_MIN_FIRED,
   HOLDS_MIN_FIXED_SHARE,
@@ -89,11 +90,15 @@ interface Input {
   stats?: RuleStats[]
   audit?: Partial<AuditReport>
   corrections?: Correction[]
-  existing?: Record<string, number | "unmeasured">
+  existing?: Record<string, Existing>
   declined?: Set<string>
 }
 
 function propose(input: Input): Proposal[] {
+  return proposalSet(input).proposed
+}
+
+function proposalSet(input: Input) {
   return proposals({
     p: input.p ?? ".",
     project: project(input.rules),
@@ -263,11 +268,35 @@ describe("promote", () => {
   })
 
   test.each([
-    ["one existing instance", { r: 1 }],
-    ["not measured", {}],
-    ["metered", { r: "unmeasured" as const }],
-  ])("existing instances block it: %s", (_, existing) => {
-    expect(propose({ rules: warning, stats: [promotable("r")], existing })).toEqual([])
+    ["one existing instance", { r: 1 }, "1 existing instance", 1],
+    ["three", { r: 3 }, "3 existing instances", 3],
+    ["not measured", {}, "unmeasured: not measured", "unmeasured"],
+    ["metered", { r: { unmeasured: "llm rule" } }, "unmeasured: llm rule", "unmeasured"],
+  ])("existing instances block it, shown with what blocks it (D49): %s", (_, existing, blockedBy, shown) => {
+    const { proposed, blocked } = proposalSet({ rules: warning, stats: [promotable("r")], existing })
+    expect(proposed).toEqual([])
+    const id = proposalId(".", { kind: "promote", rule: "r", subject: null, from: "warning", to: "error" })
+    expect(blocked).toEqual([
+      expect.objectContaining({
+        id,
+        kind: "promote",
+        rule: "r",
+        from: "warning",
+        to: "error",
+        blockedBy,
+        evidence: expect.objectContaining({ existing: shown }),
+        expected: { metric: "correctionsPerTurn", direction: "down" },
+      }),
+    ])
+    expect(blocked[0]!.why).not.toContain("none exist")
+  })
+
+  test("a declined blocked promotion is left out; a threshold missed is not blocked, just not proposed", () => {
+    const input = { rules: warning, stats: [promotable("r")], existing: { r: 2 } }
+    const [blocked] = proposalSet(input).blocked
+    expect(proposalSet({ ...input, declined: new Set([blocked!.id]) }).blocked).toEqual([])
+    const missed = { ...promotable("r"), fixed: 0 }
+    expect(proposalSet({ ...input, stats: [missed] })).toMatchObject({ proposed: [], blocked: [] })
   })
 
   test("a candidate to warning once audit proves it", () => {
