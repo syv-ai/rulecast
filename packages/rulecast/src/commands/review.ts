@@ -188,20 +188,11 @@ async function reviewProject(
     registry,
     io,
   )
-  const {
-    proposed: shown,
-    blocked,
-    raised,
-  } = proposals({
-    p,
-    project,
-    registry,
-    stats,
-    audit,
-    corrections: fresh.corrections,
-    existing,
-    declined: state.declined,
-  })
+  const raised = proposals({ p, project, registry, stats, audit, corrections: fresh.corrections, existing })
+  // The developer's declines hide a proposal, blocked or not; they do not fix its problem, so
+  // a repair's effect is judged by what the evidence still raises (D50, D53).
+  const undeclined = <T extends Proposal>(list: readonly T[]) => list.filter(({ id }) => !state.declined.has(id))
+  const stillRaised = new Set(raised.proposed.map(({ id }) => id))
   const metricEvidence: MetricEvidence = { records, lives, corrections: state.corrections }
   return {
     dir,
@@ -214,9 +205,9 @@ async function reviewProject(
         corrections: fresh.corrections.length,
         agentTurns: agentTurns(fresh.records.map(({ record }) => record)),
       },
-      proposals: shown,
-      blocked,
-      adopted: state.adopted.map((adopted) => effect(adopted, metricEvidence, raised.has(adopted.proposal))),
+      proposals: undeclined(raised.proposed),
+      blocked: undeclined(raised.blocked),
+      adopted: state.adopted.map((adopted) => effect(adopted, metricEvidence, stillRaised.has(adopted.proposal))),
       marks: fresh.marks,
     },
   }

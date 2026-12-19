@@ -1,13 +1,10 @@
-import { mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import path from "node:path"
 import { describe, expect, test } from "vitest"
 
 import type { AuditedRule, AuditReport, ProofStatus } from "../../../src/core/audit"
 import type { CompiledProject } from "../../../src/core/compile/project"
 import type { CompiledRule } from "../../../src/core/compile/rule"
 import type { Coverage, CoveredSection } from "../../../src/core/coverage"
-import { appendReviewEvents, type Correction, readReviewLog } from "../../../src/core/review/log"
+import type { Correction } from "../../../src/core/review/log"
 import {
   BLOCKING_MAX_EFP,
   type Existing,
@@ -91,7 +88,6 @@ interface Input {
   audit?: Partial<AuditReport>
   corrections?: Correction[]
   existing?: Record<string, Existing>
-  declined?: Set<string>
 }
 
 function propose(input: Input): Proposal[] {
@@ -107,7 +103,6 @@ function proposalSet(input: Input) {
     audit: { rules: [], uncompiled: [], coverage: coverage(), passed: true, ...input.audit },
     corrections: input.corrections ?? [],
     existing: new Map(Object.entries(input.existing ?? {})),
-    declined: input.declined ?? new Set(),
   })
 }
 
@@ -136,18 +131,6 @@ describe("proposal ids", () => {
     expect(nested!.id).not.toBe(top!.id)
     expect(propose(input)[0]!.id).toBe(top!.id)
     expect(top!.id).toBe(proposalId(".", { kind: "promote", rule: "r", subject: null, from: "warning", to: "error" }))
-  })
-
-  test("a proposal declined in the review log is left out", async () => {
-    const input = { rules: [rule({ id: "r", severity: "warning" })], stats: [promotable("r")], existing: { r: 0 } }
-    const [shown] = propose(input)
-    const root = await mkdtemp(path.join(tmpdir(), "rulecast-proposals-"))
-    await appendReviewEvents(root, [{ v: 1, ev: "declined", at: "2026-12-19T10:00:00.000Z", proposal: shown!.id }])
-    const { state } = await readReviewLog(root)
-    expect(propose({ ...input, declined: state.declined })).toEqual([])
-    // Still raised: what a repair's effect is judged by (D50).
-    expect([...proposalSet({ ...input, declined: state.declined }).raised]).toEqual([shown!.id])
-    expect(propose({ ...input, p: "packages/api", declined: state.declined })).toHaveLength(1)
   })
 })
 
@@ -293,10 +276,8 @@ describe("promote", () => {
     expect(blocked[0]!.why).not.toContain("none exist")
   })
 
-  test("a declined blocked promotion is left out; a threshold missed is not blocked, just not proposed", () => {
+  test("a threshold missed is not blocked, just not proposed", () => {
     const input = { rules: warning, stats: [promotable("r")], existing: { r: 2 } }
-    const [blocked] = proposalSet(input).blocked
-    expect(proposalSet({ ...input, declined: new Set([blocked!.id]) }).blocked).toEqual([])
     const missed = { ...promotable("r"), fixed: 0 }
     expect(proposalSet({ ...input, stats: [missed] })).toMatchObject({ proposed: [], blocked: [] })
   })

@@ -37,16 +37,14 @@ export interface BlockedProposal extends Proposal {
   blockedBy: string
 }
 
-/** A review's proposals: what the developer decides, and what is shown for information only. */
+/**
+ * What the evidence raises: what the developer decides, and what is shown for information only.
+ * Declined ids are still here; leaving them out is the review log's concern (D53).
+ */
 export interface ProposalSet {
   proposed: Proposal[]
-  /** Each with the id it would have once unblocked, so a decline of it holds then too. */
+  /** Each with the id it would have once unblocked, so a decline of it holds then too (D51). */
   blocked: BlockedProposal[]
-  /**
-   * Every proposed id before declined ones are left out: the evidence still raises these, so a
-   * repair has held only once its id is not here; a decline hides a problem, it does not fix it (D50).
-   */
-  raised: ReadonlySet<string>
 }
 
 /**
@@ -104,7 +102,6 @@ export interface ProposalInput {
   corrections: readonly Correction[]
   /** Existing instances per rule, measured only for rules that meet every other promote threshold. */
   existing: ReadonlyMap<string, Existing>
-  declined: ReadonlySet<string>
 }
 
 /** What blocks a promotion with these existing instances, or null when none exist. */
@@ -114,10 +111,7 @@ function blocker(existing: Existing | undefined): string | null {
   return typeof existing === "number" ? plural(existing, "existing instance") : `unmeasured: ${existing.unmeasured}`
 }
 
-/**
- * Repair, demote, promote, graduate; then by rule id and subject. Declined ids and rules not in the
- * project are left out, of the blocked ones too.
- */
+/** Repair, demote, promote, graduate; then by rule id and subject. Rules not in the project are left out. */
 export function proposals(input: ProposalInput): ProposalSet {
   const { project, registry, audit } = input
   const rules = new Map(project.rules.map((rule) => [rule.id, rule]))
@@ -277,19 +271,15 @@ export function proposals(input: ProposalInput): ProposalSet {
     })
   }
 
-  return {
-    proposed: settled(input, out),
-    blocked: settled(input, blocked),
-    raised: new Set(out.map((item) => proposalId(input.p, item))),
-  }
+  return { proposed: settled(input.p, out), blocked: settled(input.p, blocked) }
 }
 
-/** Each with its id, once, declined ids left out; in PROPOSAL_KINDS order, then by rule and subject. */
-function settled<T extends Omit<Proposal, "id">>(input: ProposalInput, items: readonly T[]): (T & { id: string })[] {
+/** Each with its id, once; in PROPOSAL_KINDS order, then by rule and subject. */
+function settled<T extends Omit<Proposal, "id">>(p: string, items: readonly T[]): (T & { id: string })[] {
   const byId = new Map<string, T & { id: string }>()
   for (const item of items) {
-    const id = proposalId(input.p, item)
-    if (!input.declined.has(id) && !byId.has(id)) byId.set(id, { id, ...item })
+    const id = proposalId(p, item)
+    if (!byId.has(id)) byId.set(id, { id, ...item })
   }
   const order = (a: string | null, b: string | null) => ((a ?? "") < (b ?? "") ? -1 : (a ?? "") > (b ?? "") ? 1 : 0)
   return [...byId.values()].sort(
