@@ -132,7 +132,20 @@ describe("rulecast audit", () => {
     expect(report.passed).toBe(false)
     expect(
       report.coverage.sections.filter((section: { coveredBy: string[] }) => section.coveredBy.length === 0),
-    ).toEqual([{ file: "docs/conventions.md", slug: "prints", title: "Prints", coveredBy: [] }])
+    ).toEqual([{ file: "docs/conventions.md", slug: "prints", title: "Prints", coveredBy: [], state: "uncovered" }])
+  })
+
+  test("a section only a candidate covers is shown as such, and does not fail --strict (D38)", async () => {
+    const root = await repo([external(), structure, { ...prints(), severity: "candidate" }])
+    const { code, report } = await auditJson(root, "--strict")
+    expect(code).toBe(0)
+    expect(report.coverage.sections.find((section: { slug: string }) => section.slug === "prints")).toMatchObject({
+      coveredBy: ["no-print"],
+      state: "candidate",
+    })
+    const text = (await runCli(root, ["audit"])).stdout
+    expect(text).toContain("Conventions: 3 of 4 sections covered, 1 by a candidate only")
+    expect(text).toContain("  candidate only: docs/conventions.md#prints  Prints (no-print)")
   })
 
   test("skips llm rules without --yes", async () => {

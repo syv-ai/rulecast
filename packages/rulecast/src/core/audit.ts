@@ -110,8 +110,7 @@ export async function audit(input: AuditInput): Promise<AuditReport> {
   // A conventions doc the config names but that is gone is a broken config, not zero sections to cover.
   const broken = rules.some((rule) => rule.proof === "broken") || uncompiled.length > 0 || covered.state === "missing"
   const loose =
-    rules.some((rule) => rule.proof === "unproven") ||
-    covered.sections.some((section) => section.coveredBy.length === 0)
+    rules.some((rule) => rule.proof === "unproven") || covered.sections.some((section) => section.state === "uncovered")
   return {
     rules,
     uncompiled,

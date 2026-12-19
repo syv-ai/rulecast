@@ -58,16 +58,25 @@ function terminal(report: AuditReport): string {
   }
 
   const { coverage } = report
-  const uncovered = coverage.sections.filter((section) => section.coveredBy.length === 0)
+  const uncovered = coverage.sections.filter((section) => section.state === "uncovered")
+  const candidates = coverage.sections.filter((section) => section.state === "candidate")
   if (coverage.state === "none") out.push("Conventions: no conventions doc configured", "")
   else if (coverage.state === "missing") out.push(`Conventions: ${coverage.path} does not exist`, "")
   else if (coverage.state === "inherited") {
     out.push(`Conventions: named by ${coverage.declaredBy}, which audits them against its own rules`, "")
   } else {
+    const byCandidates = candidates.length === 0 ? "" : `, ${candidates.length} by a candidate only`
     out.push(
-      `Conventions: ${coverage.sections.length - uncovered.length} of ${coverage.sections.length} sections covered`,
+      `Conventions: ${coverage.sections.length - uncovered.length - candidates.length} of ${coverage.sections.length} sections covered${byCandidates}`,
     )
-    out.push(...uncovered.map((section) => `  not covered: ${section.file}#${section.slug}  ${section.title}`), "")
+    out.push(
+      ...candidates.map(
+        (section) =>
+          `  candidate only: ${section.file}#${section.slug}  ${section.title} (${section.coveredBy.join(", ")})`,
+      ),
+      ...uncovered.map((section) => `  not covered: ${section.file}#${section.slug}  ${section.title}`),
+      "",
+    )
   }
 
   const counts = new Map<string, number>()

@@ -76,6 +76,33 @@ describe("coverage", () => {
     expect(Object.values(table(result)).every((by) => by.length === 1 && by[0] === "all")).toBe(true)
   })
 
+  test("a section only a candidate cites is covered by a candidate, not enforced (D38)", async () => {
+    const candidate = (id: string, cites: string) => ({
+      ...touch(id, cites),
+      severity: "candidate",
+      files: "\\.py$",
+      detect: { regex: { pattern: "print\\(" } },
+      message: "m",
+    })
+    const result = await covered({
+      conventions: "docs/conventions.md",
+      ...rules(
+        candidate("draft", "@docs/conventions.md#logging"),
+        touch("errors", "@docs/conventions.md#errors"),
+        candidate("both", "@docs/conventions.md#errors"),
+      ),
+    })
+    const states = Object.fromEntries(result.sections.map((section) => [section.slug, section.state]))
+    expect(states).toEqual({
+      conventions: "covered",
+      errors: "covered",
+      retries: "covered",
+      logging: "candidate",
+      naming: "uncovered",
+    })
+    expect(table(result).logging).toEqual(["draft"])
+  })
+
   test("not_checked covers", async () => {
     const result = await covered({
       conventions: "docs/conventions.md",

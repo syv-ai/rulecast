@@ -4,6 +4,7 @@ import path from "node:path"
 import { rangeContains, scanHeadings, sectionRanges } from "./anchors"
 import type { CompiledProject } from "./compile/project"
 import { conventionsFor } from "./config/conventions"
+import { delivers } from "./detection/select"
 import { isNotFound } from "./errors"
 import { parseReference, type ReferenceSpec } from "./references"
 
@@ -31,8 +32,14 @@ export interface CoveredSection {
   file: string
   slug: string
   title: string
-  /** Rule ids, and `not_checked` for an entry; empty when nothing accounts for the section. */
+  /** Rule ids, candidates' too, and `not_checked` for an entry; empty when nothing accounts for the section. */
   coveredBy: string[]
+  /**
+   * `covered`: a rule that delivers, or a `not_checked` entry, accounts for it. `candidate`: only a
+   * candidate does, which delivers nothing yet: its promotion is what would enforce it. `uncovered`:
+   * nothing does.
+   */
+  state: "covered" | "candidate" | "uncovered"
 }
 
 /** Where a conventions folder keeps what was declined (agents/CONVENTIONS.md): a record, not a convention. */
@@ -63,20 +70,30 @@ async function conventionFiles(root: string, conventions: string): Promise<strin
     .sort()
 }
 
+interface Citation {
+  spec: ReferenceSpec
+  by: string
+  /** A candidate's: it covers a section only as a candidate. */
+  candidate: boolean
+}
+
 /**
  * Each citation of a project file, with who makes it. Rule-repo citations name no project section,
  * and a disabled rule enforces nothing, so it covers nothing.
  */
-function citations(project: CompiledProject): { spec: ReferenceSpec; by: string }[] {
-  const out: { spec: ReferenceSpec; by: string }[] = []
+function citations(project: CompiledProject): Citation[] {
+  const out: Citation[] = []
   for (const rule of project.rules) {
     if (!rule.enabled) continue
     const specs = [...rule.context, ...[...rule.contextByRule.values()].flat()]
-    for (const spec of specs) if (!path.isAbsolute(spec.path)) out.push({ spec, by: rule.id })
+    for (const spec of specs) {
+      if (!path.isAbsolute(spec.path)) out.push({ spec, by: rule.id, candidate: !delivers(rule) })
+    }
   }
   for (const entry of project.config.notChecked) {
     try {
-      out.push({ spec: parseReference(entry.context, "inject", { dir: project.root, label: null }), by: NOT_CHECKED })
+      const spec = parseReference(entry.context, "inject", { dir: project.root, label: null })
+      out.push({ spec, by: NOT_CHECKED, candidate: false })
     } catch {
       // A malformed entry is a compile warning already; it accounts for nothing.
     }
@@ -104,15 +121,16 @@ export async function coverage(project: CompiledProject): Promise<Coverage> {
     const inFile = cited.filter(({ spec }) => spec.path === file)
     for (const heading of scanHeadings(markdown)) {
       const section = ranges.get(heading.slug)
-      const coveredBy = inFile
-        .filter(({ spec }) => {
-          // A citation of the whole file covers each of its sections.
-          if (spec.anchor === null) return true
-          const target = ranges.get(spec.anchor)
-          return spec.anchor === heading.slug || rangeContains(target, section) || rangeContains(section, target)
-        })
-        .map(({ by }) => by)
-      sections.push({ file, slug: heading.slug, title: heading.text, coveredBy: [...new Set(coveredBy)] })
+      const citing = inFile.filter(({ spec }) => {
+        // A citation of the whole file covers each of its sections.
+        if (spec.anchor === null) return true
+        const target = ranges.get(spec.anchor)
+        return spec.anchor === heading.slug || rangeContains(target, section) || rangeContains(section, target)
+      })
+      const state =
+        citing.length === 0 ? "uncovered" : citing.every(({ candidate }) => candidate) ? "candidate" : "covered"
+      const coveredBy = [...new Set(citing.map(({ by }) => by))]
+      sections.push({ file, slug: heading.slug, title: heading.text, coveredBy, state })
     }
   }
   return { state: "own", path: conventions, declaredBy: null, sections }
