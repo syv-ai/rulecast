@@ -33,8 +33,8 @@ export const COMMANDS: CommandHelp[] = [
     name: "init",
     tier: "basic",
     synopsis:
-      "rulecast init [--agent <name>... | --no-agents] [--scope shared|personal] [--linters id,id] [--hooks id,id] [--catalog id,id] [--generated path,path] [--vendored path,path] [--llm-model <name>] [--llm-provider <name>] [--conventions <path>] [--weekly-summary] [--dry-run] [--format terminal|json]",
-    summary: "Set rulecast up: config, settings, your existing git hooks as rules, agent hooks",
+      "rulecast init [--agent <name>... | --no-agents] [--scope shared|personal] [--catalog id,id] [--generated path,path] [--vendored path,path] [--llm-model <name>] [--llm-provider <name>] [--conventions <path>] [--weekly-summary] [--dry-run] [--format terminal|json]",
+    summary: "Set rulecast up: config, settings, catalog rules, agent hooks",
     flags: [
       [
         "--agent <name>",
@@ -42,8 +42,6 @@ export const COMMANDS: CommandHelp[] = [
       ],
       ["--no-agents", "Install no agent hooks"],
       ["--scope shared|personal", "Write hooks to the shared (default) or the personal settings file"],
-      ["--linters id,id", "Run these of the project's linters as rules, e.g. linter/ruff (--dry-run lists them)"],
-      ["--hooks id,id", "Run these of the project's pre-commit or lefthook hooks as rules (--dry-run lists them)"],
       ["--catalog id,id", "Adopt these catalog rules (--dry-run lists the ones that fit)"],
       ["--generated path,path", "Cover these generated paths with generated-code (--dry-run lists them)"],
       ["--vendored path,path", "Cover these vendored paths with vendored-code (--dry-run lists them)"],
@@ -88,7 +86,7 @@ export const COMMANDS: CommandHelp[] = [
     name: "run",
     tier: "basic",
     synopsis:
-      "rulecast run [RULE_ID] [--all-files | --files F...] [--from-ref A [--to-ref B]] [--summary] [--format terminal|agent|json|sarif] [--session <id>] [--llm | --no-llm]",
+      "rulecast run [RULE_ID] [--all-files | --files F...] [--from-ref A [--to-ref B]] [--summary] [--format terminal|agent|json|sarif] [--session <id>] [--llm | --no-llm] [--records <dir> [--records-session <id>]]",
     summary: "Check staged files (the default), changed files, or everything",
     flags: [
       ["RULE_ID", "Run only this rule"],
@@ -103,6 +101,11 @@ export const COMMANDS: CommandHelp[] = [
       ["--no-llm", "Skip metered (llm) rules in any run"],
       ["--commit-msg FILE", "Judge the commit message in FILE with the stages: [commit-msg] rules, and nothing else"],
       ["--quiet", "Print nothing when the run is clean (the git hooks pass it); findings print as usual"],
+      ["--records <dir>", "Also write this run's findings records to <dir>, one new file per run (CI, cloud)"],
+      [
+        "--records-session <id>",
+        "The session the records belong to, stored as run:<id> (a CI job: its PR branch). Default: the branch, else the commit",
+      ],
     ],
     notes: [
       "With --all-files or --files, findings listed in a committed .rulecast/baseline.json are",
@@ -206,9 +209,30 @@ export const COMMANDS: CommandHelp[] = [
     ],
   },
   {
+    name: "audit",
+    tier: "basic",
+    synopsis: "rulecast audit [--ci] [--strict] [--yes] [--format terminal|json]",
+    summary: "Every rule's enforcer, proven on its examples, and the written conventions no rule covers",
+    flags: [
+      ["--ci", "Run every external check for real; without it, a passing proof recorded earlier is reused"],
+      [
+        "--strict",
+        "Exit 1 on a rule without both a bad and a good example, or a convention section no delivering rule covers",
+      ],
+      ["--yes", "Run llm rules' examples too, which costs one model call per example"],
+      ["--format", "terminal or json"],
+    ],
+    notes: [
+      "Exit codes:",
+      "  0  every proof holds",
+      "  1  a proof is broken or a rule did not compile; with --strict, also unproven, uncovered or candidate-only",
+      "  2  rulecast could not run",
+    ],
+  },
+  {
     name: "stats",
     tier: "basic",
-    synopsis: "rulecast stats [--since 30d] [--worktrees GLOB] [--format terminal|json]",
+    synopsis: "rulecast stats [--since 30d] [--worktrees GLOB] [--from DIR] [--format terminal|json]",
     summary: "Per-rule outcomes from agent sessions: fired, fixed, ignored, noisy",
     flags: [
       ["--since", "Only findings first reported in this window: 30d, 12h, or a date (UTC)"],
@@ -216,11 +240,44 @@ export const COMMANDS: CommandHelp[] = [
         "--worktrees GLOB",
         "Read this project's log in every checkout of the repository whose directory name matches (* for all), removed ones included; repeatable",
       ],
+      [
+        "--from DIR",
+        "Also read the records in DIR: segments rulecast run --records wrote, or a copied log; each record counts once; repeatable",
+      ],
       ["--format", "terminal or json"],
     ],
     notes: [
       "Read from a local log of finding ids, rule ids, files and lines that agent hooks write; never any code.",
       "The JSON is documented in agents/reference/stats.md.",
+    ],
+  },
+  {
+    name: "review",
+    tier: "basic",
+    synopsis:
+      "rulecast review [--from DIR] [--format terminal|json] | --adopt ID | --decline ID | --record-correction JSON [--project PATH] | --done REPORT",
+    summary: "Proposals from the evidence since the last review: repair, demote, promote, graduate",
+    flags: [
+      [
+        "--from DIR",
+        "Also read the records in DIR: segments rulecast run --records wrote, or a copied log; each record counts once; repeatable",
+      ],
+      ["--format", "terminal or json"],
+      ["--adopt ID", "Record that a current proposal is adopted, and its metric now, before the change is made"],
+      ["--decline ID", "Record that a current proposal is declined: it is not proposed again"],
+      [
+        "--record-correction JSON",
+        'Record a correction the developer confirmed: {"s","turnAt","sentence","outcome":"rule|existing|declined","rule","layer"}',
+      ],
+      ["--project PATH", "With --record-correction: the project it belongs to. Default: the nearest config"],
+      ["--done REPORT", "Mark exactly what a saved review --format json report showed as reviewed"],
+    ],
+    notes: [
+      "Writes only .rulecast/review.jsonl in each project (and .rulecast/.gitattributes beside it); never a config.",
+      "Commit both. /rulecast:review walks you through a review.",
+      "Exit codes:",
+      "  0  the report, or the decision recorded",
+      "  2  rulecast could not run: usage (an unknown proposal id, an invalid correction), or a config file that does not load",
     ],
   },
   {
@@ -263,7 +320,7 @@ export const COMMANDS: CommandHelp[] = [
       ["--from-ref REF", "Also check that rulecast run --from-ref REF finds a merge base here (implies --ci)"],
       [
         "--time",
-        "Run each rule that runs a tool (hook, command, linter) over all its files, alone and then with every rule as a stop runs them, and compare with timeouts.verify_ms; may take minutes",
+        "Run each rule that runs a tool (a command) over all its files, alone and then with every rule as a stop runs them, and compare with timeouts.verify_ms; may take minutes",
       ],
     ],
   },

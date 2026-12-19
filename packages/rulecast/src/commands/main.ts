@@ -1,10 +1,11 @@
 import { EXIT } from "../adapters/cli/contract"
 import { createRegistry } from "../core/detection/registry"
-import { errorMessage } from "../core/errors"
+import { errorMessage, UsageError } from "../core/errors"
 import type { Env } from "../core/home"
 import { VERSION } from "../core/version"
 import { builtinDetectors } from "../detectors"
 import { addCommand } from "./add"
+import { auditCommand } from "./audit"
 import { autoupdateCommand } from "./autoupdate"
 import { baselineCommand } from "./baseline"
 import { cleanCommand } from "./clean"
@@ -17,11 +18,11 @@ import { installCommand, uninstallCommand } from "./install"
 import { listCommand } from "./list"
 import { findRoot } from "./project"
 import { replayCommand } from "./replay"
+import { reviewCommand } from "./review"
 import { runCommand } from "./run"
 import { statsCommand } from "./stats"
 import { testCommand } from "./test"
 import { tryRepoCommand } from "./try-repo"
-import { UsageError } from "./usage"
 import { validateCommand } from "./validate"
 import { warmCommand } from "./warm"
 
@@ -83,8 +84,12 @@ export async function main(argv: string[], io: CliIo): Promise<number> {
         return await tryRepoCommand(root, args, registry, io)
       case "test":
         return await testCommand(root, args, registry, io)
+      case "audit":
+        return await auditCommand(root, args, registry, io)
       case "stats":
         return await statsCommand(root, args, registry, io)
+      case "review":
+        return await reviewCommand(root, args, registry, io)
       case "replay":
         return await replayCommand(root, args, registry, io)
       case "validate":

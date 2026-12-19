@@ -9,7 +9,6 @@ import { localConfig } from "../helpers/config"
 import { backendConventions, createFixture, fixtureFiles, fixtureRules } from "../helpers/fixture"
 import { createRepo, git } from "../helpers/git"
 import { stateDirFor, testEnv } from "../helpers/home"
-import { stubTool } from "../helpers/linters"
 import { stubAgentCli, stubStdin } from "../helpers/llm"
 import { pipelineAt } from "../helpers/pipeline"
 import { createProject } from "../helpers/project"
@@ -457,22 +456,23 @@ describe("rulecast run: the output contract", () => {
 
   test("sarif help includes the mapped sections", async () => {
     const root = await createRepo({
-      "src/a.js": 'console.log("hi")\nconst unused = 1\ndebugger\n',
+      "src/a.js": 'console.log("hi")\n',
+      "lint.sh": `echo '[{"file":"src/a.js","line":1,"ruleId":"no-console","message":"Unexpected console statement."}]'\n`,
       "docs/js.md": "# JS\n\n## Logging\nUse the logger, not console.\n",
       ".rulecast-config.yaml": localConfig([
         {
-          id: "linter/eslint",
-          name: "ESLint errors",
-          detect: { linter: { tool: "eslint" } },
+          id: "lint",
+          name: "Lint errors",
+          files: "\\.js$",
+          detect: { command: { run: ["sh", "lint.sh", "{{files}}"] } },
           message: "{{message}} ({{ruleId}})",
           context_by_rule: { "no-console": "@docs/js.md#logging" },
         },
       ]),
     })
-    await stubTool(root, "eslint")
     const sarif = JSON.parse((await run(root, "--all-files", "--format", "sarif")).stdout).runs[0]
     expect(sarif.tool.driver.rules[0]).toMatchObject({
-      id: "linter/eslint",
+      id: "lint",
       help: { markdown: expect.stringContaining("Use the logger, not console.") },
       properties: { context: ["docs/js.md#logging"] },
     })

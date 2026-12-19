@@ -1,7 +1,23 @@
-import { closeSync, lstatSync, openSync, readSync } from "node:fs"
+import { closeSync, lstatSync, openSync, readSync, realpathSync } from "node:fs"
 import path from "node:path"
 
 import { errorMessage } from "./errors"
+
+/**
+ * The real path of `dir`, which need not exist: its nearest existing ancestor's, with the rest after
+ * it, so two names of one place (a symlink, macOS's `/tmp` and `/private/tmp`) compare equal.
+ */
+export function realPath(dir: string): string {
+  const rest: string[] = []
+  for (let current = path.resolve(dir); ; current = path.dirname(current)) {
+    try {
+      return path.join(realpathSync(current), ...rest)
+    } catch {
+      if (path.dirname(current) === current) return path.resolve(dir)
+      rest.unshift(path.basename(current))
+    }
+  }
+}
 
 /**
  * Extension (lowercase, with the dot) → file-type tags, after pre-commit's identify (2.6.15): each

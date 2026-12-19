@@ -5,10 +5,37 @@ import { parse } from "yaml"
 import { readSourceFile } from "../core/detection/per-rule"
 import { git, isShallow, repositoryTop } from "../core/git"
 import type { Adapter } from "../core/types"
-import { HK_CONFIGS, PRE_COMMIT_CONFIG } from "../detectors/hook/resolve"
 import { detectStack } from "./detect"
 import { VENDORED_DIR } from "./generated"
-import { globToRegex, LEFTHOOK_CONFIGS } from "./hooks"
+
+/** Where each git hook manager keeps its config, at the repository's top. */
+const PRE_COMMIT_CONFIG = ".pre-commit-config.yaml"
+const LEFTHOOK_CONFIGS = ["lefthook.yml", ".lefthook.yml", "lefthook.yaml", ".lefthook.yaml"]
+const HK_CONFIGS = ["hk.pkl", ".config/hk.pkl"]
+
+/** A workspace glob, where `*` crosses directories, as a regex over paths. */
+function globToRegex(glob: string): string {
+  let out = ""
+  for (let i = 0; i < glob.length; i++) {
+    const char = glob[i]!
+    if (char === "*") {
+      while (glob[i + 1] === "*") i++
+      out += ".*"
+    } else if (char === "?") out += "."
+    else if (char === "[" && glob.indexOf("]", i + 2) !== -1) {
+      // A class, `[!…]` negated; `]` right after the opening is part of it.
+      const close = glob.indexOf("]", i + 2)
+      const body = glob.slice(i + 1, close)
+      const negated = body.startsWith("!")
+      out += `[${negated ? "^" : ""}${(negated ? body.slice(1) : body).replace(/[\\^]/g, "\\$&")}]`
+      i = close
+    } else if (char === "{") out += "("
+    else if (char === "}") out += ")"
+    else if (char === ",") out += "|"
+    else out += char.replace(/[.+^$()|[\]\\]/g, "\\$&")
+  }
+  return `^${out}$`
+}
 
 /** What setup needs to know about a project that a few lines of code find the same way every time (plan 24). */
 export interface SetupFacts {

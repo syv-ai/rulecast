@@ -1,0 +1,13 @@
+structure
+  domain-errors           nothing to run
+
+external
+  no-todo                 proven
+
+detector
+  no-print                unproven: needs a bad and a good example
+
+Conventions: 4 of 5 sections covered
+  not covered: docs/conventions.md#naming  Naming
+
+3 rules: 1 proven, 1 unproven, 1 n/a

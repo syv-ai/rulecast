@@ -1,12 +1,13 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
-
 import type { CompiledProject } from "../core/compile/project"
 import type { DetectorRule } from "../core/compile/rule"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { isNotFound } from "../core/errors"
 import { type HistoryCommit, recentCommits } from "../core/history"
 import { runPipeline } from "../core/pipeline"
+import { roundRate } from "../core/stats/derive"
+import { plural, rateAgainst } from "../core/text"
 
 /** Under this many commits a rate says nothing about how often the rule is broken. */
 const SMALL_HISTORY = 10
@@ -33,7 +34,7 @@ export interface HistoryReport {
   commits: number
   /** Of those, the commits the rule found something new in. */
   commitsFired: number
-  /** `commitsFired / commits`; null when there was no commit to judge. */
+  /** `commitsFired / commits`, `roundRate`d (D52); null when there was no commit to judge. `exceeded` compares the exact share. */
   rate: number | null
   maxRate: number | null
   /** Over `--max-rate`. Never on a small sample, where the rate is not applied. */
@@ -67,7 +68,8 @@ export function estimate(commits: readonly HistoryCommit[]): HistoryEstimate {
 
 /**
  * Judge the rule on each commit the way a session judges an edit: against what the commit changed,
- * at the commit's content, and only what it added counts. The same path as `run --from-ref C^ --to-ref C`.
+ * at the commit's content, and only what it added counts. The same path as `run --from-ref C^ --to-ref C`,
+ * with a candidate selected as the rule it would be: the count promoting it would report.
  */
 export async function measureHistory(input: {
   root: string
@@ -96,6 +98,8 @@ export async function measureHistory(input: {
       maxContextChars: null,
       onlyRules: new Set([rule.id]),
       ignoreFileBudgets: true,
+      // A candidate is judged as the rule it would be once promoted.
+      backtest: true,
     })
     const failure = result.delivery.warnings.find((warning) => warning.includes(rule.id))
     if (result.failed && failure !== undefined) throw new Error(failure)
@@ -111,14 +115,14 @@ export async function measureHistory(input: {
       })
     }
   }
-  const rate = commits.length === 0 ? null : commitsFired / commits.length
+  const share = commits.length === 0 ? null : commitsFired / commits.length
   const smallSample = commits.length < SMALL_HISTORY
   return {
     commits: commits.length,
     commitsFired,
-    rate,
+    rate: share === null ? null : roundRate(share),
     maxRate,
-    exceeded: maxRate !== null && !smallSample && rate !== null && rate > maxRate,
+    exceeded: maxRate !== null && !smallSample && share !== null && share > maxRate,
     smallSample,
     findings,
   }
@@ -187,8 +191,6 @@ export async function applyLabels(
   }
 }
 
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
-
 /** Characters of a finding's message shown per line; the label file has it whole. */
 const MESSAGE_PREVIEW = 100
 
@@ -208,7 +210,7 @@ export function historyText(rule: DetectorRule, history: HistoryReport): string 
   if (history.smallSample) {
     out.push(`  Only ${plural(history.commits, "commit")}: too few for the rate to say how often the rule is broken.`)
   } else if (history.maxRate !== null) {
-    const rate = (history.rate ?? 0).toFixed(2)
+    const rate = rateAgainst(history.commitsFired / history.commits, history.maxRate)
     out.push(`  rate ${rate}: ${history.exceeded ? "over" : "within"} --max-rate ${history.maxRate}`)
   }
   if (history.commitsFired * 2 > history.commits && !history.smallSample) {

@@ -19,7 +19,7 @@ minimum_pre_commit_version: "3.2.0"
 default_install_hook_types: [pre-commit, pre-push, commit-msg]
 repos:
   - repo: https://github.com/syv-ai/rulecast-pre-commit
-    rev: v0.21.0
+    rev: v0.22.0
     hooks:
       - id: rulecast
       - id: rulecast-push
@@ -146,12 +146,22 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npx rulecast run --from-ref origin/${{ github.base_ref }} --format sarif > rulecast.sarif
+      - run: npx rulecast audit --ci
+      - run: npx rulecast run --from-ref origin/${{ github.base_ref }} --format sarif --records rulecast-records --records-session "$GITHUB_HEAD_REF" > rulecast.sarif
       - uses: github/codeql-action/upload-sarif@v4
         if: always() # rulecast exits 1 on findings and 3 when a rule could not run, which is when the upload matters
         with:
           sarif_file: rulecast.sarif
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: rulecast-records-${{ github.run_id }}-${{ github.run_attempt }}
+          path: rulecast-records
 ```
+
+`--records` and the artifact step keep the run's findings for `/rulecast:review` ([Records for review](#records-for-review)). Leave both out if you don't review.
+
+`rulecast audit --ci` proves every rule against its examples, in the top config and in every config below it, running each external check for real, and fails the job when a proof breaks: a rule whose check no longer catches what it is meant to. Add `--strict` to fail also on a rule without examples, or a section of the conventions doc no delivering rule covers (none at all, or only a candidate).
 
 The example has rulecast as a devDependency. Without one, put the install command from [Install](../README.md#install) in place of `setup-node` and `npm ci` (or after them, if the job needs Node), which puts `rulecast` on the job's PATH, and run `rulecast` where the example runs `npx rulecast`.
 
@@ -165,8 +175,34 @@ A CI job, a cloud agent session or a new container starts with nothing installed
 4. Set the mode. Unattended mode is on under `CI` or `GITHUB_ACTIONS`; elsewhere set `RULECAST_MODE=unattended`.
 5. Run `rulecast doctor --ci` (`npx rulecast doctor --ci` for a devDependency). It fetches nothing, and exits 2 if a rule repo is missing from the cache, a rule's tool isn't installed, or the hooks can't run. Add `--from-ref origin/main` when the job also runs `rulecast run --from-ref`.
 6. Run the agent.
-7. End with `rulecast run --from-ref …`. It is the gate that counts.
+7. End with `rulecast run --from-ref …`. It is the gate that counts. Add `--records` to keep its findings for review ([below](#records-for-review)).
 
 To save a clone per job, cache `~/.cache/rulecast/repos` between jobs, keyed on `.rulecast-config.yaml`.
 
 A new git worktree on the same machine needs only step 2: rule repos are cached per user, not per checkout. On macOS, the first edit in a new worktree is slower: macOS checks each executable the first time it runs from a new path, such as a `command` script or a `node_modules/.bin` shim. Run them once beforehand.
+
+## Records for review
+
+`rulecast run --records <dir>` writes the run's findings to `<dir>`, so `/rulecast:review` can count them with your agents' ([The harness loop](harness-loop.md)). Each run writes one new file, `findings-<hash>.jsonl`, named after its content. Files from different jobs never clash, and the same file collected twice counts once.
+
+Runs of one session are compared in order: a finding that a later run no longer reports was fixed. A CI job checks out a single commit, so pass the PR's branch as the session:
+
+| CI | `--records-session` |
+|---|---|
+| GitHub Actions | `"$GITHUB_HEAD_REF"` |
+| GitLab CI | `"$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"` |
+| CircleCI | `"$CIRCLE_BRANCH"` |
+| Buildkite | `"$BUILDKITE_BRANCH"` |
+
+rulecast stores it as `run:<branch>`. Without it, the session is `run:<branch>` when the checkout is on a branch, else `run:<commit>`. So CI and a local `rulecast run --records` on the same branch share a session, and a finding CI reported that you fixed locally reads as fixed.
+
+The variable is empty in a build that is not for a pull request, such as a GitHub Actions push build or a GitLab branch pipeline. There, leave the flag out: on a checkout that is on a branch, the default `run:<branch>` applies. Passing an empty value would put every such build in one session.
+
+Keep `<dir>` as an artifact, as the [GitHub Actions](#github-actions) example does. A cloud agent can write it to any volume you can copy from. To review, download the runs you want into one directory and pass it with `--from`:
+
+```sh
+gh run download <run-id> --pattern 'rulecast-records-*' --dir ci-records
+rulecast review --from ci-records
+```
+
+`--from` reads the records in the directory and in every directory below it, so the one folder per artifact a download makes needs no copying. The same file in two folders counts once. A directory that does not exist is an error, so an artifact you forgot to download does not look like a run with no findings.

@@ -17,11 +17,17 @@ export const SCHEMA_VERSION = 1
  */
 export const TEST_SCHEMA_VERSION = 1
 
+/** `rulecast audit --format json`'s document (core/audit.ts), versioned apart from the others. */
+export const AUDIT_SCHEMA_VERSION = 1
+
 /**
  * `schemaVersion` of `rulecast stats --format json`: a different document from `run`'s, so its
  * own version, with the same policy.
  */
 export const STATS_SCHEMA_VERSION = 1
+
+/** `rulecast review --format json`'s document (commands/review.ts), which `review --done` reads back. */
+export const REVIEW_SCHEMA_VERSION = 1
 
 /** `rulecast run` and `try-repo`. Other commands use 2 for whatever they found wrong. */
 export const EXIT = {

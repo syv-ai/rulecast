@@ -75,13 +75,13 @@ describe("rulecast add", () => {
 
   test("adds one catalog rule, pinned to the catalog's latest tag, keeping the config's text", async () => {
     const root = await createRepo(PROJECT)
-    const result = await runCli(root, ["add", "python/no-silent-except"], "", env)
+    const result = await runCli(root, ["add", "generated-code"], "", env)
     expect(result.code).toBe(0)
     const text = await read(root)
     expect(text.startsWith("# ours\n")).toBe(true)
-    expect(catalogIds(text)).toEqual(["python/no-silent-except"])
+    expect(catalogIds(text)).toEqual(["generated-code"])
     expect(text).toContain("rev: v0.2.0")
-    expect(result.stdout).toContain("python/no-silent-except")
+    expect(result.stdout).toContain("generated-code")
     expect(result.stdout).toContain("rulecast validate: 1 rule valid")
   })
 
@@ -115,36 +115,36 @@ describe("rulecast add", () => {
 
   test("a catalog entry spelled with a trailing slash is the same catalog: nothing is added twice", async () => {
     for (const spelling of [`${catalog}/`]) {
-      const config = `repos:\n  - repo: ${spelling}\n    rev: v0.2.0\n    rules:\n      - id: python/no-silent-except\n`
+      const config = `repos:\n  - repo: ${spelling}\n    rev: v0.2.0\n    rules:\n      - id: generated-code\n`
       const root = await createRepo({ ...PROJECT, [CONFIG_FILE]: config })
-      const again = await runCli(root, ["add", "python/no-silent-except"], "", env)
-      expect(again.stdout).toContain("Already configured: python/no-silent-except")
+      const again = await runCli(root, ["add", "generated-code"], "", env)
+      expect(again.stdout).toContain("Already configured: generated-code")
       expect(await read(root)).toBe(config)
-      const more = await runCli(root, ["add", "generated-code"], "", env)
+      const more = await runCli(root, ["add", "vendored-code"], "", env)
       expect(more.code).toBe(0)
       const parsed = parse(await read(root)) as { repos: { repo: string; rules: { id: string }[] }[] }
       expect(parsed.repos).toHaveLength(1)
-      expect(parsed.repos[0]!.rules.map((rule) => rule.id)).toEqual(["python/no-silent-except", "generated-code"])
+      expect(parsed.repos[0]!.rules.map((rule) => rule.id)).toEqual(["generated-code", "vendored-code"])
     }
   })
 
   test("an unknown id is a usage error and writes nothing", async () => {
     const root = await createRepo(PROJECT)
-    const result = await runCli(root, ["add", "python/no-silent-except", "nope/missing"], "", env)
+    const result = await runCli(root, ["add", "generated-code", "nope/missing"], "", env)
     expect(result.code).toBe(2)
     expect(result.stderr).toContain('"nope/missing" is not a rule or pack')
     expect(result.stderr).not.toContain("the config pins")
     expect(await read(root)).toBe(PROJECT[CONFIG_FILE])
 
     // With the catalog pinned, the error says the pin may be what is missing it.
-    await runCli(root, ["add", "generated-code"], "", env)
+    await runCli(root, ["add", "vendored-code"], "", env)
     const pinned = await runCli(root, ["add", "nope/missing"], "", env)
     expect(pinned.stderr).toMatch(/the config pins \S+@v0\.2\.0; rulecast autoupdate moves it to the latest tag/)
   })
 
   test("without a config it says to set rulecast up first", async () => {
     const root = await createRepo({ "a.py": "x = 1\n" })
-    const result = await runCli(root, ["add", "python/no-silent-except"], "", env)
+    const result = await runCli(root, ["add", "generated-code"], "", env)
     expect(result.code).toBe(2)
     expect(result.stderr).toContain("set rulecast up first")
   })
@@ -173,7 +173,7 @@ test("catalogEntry finds the catalog however its URL is spelled, and keeps the c
 describe("rulecast list --catalog", () => {
   test("lists the catalog, marking configured rules, packs, costs and matching files", async () => {
     const root = await createRepo(PROJECT)
-    await runCli(root, ["add", "python/no-silent-except"], "", env)
+    await runCli(root, ["add", "generated-code"], "", env)
     const json = JSON.parse((await runCli(root, ["list", "--catalog", "--format", "json"], "", env)).stdout) as {
       id: string
       source: string
@@ -183,7 +183,7 @@ describe("rulecast list --catalog", () => {
       matchingFiles: number | null
     }[]
     const byId = new Map(json.map((entry) => [entry.id, entry]))
-    expect(byId.get("python/no-silent-except")!.installed).toBe(true)
+    expect(byId.get("generated-code")!.installed).toBe(true)
     expect(byId.get("loop-safety/no-new-suppressions")!.pack).toBe("loop-safety")
     expect(byId.get("fixture/thin-handlers")!.cost).toContain("sends file contents")
     expect(byId.get("fixture/thin-handlers")!.matchingFiles).toBe(1)
@@ -193,14 +193,14 @@ describe("rulecast list --catalog", () => {
     const label = terminal.slice("Catalog: ".length, terminal.indexOf("\n"))
     expect(terminal).not.toContain("[local]")
     expect(new Set(json.map((entry) => entry.source))).toEqual(new Set([label]))
-    expect(terminal).toContain("python/no-silent-except")
+    expect(terminal).toContain("generated-code")
     expect(terminal).toContain("(configured)")
     expect(terminal).toContain("Pack loop-safety: For agents that run with nobody watching")
   })
 
   test("with a rule id, shows that rule with its message and cited sections", async () => {
     const root = await createRepo(PROJECT)
-    const result = await runCli(root, ["list", "--catalog", "python/no-silent-except"], "", env)
+    const result = await runCli(root, ["list", "--catalog", "generated-code"], "", env)
     expect(result.code).toBe(0)
     expect(result.stdout).toContain("message ")
     // The cited section is read from the catalog, not looked for in the project.
@@ -208,7 +208,7 @@ describe("rulecast list --catalog", () => {
     expect(result.stdout).not.toContain("--- not found")
     expect(result.stdout).toContain("bad example: ")
     const json = JSON.parse(
-      (await runCli(root, ["list", "--catalog", "python/no-silent-except", "--format", "json"], "", env)).stdout,
+      (await runCli(root, ["list", "--catalog", "generated-code", "--format", "json"], "", env)).stdout,
     )
     expect(json[0].sections.every((section: { content: string | null }) => section.content !== null)).toBe(true)
     expect(json[0].examples.bad.length).toBeGreaterThan(0)

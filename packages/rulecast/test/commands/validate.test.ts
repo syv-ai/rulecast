@@ -30,7 +30,7 @@ describe("rulecast validate", () => {
     const root = await createFixture()
     expect(await validate(root)).toEqual({
       code: 0,
-      stdout: ".rulecast-config.yaml: 3 rules valid\n",
+      stdout: ".rulecast-config.yaml: 3 rules valid (2 detector, 1 guidance)\n",
       stderr: "",
       warmed: [],
     })
@@ -127,7 +127,7 @@ describe("rulecast validate", () => {
 
   test("validates a rule repo's manifest, resolving references against its directory", async () => {
     const root = await createProject({ ".rulecast-rules.yaml": MANIFEST, "docs/http.md": HTTP_DOC })
-    expect(await validate(root)).toMatchObject({ code: 0, stdout: ".rulecast-rules.yaml: 1 rule valid\n" })
+    expect(await validate(root)).toMatchObject({ code: 0, stdout: ".rulecast-rules.yaml: 1 rule valid (1 detector)\n" })
     await writeFile(path.join(root, ".rulecast-rules.yaml"), MANIFEST + BROKEN_RULE)
     expect(await validate(root)).toMatchObject({
       code: 2,
@@ -139,7 +139,7 @@ describe("rulecast validate", () => {
     const nested = await createProject({ "rules/.rulecast-rules.yaml": MANIFEST, "rules/docs/http.md": HTTP_DOC })
     expect(await validate(nested, "rules/.rulecast-rules.yaml")).toMatchObject({
       code: 0,
-      stdout: "rules/.rulecast-rules.yaml: 1 rule valid\n",
+      stdout: "rules/.rulecast-rules.yaml: 1 rule valid (1 detector)\n",
     })
     const both = await createProject({
       ".rulecast-config.yaml": localConfig([]),
@@ -148,7 +148,7 @@ describe("rulecast validate", () => {
     })
     expect(await validate(both)).toMatchObject({
       code: 0,
-      stdout: ".rulecast-config.yaml: 0 rules valid\n.rulecast-rules.yaml: 1 rule valid\n",
+      stdout: ".rulecast-config.yaml: 0 rules valid\n.rulecast-rules.yaml: 1 rule valid (1 detector)\n",
     })
   })
 
@@ -163,7 +163,7 @@ describe("rulecast validate", () => {
       code: 0,
       stdout: [
         `.rulecast-config.yaml: warning: ${url}@stable: rev "stable" looks like a branch: pin a tag or a full commit SHA`,
-        ".rulecast-config.yaml: 1 rule valid",
+        ".rulecast-config.yaml: 1 rule valid (1 detector)",
         "",
       ].join("\n"),
     })
@@ -178,7 +178,7 @@ describe("rulecast validate", () => {
     })
     expect(await validate(root, "scratch/rules.yaml")).toMatchObject({
       code: 0,
-      stdout: "scratch/rules.yaml: 1 rule valid\n",
+      stdout: "scratch/rules.yaml: 1 rule valid (1 detector)\n",
     })
     expect(await validate(root, "scratch/config.yaml")).toMatchObject({
       code: 0,
@@ -211,39 +211,6 @@ describe("rulecast validate", () => {
 })
 
 describe("rulecast validate: tool rules", () => {
-  test("names a hook rule whose id the project's .pre-commit-config.yaml does not declare", async () => {
-    const root = await createProject({
-      ".pre-commit-config.yaml": "repos:\n  - repo: local\n    hooks:\n      - id: lint\n        entry: ./lint.sh\n",
-      ".rulecast-config.yaml": localConfig([
-        { id: "lint", name: "Lint", detect: { hook: { "pre-commit": "lint" } }, message: "{{message}}" },
-        { id: "types", name: "Types", detect: { hook: { "pre-commit": "mypy" } }, message: "{{message}}" },
-      ]),
-    })
-    expect(await validate(root)).toMatchObject({
-      code: 2,
-      stdout: '.rulecast-config.yaml (types): no hook with id "mypy" in .pre-commit-config.yaml\n',
-    })
-  })
-
-  test("a hook rule whose hook manager has no config here says so, once per rule (#87)", async () => {
-    // A repository that moved from pre-commit to another hook manager keeps its hook rules.
-    const root = await createProject({
-      "hk.pkl": 'amends "package://github.com/jdx/hk/releases/download/v1.0.0/hk@1.0.0#/Config.pkl"\n',
-      ".rulecast-config.yaml": localConfig([
-        { id: "types", name: "Types", detect: { hook: { "pre-commit": "mypy" } }, message: "{{message}}" },
-        { id: "lint", name: "Lint", detect: { hook: { lefthook: "pre-commit/lint" } }, message: "{{message}}" },
-      ]),
-    })
-    const result = await validate(root)
-    expect(result.code).toBe(2)
-    expect(result.stdout).toContain(
-      ".rulecast-config.yaml (types): no .pre-commit-config.yaml in the repository, so pre-commit is not set up here",
-    )
-    expect(result.stdout).toContain(
-      ".rulecast-config.yaml (lint): no lefthook.yml in the repository, so lefthook is not set up here",
-    )
-  })
-
   test("names a lines pattern that does not compile", async () => {
     const root = await createProject({
       ".rulecast-config.yaml": localConfig([

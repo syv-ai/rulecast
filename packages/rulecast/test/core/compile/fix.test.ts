@@ -42,7 +42,6 @@ describe("compiling a rule with fix", () => {
 
   test("fix on a detector that cannot apply one is refused, naming the ones that can", async () => {
     for (const detect of [
-      { linter: { tool: "ruff", rules: ["T201"], fix: "x" } },
       { command: { run: ["./check.sh"], fix: "x" } },
       { llm: { model: "haiku", prompt: "p", fix: "x" } },
       { path: { fix: "x" } },

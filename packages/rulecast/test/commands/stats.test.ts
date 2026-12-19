@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
@@ -8,7 +8,15 @@ import { stringify } from "yaml"
 import { STATS_SCHEMA_VERSION } from "../../src/adapters/cli/contract"
 import { parseSince } from "../../src/commands/stats"
 import { CHECKOUT_FILE } from "../../src/core/home"
-import { FINDINGS_LOG, FINDINGS_LOG_ROTATED, FINDINGS_WEEKLY, type FindingsRecord } from "../../src/core/stats/log"
+import { appendReviewEvents, type Correction, type CorrectionOutcome } from "../../src/core/review/log"
+import {
+  FINDINGS_LOG,
+  FINDINGS_LOG_ROTATED,
+  FINDINGS_WEEKLY,
+  type FindingsRecord,
+  RUN_AGENT,
+  writeSegment,
+} from "../../src/core/stats/log"
 import type { WeekRow } from "../../src/core/stats/weekly"
 
 import { runCli } from "../helpers/cli"
@@ -100,6 +108,10 @@ describe("rulecast stats", () => {
         truncated: false,
       },
       sessions: 2,
+      correctionsPerTurn: 0,
+      effectiveFalsePositiveRate: 0.5,
+      overBudget: 0,
+      graduationRate: null,
       rules: [
         {
           rule: RULE,
@@ -117,6 +129,10 @@ describe("rulecast stats", () => {
           repeatRate: 0,
           suppressionRate: 0,
           noisy: [],
+          effectiveFalsePositives: { count: 0, fired: 1 },
+          effectiveFalsePositiveRate: 0,
+          overBudget: false,
+          sessions: 1,
         },
         {
           rule: "old/renamed-rule",
@@ -134,6 +150,10 @@ describe("rulecast stats", () => {
           repeatRate: 0,
           suppressionRate: 0,
           noisy: [],
+          effectiveFalsePositives: { count: 1, fired: 1 },
+          effectiveFalsePositiveRate: 1,
+          overBudget: false,
+          sessions: 1,
         },
       ],
       neverFired: ["frontend/no-generated-edits"],
@@ -191,9 +211,13 @@ describe("rulecast stats", () => {
       [
         "2 sessions since 2026-10-01T10:00:00.000Z",
         "",
-        "rule                      fired  blocked  refused  fixed  ignored  suppressed  prevented  open  repeated  turns to fix",
-        "backend/no-httpexception      1        1        0      1        0           0          0     0         0             1",
-        "old/renamed-rule              1        0        0      0        1           0          0     0         0             -",
+        "corrections per agent turn: 0 (0 in 3 turns)",
+        "effective false positives: 50% (1 of 2 agent findings)",
+        "graduation rate: - (no correction made a rule or was declined)",
+        "",
+        "rule                      fired  blocked  refused  fixed  ignored  suppressed  prevented  open  repeated  turns to fix   efp",
+        "backend/no-httpexception      1        1        0      1        0           0          0     0         0             1    0%",
+        "old/renamed-rule              1        0        0      0        1           0          0     0         0             -  100%",
         "",
         "blocks at stops, by the files a rule checked there:",
         "  backend/no-httpexception  1 file: 1 of 3  ·  2-5 files: -  ·  6+ files: -",
@@ -207,6 +231,19 @@ describe("rulecast stats", () => {
         "",
       ].join("\n"),
     )
+  })
+
+  test("a rule over the noise budget is flagged, with its effective false positives", async () => {
+    // Five sessions each stop with the finding still there: five of five left in place.
+    const left = ["s1", "s2", "s3", "s4", "s5"].map((s, index) =>
+      record(`2026-10-0${index + 1}T10:00:00.000Z`, "stop", [[`a${index}`, RULE, "delivered"]], s),
+    )
+    const root = await projectWithLog(left)
+    const text = (await runCli(root, ["stats"])).stdout
+    expect(text).toContain("over noise budget (effective false positives")
+    expect(text).toContain(`  ${RULE}: efp 100%`)
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document.rules[0]).toMatchObject({ effectiveFalsePositiveRate: 1, overBudget: true, sessions: 5 })
   })
 
   test("a rule that ran and found nothing is told apart from one that never ran", async () => {
@@ -264,6 +301,7 @@ describe("rulecast stats", () => {
     const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
     expect(document.skippedLines).toBe(1)
     expect(document.rules[0]).toMatchObject({ rule: RULE, open: 1 })
+    expect((await runCli(root, ["stats"])).stdout).toContain("1 unreadable line in the log was skipped")
   })
 
   test("with no log yet it says so and exits 0", async () => {
@@ -415,6 +453,24 @@ describe("rulecast stats", () => {
         `  ${RULE}: ${USERS} (3 sessions)`,
       ].join("\n"),
     )
+  })
+})
+
+describe("rulecast stats: runs are no agent sessions (D40)", () => {
+  test("the session count, the weekly sessions and recurring files leave runs out", async () => {
+    // One file fires in two agent sessions and in a CI run's: not yet three sessions.
+    const at = (minute: number) => `2026-10-06T08:${String(minute).padStart(2, "0")}:00.000Z`
+    const records = [
+      record(at(0), "edit", [["a", RULE, "delivered"]], "s1"),
+      record(at(1), "edit", [["b", RULE, "delivered"]], "s2"),
+      { ...record(at(2), "run", [["c", RULE, "delivered"]]), s: "run:feat", a: RUN_AGENT },
+    ]
+    const root = await projectWithLog(records)
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document.sessions).toBe(2)
+    const trend = document.weekly.rules[0]
+    expect(trend.weeks.map((week: { sessions: number }) => week.sessions)).toEqual([2])
+    expect(trend.recurringFileCount).toBe(0)
   })
 })
 
@@ -610,5 +666,177 @@ describe("rulecast stats --worktrees (#71)", () => {
     const result = await runCli(root, ["stats", "--worktrees", "nope-*"])
     expect(result.code).toBe(2)
     expect(result.stderr).toContain("no checkout of this repository matches nope-*")
+  })
+})
+
+describe("rulecast stats --from", () => {
+  const copyOfCache = async (root: string) => {
+    const dir = await mkdtemp(path.join(tmpdir(), "rulecast-from-"))
+    await copyFile(path.join(stateDirFor(root), FINDINGS_LOG), path.join(dir, FINDINGS_LOG))
+    return dir
+  }
+
+  test("a copy of the local cache, named once or twice, adds nothing", async () => {
+    const root = await projectWithLog(RECORDS)
+    const copy = await copyOfCache(root)
+    const plain = await runCli(root, ["stats", "--format", "json"])
+    const from = await runCli(root, ["stats", "--from", copy, "--from", `${copy}/`, "--format", "json"])
+    expect(from).toMatchObject({ code: 0, stderr: "" })
+    expect(from.stdout).toBe(plain.stdout)
+    expect((await runCli(root, ["stats", "--from", copy])).stdout).toBe((await runCli(root, ["stats"])).stdout)
+  })
+
+  test("a CI run's segment is merged in; another project's records in it are dropped", async () => {
+    const root = await projectWithLog(RECORDS.slice(0, 4))
+    const dir = await mkdtemp(path.join(tmpdir(), "rulecast-from-"))
+    const run = (at: string, p: string, found: [string, string][]): FindingsRecord => ({
+      ...record(
+        at,
+        "run",
+        found.map(([id, rule]) => [id, rule, "delivered"]),
+      ),
+      s: "run:feat",
+      a: RUN_AGENT,
+      p,
+    })
+    await writeSegment(dir, [
+      run("2026-10-02T10:00:00.000Z", ".", [["c1", RULE]]),
+      run("2026-10-02T10:00:00.000Z", "packages/api", [["d1", RULE]]),
+    ])
+    await writeSegment(dir, [run("2026-10-02T11:00:00.000Z", ".", [])])
+    const document = JSON.parse((await runCli(root, ["stats", "--from", dir, "--format", "json"])).stdout)
+    // The agent's session; a run is none (D40).
+    expect(document.sessions).toBe(1)
+    const rule = document.rules.find((entry: { rule: string }) => entry.rule === RULE)
+    expect([rule.fired, rule.fixed]).toEqual([2, 2])
+  })
+
+  test("a directory that does not exist is a usage error naming it", async () => {
+    const root = await projectWithLog(RECORDS)
+    const result = await runCli(root, ["stats", "--from", "no-such-dir"])
+    expect(result.code).toBe(2)
+    expect(result.stderr).toContain("--from no-such-dir: no such directory")
+  })
+})
+
+describe("rulecast stats: the three numbers", () => {
+  const correction = (turnAt: string, outcome: CorrectionOutcome, s: string): Correction => ({
+    v: 1,
+    ev: "correction",
+    at: "2026-10-20T10:00:00.000Z",
+    turnAt,
+    p: ".",
+    s,
+    sentence: "x",
+    ...outcome,
+  })
+
+  /** 10 agent turns (each a stop), 3 CI runs, and two corrections: one made a detector rule, one declined. */
+  async function harness(): Promise<string> {
+    const stops = Array.from({ length: 10 }, (_, index) =>
+      record(`2026-10-01T10:${String(index).padStart(2, "0")}:00.000Z`, "stop", [], `s${index}`),
+    )
+    const runs = Array.from({ length: 3 }, (_, index) => ({
+      ...record(`2026-10-02T10:0${index}:00.000Z`, "run", []),
+      s: "run:feat",
+      a: RUN_AGENT,
+    }))
+    const root = await projectWithLog([...stops, ...runs])
+    await appendReviewEvents(root, [
+      correction("2026-10-01T10:05:00.000Z", { outcome: "rule", rule: "r", layer: "detector" }, "s5"),
+      correction("2026-10-01T10:06:00.000Z", { outcome: "declined", rule: null, layer: null }, "s6"),
+    ])
+    return root
+  }
+
+  test("corrections per turn counts only corrections made in the sessions the evidence holds (D36)", async () => {
+    const root = await harness()
+    // A teammate's session this machine has no turns of, and a run's: neither is in the sample.
+    const existing = { outcome: "existing", rule: "r", layer: null } as const
+    await appendReviewEvents(root, [
+      correction("2026-10-01T10:07:00.000Z", existing, "teammate"),
+      correction("2026-10-02T10:00:00.000Z", existing, "run:feat"),
+    ])
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document.correctionsPerTurn).toBe(0.2)
+  })
+
+  test("corrections per agent turn, effective false positives and the graduation rate lead the report", async () => {
+    const root = await harness()
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document).toMatchObject({
+      correctionsPerTurn: 0.2,
+      effectiveFalsePositiveRate: null,
+      overBudget: 0,
+      graduationRate: 0.5,
+    })
+    const text = (await runCli(root, ["stats"])).stdout
+    expect(text.split("\n").slice(2, 5)).toEqual([
+      "corrections per agent turn: 0.2 (2 in 10 turns)",
+      "effective false positives: - (no agent findings)",
+      "graduation rate: 50% (1 of 2 corrections made a structure, external or detector rule)",
+    ])
+  })
+
+  test("corrections are windowed by the turn they corrected", async () => {
+    const root = await harness()
+    const document = JSON.parse(
+      (await runCli(root, ["stats", "--since", "2026-10-01T10:06:00Z", "--format", "json"])).stdout,
+    )
+    // The turns from 10:06 on (four), the declined correction alone.
+    expect(document).toMatchObject({ correctionsPerTurn: 0.25, graduationRate: 0 })
+  })
+
+  test("corrections per turn and the graduation rate are rounded to four decimals (D48)", async () => {
+    const root = await harness()
+    const declined = { outcome: "declined", rule: null, layer: null } as const
+    await appendReviewEvents(root, [
+      correction("2026-10-01T10:07:00.000Z", { outcome: "rule", rule: "r", layer: "detector" }, "s7"),
+      // Decided, but in sessions this machine has no turns of: not per turn.
+      correction("2026-10-01T10:08:00.000Z", declined, "teammate"),
+      correction("2026-10-01T10:09:00.000Z", declined, "teammate"),
+    ])
+    const document = JSON.parse(
+      (await runCli(root, ["stats", "--since", "2026-10-01T10:07:00Z", "--format", "json"])).stdout,
+    )
+    // One correction in three turns; one of three corrections made a detector rule.
+    expect(document).toMatchObject({ correctionsPerTurn: 0.3333, graduationRate: 0.3333 })
+  })
+
+  test("effective false positives over every rule, and how many rules are over the budget", async () => {
+    const left = ["l1", "l2", "l3", "l4", "l5"].map((s, index) =>
+      record(`2026-10-0${index + 1}T10:00:00.000Z`, "stop", [[`a${index}`, RULE, "delivered"]], s),
+    )
+    const root = await projectWithLog([...left, ...RECORDS.slice(0, 4)])
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document).toMatchObject({ effectiveFalsePositiveRate: 0.8333, overBudget: 1, graduationRate: null })
+    expect((await runCli(root, ["stats"])).stdout).toContain(
+      "effective false positives: 83% (5 of 6 agent findings); 1 rule over the noise budget",
+    )
+  })
+
+  test("the over-budget count and list are of rules that still deliver; a removed one is no longer configured", async () => {
+    const left = ["l1", "l2", "l3", "l4", "l5"].map((s, index) =>
+      record(`2026-10-0${index + 1}T10:00:00.000Z`, "stop", [[`a${index}`, "old/renamed-rule", "delivered"]], s),
+    )
+    const root = await projectWithLog(left)
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document.rules[0]).toMatchObject({ rule: "old/renamed-rule", overBudget: true })
+    expect(document.overBudget).toBe(0)
+    const text = (await runCli(root, ["stats"])).stdout
+    expect(text).toContain("effective false positives: 100% (5 of 5 agent findings)\n")
+    expect(text).not.toContain("over noise budget")
+    expect(text).toContain("no longer configured: old/renamed-rule")
+  })
+
+  test("with no evidence, none of them", async () => {
+    const root = await projectWithLog([])
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document).toMatchObject({
+      correctionsPerTurn: null,
+      effectiveFalsePositiveRate: null,
+      overBudget: 0,
+      graduationRate: null,
+    })
   })
 })

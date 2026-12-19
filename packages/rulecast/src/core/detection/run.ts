@@ -31,15 +31,12 @@ export interface DetectionInput {
   fixes?: boolean
   /**
    * Return only once every detector run has ended, those past the deadline too. Off, a run past the
-   * deadline is left to end on its own, except a kind that changes files (a formatter hook), which
-   * is always waited for: outside an agent's hook it puts the files back when it ends. Doctor sets it, so no tool of one rule
-   * is still running while the next is timed.
+   * deadline is left to end on its own. Doctor sets it, so no tool of one rule is still running
+   * while the next is timed.
    */
   settle?: boolean
   /** Ends the run early, as the deadline would: doctor's Ctrl-C. */
   signal?: AbortSignal
-  /** Handed to detectors as `DetectorRun.leaveChanges`: an agent's hook. */
-  leaveChanges?: boolean
 }
 
 export interface DetectionOutput {
@@ -88,7 +85,6 @@ export async function runDetection(input: DetectionInput): Promise<DetectionOutp
 
   // Every detector run, whether or not it beat the deadline: waited for before returning (`settle`).
   const runs: Promise<unknown>[] = []
-  const changesFiles = (kind: string) => input.detection.registry.get(kind)?.changesFiles === true
   const runKind = async ([kind, selections]: [string, Selection[]]): Promise<Outcome> => {
     const detector = input.detection.registry.get(kind)
     if (!detector) return { status: "error", kind, selections, message: `detector "${kind}" is not registered` }
@@ -114,9 +110,8 @@ export async function runDetection(input: DetectionInput): Promise<DetectionOutp
         signal: controller.signal,
         deadlineAt,
         ...(input.fixes === true ? { fixes: true } : {}),
-        ...(input.leaveChanges === true ? { leaveChanges: true } : {}),
       })
-      if (input.settle === true || changesFiles(kind)) runs.push(running.catch(() => {}))
+      if (input.settle === true) runs.push(running.catch(() => {}))
       const result = await Promise.race([running, deadline])
       if (result === TIMED_OUT || late()) return { status: "timedOut", kind, selections }
       return { status: "ok", kind, selections, result }
@@ -127,10 +122,7 @@ export async function runDetection(input: DetectionInput): Promise<DetectionOutp
       return { status: "error", kind, selections, message: errorMessage(error) }
     }
   }
-  // A kind that changes files while it runs (a formatter hook, which puts them back after) goes
-  // after the others, one at a time, so no other detector reads a file while it is changed.
-  const perKind = await Promise.all([...byKind].filter(([kind]) => !changesFiles(kind)).map(runKind))
-  for (const entry of [...byKind].filter(([kind]) => changesFiles(kind))) perKind.push(await runKind(entry))
+  const perKind = await Promise.all([...byKind].map(runKind))
   clearTimeout(timer)
   input.signal?.removeEventListener("abort", cancel)
   // A run past the deadline was aborted: a tool's whole process group is ended (detection/tool.ts),

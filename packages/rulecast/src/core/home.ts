@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import path from "node:path"
 
@@ -49,6 +49,22 @@ export function ensureProjectState(home: string, root: string): string {
     if (found !== null) writeFileSync(checkout, `${found.commonDir}\n${found.top}\n`)
   }
   return dir
+}
+
+/**
+ * The project's root relative to the repository top (FindingsRecord.p), `.` at the top or outside a
+ * repository. From the checkout file `ensureProjectState` wrote, so a hook runs no git for it: the
+ * same path in every checkout, worktree and CI machine of the repository.
+ */
+export function projectPath(stateDir: string, root: string): string {
+  let top: string | undefined
+  try {
+    top = readFileSync(path.join(stateDir, CHECKOUT_FILE), "utf8").split("\n")[1]
+  } catch {
+    top = checkoutOf(root)?.top
+  }
+  if (!top) return "."
+  return path.relative(top, realpathSync(root)).split(path.sep).join("/") || "."
 }
 
 /** Appends timestamped lines to <stateDir>/debug.log. Best effort: never throws. */

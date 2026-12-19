@@ -170,6 +170,13 @@ export const PAGE_TABLE: Page[] = [
     source: { file: "guides/git-hooks-ci.md" },
   },
   {
+    route: "guides/harness-loop",
+    title: "The harness loop",
+    description: "Reviews that turn findings and corrections into rule changes you decide.",
+    group: "Guides",
+    source: { file: "guides/harness-loop.md" },
+  },
+  {
     route: "guides/agents",
     title: "Using it with your agent",
     description: "Native Claude Code, Pi and Codex integrations, setup, and capability differences.",

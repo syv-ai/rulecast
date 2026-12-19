@@ -10,7 +10,7 @@ import { CONFIG_FILE, parseConfig, readConfigData } from "../core/config/load"
 import type { ActiveMode } from "../core/config/mode"
 import { type Config, defaultConfig } from "../core/config/schema"
 import type { DetectorRegistry } from "../core/detection/registry"
-import { errorMessage, isNotFound } from "../core/errors"
+import { errorMessage, isNotFound, UsageError } from "../core/errors"
 import { checkoutOf, git } from "../core/git"
 import { cacheHome, type Env } from "../core/home"
 import {
@@ -31,7 +31,6 @@ import { cachedRepos } from "../core/repos/provider"
 import type { Adapter, InstallScope } from "../core/types"
 import { commandPath } from "../core/which"
 import type { CliIo } from "./main"
-import { UsageError } from "./usage"
 
 /** A file's text, relative to `root`, or null when it does not exist. */
 const reader =

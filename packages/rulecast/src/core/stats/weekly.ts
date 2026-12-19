@@ -1,4 +1,4 @@
-import type { FindingLife } from "./derive"
+import { type FindingLife, isRun } from "./derive"
 import type { FindingsRecord } from "./log"
 import { earliest, latest } from "./order"
 import { rulesRun } from "./runs"
@@ -41,11 +41,11 @@ export interface WeekRow {
   rule: string
   /** Records in the week that ran the rule (rulesRun). */
   runs: number
-  /** Sessions with such a record. */
+  /** Agent sessions with such a record; a run is none. */
   sessions: number
   /** Lives of the rule first reported in the week. */
   fired: number
-  /** File -> sessions in which the rule fired there this week. */
+  /** File -> agent sessions in which the rule fired there this week. */
   files: Record<string, number>
   /** The oldest record or first report counted in this row. */
   first: string
@@ -86,12 +86,13 @@ export function weekRows(records: readonly FindingsRecord[], lives: readonly Fin
     for (const rule of rulesRun(record)) {
       const counted = bucket(record.at, rule)
       counted.runs++
-      counted.sessions.add(record.s)
+      if (!isRun(record)) counted.sessions.add(record.s)
     }
   }
   for (const life of lives) {
     const counted = bucket(life.firstAt, life.rule)
     counted.fired++
+    if (isRun(life)) continue
     const sessions = counted.files.get(life.file) ?? new Set()
     counted.files.set(life.file, sessions)
     sessions.add(life.session)

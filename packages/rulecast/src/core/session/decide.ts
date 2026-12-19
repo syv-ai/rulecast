@@ -833,7 +833,7 @@ export function trim(
  */
 export const REPEAT_LIMIT = 2
 
-/** Match texts that say nothing about the finding: gitleaks' redaction, a hook's whole-file finding. */
+/** Match texts that say nothing about the finding: a redacted secret, a whole-file finding's empty text. */
 const OPAQUE_TEXTS = new Set(["", "[redacted]"])
 
 /**

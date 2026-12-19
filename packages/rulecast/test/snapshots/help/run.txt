@@ -1,19 +1,21 @@
-rulecast run [RULE_ID] [--all-files | --files F...] [--from-ref A [--to-ref B]] [--summary] [--format terminal|agent|json|sarif] [--session <id>] [--llm | --no-llm]
+rulecast run [RULE_ID] [--all-files | --files F...] [--from-ref A [--to-ref B]] [--summary] [--format terminal|agent|json|sarif] [--session <id>] [--llm | --no-llm] [--records <dir> [--records-session <id>]]
 
 Check staged files (the default), changed files, or everything
 
-  RULE_ID            Run only this rule
-  --all-files        Every file git knows about, with the adoption backlog
-  --files F...       These files
-  --from-ref A       Files changed since the merge base with A, judged against it
-  --to-ref B         With --from-ref: up to B, read at B (pre-push, CI)
-  --summary          Print the backlog instead of every finding
-  --format           terminal, agent, json or sarif
-  --session <id>     The files an agent session edited, as at its Stop
-  --llm              Include metered (llm) rules in a staged run, which skips them by default
-  --no-llm           Skip metered (llm) rules in any run
-  --commit-msg FILE  Judge the commit message in FILE with the stages: [commit-msg] rules, and nothing else
-  --quiet            Print nothing when the run is clean (the git hooks pass it); findings print as usual
+  RULE_ID                 Run only this rule
+  --all-files             Every file git knows about, with the adoption backlog
+  --files F...            These files
+  --from-ref A            Files changed since the merge base with A, judged against it
+  --to-ref B              With --from-ref: up to B, read at B (pre-push, CI)
+  --summary               Print the backlog instead of every finding
+  --format                terminal, agent, json or sarif
+  --session <id>          The files an agent session edited, as at its Stop
+  --llm                   Include metered (llm) rules in a staged run, which skips them by default
+  --no-llm                Skip metered (llm) rules in any run
+  --commit-msg FILE       Judge the commit message in FILE with the stages: [commit-msg] rules, and nothing else
+  --quiet                 Print nothing when the run is clean (the git hooks pass it); findings print as usual
+  --records <dir>         Also write this run's findings records to <dir>, one new file per run (CI, cloud)
+  --records-session <id>  The session the records belong to, stored as run:<id> (a CI job: its PR branch). Default: the branch, else the commit
 
 With --all-files or --files, findings listed in a committed .rulecast/baseline.json are
 pre-existing (see rulecast baseline).

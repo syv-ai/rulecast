@@ -59,7 +59,7 @@ One question at a time works for a couple of dozen candidates. When the develope
    - `text`: the convention as it would be written down;
    - `sources`: where it was said, each with the exact words (`where`: a file and line, a session and time, a review comment; `quote`);
    - `followed`: what the code does today, with counts (`7 relative imports in 412 files`);
-   - `checkable`: what could check it, `regex`, `ast-grep`, `linter`, `command`, `llm`, or `no`;
+   - `checkable`: the highest layer that could hold it: `structure` (an API or type change), `external` (a check the project already runs), `detector` (`regex`, `ast-grep`, `command`), `judgment` (`llm`), or `no`;
    - `enforce`: what should, `git hook` (every committer), `rulecast` (the agent while it works), `both`, or `practice` (no tool);
    - `lands`: where it would be written.
 

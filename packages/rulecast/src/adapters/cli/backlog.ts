@@ -1,3 +1,4 @@
+import { plural } from "../../core/text"
 import type { Delivery } from "../../core/types"
 
 /**
@@ -53,8 +54,6 @@ export function summarise(delivery: Delivery): BacklogSummary {
     totalFiles: files.length,
   }
 }
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 /** First column left, the rest right: the numbers are meant to be compared down the column. */
 function table(header: string[], rows: string[][]): string[] {

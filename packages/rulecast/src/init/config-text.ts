@@ -1,7 +1,5 @@
 import { isMap, isScalar, isSeq, type Node, parseDocument, type YAMLMap, type YAMLSeq } from "yaml"
 
-import type { LocalRule } from "./hooks"
-
 export interface CatalogRef {
   url: string
   rev: string
@@ -41,40 +39,6 @@ function repoLines(catalog: CatalogRef, rules: RuleSelection[]): string[] {
   ]
 }
 
-function mappingLines(value: Record<string, unknown>): string[] {
-  return Object.entries(value).flatMap(([key, item]) =>
-    typeof item === "object" && item !== null
-      ? [`${key}:`, ...mappingLines(item as Record<string, unknown>).map((line) => `  ${line}`)]
-      : [`${key}: ${scalar(String(item))}`],
-  )
-}
-
-/** A whole rule under `repo: local`, written out in block style. */
-function localRuleLines(rule: LocalRule): string[] {
-  return [
-    `- id: ${rule.id}`,
-    `  name: ${scalar(rule.name)}`,
-    ...(rule.description === undefined ? [] : [`  description: ${JSON.stringify(rule.description)}`]),
-    ...(rule.files === undefined ? [] : [`  files: ${JSON.stringify(rule.files)}`]),
-    ...(rule.types === undefined ? [] : [`  types: [${rule.types.map(scalar).join(", ")}]`]),
-    ...(rule.types_or === undefined ? [] : [`  types_or: [${rule.types_or.map(scalar).join(", ")}]`]),
-    ...(rule.exclude_types === undefined ? [] : [`  exclude_types: [${rule.exclude_types.map(scalar).join(", ")}]`]),
-    "  detect:",
-    ...mappingLines(rule.detect).map((line) => `    ${line}`),
-    `  message: ${JSON.stringify(rule.message)}`,
-    ...(rule.context.length === 0 ? [] : ["  context:", ...rule.context.map((ref) => `    - ${JSON.stringify(ref)}`)]),
-    ...(rule.context_by_rule === undefined || Object.keys(rule.context_by_rule).length === 0
-      ? []
-      : [
-          "  context_by_rule:",
-          ...Object.entries(rule.context_by_rule).flatMap(([ruleId, refs]) => [
-            `    ${JSON.stringify(ruleId)}:`,
-            ...refs.map((ref) => `      - ${JSON.stringify(ref)}`),
-          ]),
-        ]),
-  ]
-}
-
 const indent = (lines: string[], column: number) => lines.map((line) => `${" ".repeat(column)}${line}\n`).join("")
 
 /** The top-level settings init writes from the interview's answers (plan 20). */
@@ -100,11 +64,9 @@ function settingLines(settings: ConfigSettings): string[] {
   return lines
 }
 
-/** The text of a new config: its settings, then the local repo with any `local` rules. */
-export function newConfigText(local: LocalRule[] = [], settings: ConfigSettings = {}): string {
-  const lines = [...HEADER, ...settingLines(settings), "repos:"]
-  if (local.length === 0) lines.push("  - repo: local", "    rules: []")
-  else lines.push("  - repo: local", "    rules:", ...local.flatMap(localRuleLines).map((line) => `      ${line}`))
+/** The text of a new config: its settings, then an empty local repo for the project's own rules. */
+export function newConfigText(settings: ConfigSettings = {}): string {
+  const lines = [...HEADER, ...settingLines(settings), "repos:", "  - repo: local", "    rules: []"]
   return `${lines.join("\n")}\n`
 }
 
@@ -316,38 +278,4 @@ function setFiles(text: string, item: YAMLMap, files: string): Edit[] {
   const prefix = at === text.length && !text.endsWith("\n") ? eol : ""
   const line = `${" ".repeat(columnOf(text, key.range![0]))}files: ${JSON.stringify(files)}`
   return [{ start: at, end: at, insert: `${prefix}${line}${eol}` }]
-}
-
-/**
- * Adds whole rules to the config's `repo: local` entry, changing nothing else; a local entry is
- * appended to `repos` when there is none. Rules whose id the entry already lists are skipped.
- */
-export function addLocalRules(text: string, rules: LocalRule[]): string {
-  const doc = parseDocument(text, { keepSourceTokens: true })
-  if (doc.errors.length > 0) throw new ConfigTextError(doc.errors[0]!.message)
-  const root = doc.contents
-  if (!isMap(root)) throw new ConfigTextError("the config must be a mapping")
-  const reposKey = pairKey(root, "repos")
-  const repos = root.get("repos", true)
-  if (reposKey === null || !isSeq(repos)) throw new ConfigTextError("the config has no repos list")
-
-  const entry = repos.items.find((item): item is YAMLMap => isMap(item) && item.get("repo") === "local")
-  let edit: Edit
-  if (entry) {
-    const listed = entry.get("rules", true)
-    const rulesKey = pairKey(entry, "rules")
-    if (!isSeq(listed) || rulesKey === null) throw new ConfigTextError("repo: local has no rules list")
-    const present = new Set(listed.items.map((item) => (isMap(item) ? item.get("id") : undefined)))
-    const added = rules.filter((rule) => !present.has(rule.id))
-    if (added.length === 0) return text
-    edit = appendToSeq(text, listed, rulesKey, added.flatMap(localRuleLines))
-  } else {
-    if (rules.length === 0) return text
-    const lines = ["- repo: local", "  rules:", ...rules.flatMap(localRuleLines).map((line) => `    ${line}`)]
-    edit = appendToSeq(text, repos, reposKey, lines)
-  }
-  const updated = text.slice(0, edit.start) + edit.insert + text.slice(edit.end)
-  const check = parseDocument(updated)
-  if (check.errors.length > 0) throw new ConfigTextError(`could not update the config: ${check.errors[0]!.message}`)
-  return updated
 }

@@ -11,7 +11,13 @@ import type { DisabledGroup } from "./disabled"
 export type EventKind =
   "touch" | "edit" | "verify" | "prompt" | "reset" | "guard" | "start" | "shell-before" | "shell-after" | "agent-start"
 export type DetectorEvent = "edit" | "verify"
-export type Severity = "error" | "warning"
+/**
+ * A rule's status ladder (progressive delivery: dark launch, canary, GA). `candidate` delivers
+ * nothing and is only backtested (`rulecast test --history`); `warning` delivers; `error` blocks.
+ * Whether a rule delivers is asked of `delivers` (detection/select.ts), never of this value.
+ */
+export const SEVERITIES = ["candidate", "warning", "error"] as const
+export type Severity = (typeof SEVERITIES)[number]
 export type ReferenceMode = "inject" | "read"
 
 /**
@@ -225,15 +231,9 @@ export interface DetectorRun<Config> {
   /**
    * Attach each finding's `fix`, for a rule whose config carries one. Set only by `rulecast fix`
    * and `rulecast test`, never on a hook's path: rulecast never rewrites an agent's file behind its
-   * back (detectors/hook/modified.ts). Absent: false, and a detector computes no edit.
+   * back. Absent: false, and a detector computes no edit.
    */
   fixes?: boolean
-  /**
-   * Run by an agent's hook, where another agent may be editing the same files: a detector that
-   * changes files (a formatter hook) leaves its change in place, and only reports it. Absent: it
-   * puts the files back (detectors/hook/modified.ts).
-   */
-  leaveChanges?: boolean
 }
 
 /**
@@ -294,11 +294,6 @@ export interface Detector<Config> {
   /** Input is unknown: schemas may apply defaults and refinements. */
   schema: ZodType<Config, unknown>
   captures(config: Config): string[]
-  /**
-   * Whether `id` can ever be one of this rule's `{{ruleId}}` values: null when it can, else why
-   * not. Asked of each `context_by_rule` key at compile, so the core knows no tool's id form.
-   */
-  checkRuleId?(config: Config, id: string): string | null
   events(config: Config): DetectorEvent[]
   /**
    * Whether this detector reads only through `read`, and so can judge a write before it happens
@@ -356,11 +351,6 @@ export interface Detector<Config> {
    */
   wholeProject?(config: Config): boolean
   /**
-   * Its tool may change files while it runs and puts them back after (a formatter run as a hook).
-   * The core runs such a kind after every other kind, alone, so nothing reads a file mid-change.
-   */
-  changesFiles?: boolean
-  /**
    * Captures whose value differs between two runs over the same content (a model's `reason`). A
    * finding's id (core/finding-id.ts) leaves them out, so it stays the same from run to run.
    */
@@ -375,15 +365,6 @@ export interface Detector<Config> {
   run(input: DetectorRun<Config>): Promise<DetectorResult>
   /** Optional: build expensive caches ahead of events (rulecast warm, §13). */
   warm?(input: DetectorWarm<Config>): Promise<void>
-  /**
-   * Optional: static checks of rules against the project's own files, for `rulecast validate` —
-   * a hook id its .pre-commit-config.yaml does not declare. Nothing is run and the environment is
-   * not asked; that is `check`'s job.
-   */
-  validate?(input: {
-    rules: { id: string; config: Config }[]
-    cwd: string
-  }): Promise<{ rule: string; message: string }[]>
   /** Optional: report what this detector's rules need from the environment (rulecast doctor, §5). */
   check?(input: DetectorCheck<Config>): Promise<CheckResult[]>
 }
@@ -615,6 +596,20 @@ export interface Adapter {
   ): { stdout: string; exitCode: number; modelText?: string }
   /** null: the agent has no hooks to install. */
   install: AdapterInstall | null
+  /**
+   * The workspace's session transcripts, one per session, as the agent writes them: discovery
+   * only, no session is parsed. A session launched outside the workspace is not one of them.
+   * null: the agent keeps no transcript rulecast can read.
+   */
+  listSessions: ((root: string, env: Readonly<Record<string, string | undefined>>) => Promise<SessionFile[]>) | null
+}
+
+/** One session's transcript: an append-only JSONL file. */
+export interface SessionFile {
+  session: string
+  path: string
+  /** The session this process runs in, as the agent's environment names it. */
+  running?: true
 }
 
 export function emptyDelivery(): Delivery {

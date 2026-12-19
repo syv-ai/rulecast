@@ -38,11 +38,11 @@ Touch rules go one per area, not one per section: a single rule whose `files` is
 
    ```yaml
    - repo: https://github.com/syv-ai/rulecast
-     rev: v0.21.0   # unchanged: keep the entry as init wrote it
+     rev: v0.22.0   # unchanged: keep the entry as init wrote it
      rules:
-       - id: python/no-silent-except
+       - id: loop-safety/no-skipped-tests-python
          context:
-           - "@AGENTS.md#errors"
+           - "@AGENTS.md#tests"
    ```
 
 2. **Does the project want this check?** The catalog holds only language- and tool-level checks. Read the section the rule cites with `rulecast list <rule-id>`, and compare what it checks (its `detects` line) with the doc and with the files it matches:
@@ -53,12 +53,16 @@ Touch rules go one per area, not one per section: a single rule whose `files` is
 
 **Before drafting a checkable convention, look in the catalog.** `rulecast list --catalog` lists its rules, with what each detects and how many of the project's files it matches; `rulecast list --catalog <id>` shows one in full. If one enforces the convention, offer it to the developer instead of a new rule, and with their agreement run `rulecast add <id>` in the config's directory, then point its `context` at the project's section (question 1 above).
 
-For checkable conventions, use `path` when the file itself is the break. Otherwise use the first of these that can see the break:
+For checkable conventions, enforce each at the highest layer of the ladder that holds it, and say why each higher layer does not. The reason goes in the rule's `provenance.not_higher` ([reference/rule-format.md](reference/rule-format.md#provenance)):
 
-1. **`linter`**: a rule of a linter the project runs, or could run (ruff, oxlint, eslint). The linter already knows the language. A linter the project does not run yet has to be installed first: propose that to the developer as a change of its own, and install it only with their approval. When a lint rule the project's config already makes an error enforces the convention, and the config has a `linter` rule for that tool with no `rules` list, the convention is one `context_by_rule` entry on that rule (`eqeqeq: "@docs/conventions.md#comparisons"`), not a new rule.
-2. **`command`** or **`hook`**: a tool the project already runs that checks the convention — a type checker, a dead-code finder, a hook in `.pre-commit-config.yaml`, `lefthook.yml` or `hk.pkl`. The tool already knows the code. [reference/tool-recipes.md](reference/tool-recipes.md) has a tested block for each common one.
-3. **`ast-grep`**: a pattern over the code's syntax, which never matches inside a comment or a string.
-4. **`regex`**: only for a pattern that is text rather than code, such as a comment marker, the content of a string or a file header.
+1. **Structure**: an API or type change makes the mistake impossible, such as a module that is no longer importable from where it must not be used, or a type the wrong value does not fit. Propose the change; the developer decides. With a yes, record it as an `enforced_by: structure` rule, and lock out the old form with a pattern rule until it is gone (the "something is being replaced" case above).
+2. **External**: a check the project already runs catches it: a linter rule, a type checker, a hook in `.pre-commit-config.yaml`, `lefthook.yml` or `hk.pkl`. Record it as an `enforced_by: external` rule whose `run` is the command exactly as the project runs it, so its examples prove the real check catches the break ([reference/rule-format.md](reference/rule-format.md#enforced_by)). rulecast never runs it in the agent's turn: the tool's own output explains itself. A check the project does not run yet has to be installed first: propose that to the developer as a change of its own, and install it only with their approval.
+3. **Detector**: a rulecast detector catches it in the agent's turn. Use `path` when the file itself is the break. Otherwise use the first of these that can see the break:
+   - **`command`**: a tool the project has that checks the convention and that the agent should hear from in its turn, such as a dead-code finder. [reference/tool-recipes.md](reference/tool-recipes.md) has a tested block for common ones.
+   - **`ast-grep`**: a pattern over the code's syntax, which never matches inside a comment or a string.
+   - **`regex`**: only for a pattern that is text rather than code, such as a comment marker, the content of a string or a file header.
+4. **Judgment**: an `llm` rule, under the conditions below.
+5. **Guidance**: a touch rule that delivers the section.
 
 Write the narrowest pattern that catches the break: a noisy rule gets ignored.
 
@@ -101,7 +105,8 @@ When the doc can be read two ways, flag only what both readings call wrong, and 
    - A `path` rule judges the file name, not its code: give it `bad` examples only, at paths the rule must refuse.
    - Every `bad` example gets `expect: { lines: [...] }`: the line each match starts on, counted from 1 (line 1 for a finding about the whole file). Without it, a pattern that fires on the wrong line still passes.
    - The `baseline` example is an edit: `before` has one violation inside a function or other block, and `after` adds an unrelated line in that same block, next to the violation but not on it, and a second violation. It expects the old violation, on the line it moved to, as `preexisting`, and the added one as `new`. It catches a rule that reports code the edit did not touch as the edit's: a pattern that spans lines, an `ast-grep` match on a whole function, a `scope: container` rule.
-   - Three kinds of rule have no baseline example to give, so skip it for them. A `path` rule: the file is either the break or it is not. An `llm` rule: it only reports lines the edit changed, so the old violation is never reported at all. A `hook` rule whose findings are about the whole file (line 1, as a formatter's are): any edit to the file makes it new.
+   - Three kinds of rule have no baseline example to give, so skip it for them. A `path` rule: the file is either the break or it is not. An `llm` rule: it only reports lines the edit changed, so the old violation is never reported at all. An `enforced_by: external` rule: its check judges a file, not an edit.
+   - An `enforced_by: structure` rule has nothing to run, so it takes no examples.
 
    ```yaml
    examples:
@@ -165,6 +170,8 @@ Validate it the same way. A touch rule has no detector, so it takes no `examples
 
 Run `rulecast validate` and `rulecast test --format json` a last time; `validate` must be clean and the document must say `passed: true`. Bare `rulecast test` does not run `llm` rules, because each example costs money, and gives them `status: not-run`: run `rulecast test <id> --format json` for each of those.
 
+Then run `rulecast audit`. It lists every rule by its layer of the ladder and whether its examples prove its enforcer: `proven` needs at least one `bad` and one `good` example, both passing through the enforcer, an external rule's tool included. It also lists each section of the `conventions` doc that no rule and no `not_checked` entry covers. Report both to the developer.
+
 Every convention you read ends in one of four places: a rule that checks it, a touch rule that delivers it, not about code, or skipped. For each one that no rule checks or delivers, propose a `not_checked` entry in the config you would have drafted its rule in: the section that states it, and the reason in a few words.
 
 ```yaml
@@ -173,14 +180,14 @@ not_checked:
     reason: about how to work, not about the code
 ```
 
-Other reasons: `needs the whole repository, not one file`, `the type checker already rejects it`. `rulecast list` prints these entries, so a later session sees the convention was considered and why it has no rule, and does not ask again. Write nothing about it in the project's docs. Show the entries with the rest of the diff, and run `rulecast validate`, which reports an entry whose section is missing; the developer keeps or removes them. A convention the developer turned down belongs in the `declined.md` next to the conventions instead ([CONVENTIONS.md](CONVENTIONS.md)), not here.
+Other reasons: `needs the whole repository, not one file`. A check the project already runs (`the type checker already rejects it`) is better recorded as an `enforced_by: external` rule, which proves the check catches it. `rulecast list` prints these entries, so a later session sees the convention was considered and why it has no rule, and does not ask again. Write nothing about it in the project's docs. Show the entries with the rest of the diff, and run `rulecast validate`, which reports an entry whose section is missing; the developer keeps or removes them. A convention the developer turned down belongs in the `declined.md` next to the conventions instead ([CONVENTIONS.md](CONVENTIONS.md)), not here.
 
 The agent doc (`AGENTS.md` or `CLAUDE.md`) is read at the start of every session, and every line in it competes for the agent's attention. A rule's `context` reaches the agent only when the rule fires, or, for a touch rule, when a matching file is first touched. So when a rule now checks or delivers a section that sits in the agent doc, propose moving that section to where the config's `conventions` points, and repointing the rule's `context` there. If `conventions` is not set, or is the agent doc itself, ask the developer where the section should go; with no other doc, leave it where it is. Leave at most one line in the agent doc if the developer wants one. Move the section; never copy it, because two copies drift apart. Show the move with the rest of the diff, and say what it costs: a section a rule only checks reaches the agent after the convention has been broken, and an agent without rulecast's hooks never sees it. The developer decides.
 
 Then summarise:
 
 - how many conventions ended up in each of the four places, so a session with few rules is not read as one where every convention is checked;
-- the rules kept: id, one line each, and the `--against` or `--history` counts, with the precision where findings were marked (touch rules have no count);
+- the rules kept: id, its layer, one line each, and the `--against` or `--history` counts, with the precision where findings were marked (touch, external and structure rules have no count);
 - where the doc could be read two ways, and the reading you chose;
 - the rules dropped;
 - the catalog rules you pointed at the project's doc, propose to cover differently, or propose to switch off, and why;

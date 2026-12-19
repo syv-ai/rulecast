@@ -520,7 +520,15 @@ describe("rulecast test --format json", () => {
     ])
     const touch = await runTest(root, "ctx", "--format", "json")
     expect(json(touch.stdout).rules).toEqual([
-      { rule: "ctx", detector: null, scope: "instance", status: "touch", examples: null, against: null },
+      {
+        rule: "ctx",
+        detector: null,
+        layer: "guidance",
+        scope: "instance",
+        status: "touch",
+        examples: null,
+        against: null,
+      },
     ])
   })
 
@@ -601,7 +609,8 @@ describe("rulecast test --against --max-rate", () => {
       exceeded: true,
       smallSample: false,
     })
-    expect(document.rules[0].against.rate).toBeCloseTo(20 / 30)
+    // To four decimals, as every rate in JSON (D52).
+    expect(document.rules[0].against.rate).toBe(0.6667)
     // Every violating file, not the terminal's ten.
     expect(document.rules[0].against.files).toHaveLength(20)
   })

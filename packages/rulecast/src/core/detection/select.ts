@@ -6,17 +6,45 @@ export interface Selection {
   files: string[]
 }
 
+/**
+ * Whether a rule delivers what it finds: the one owner of that question, and the only place a
+ * compiled rule's severity is compared with `candidate` (compile only checks what a candidate may
+ * declare). A candidate is a dark launch: it keeps its stages and
+ * detector so promoting it is one word, but no hook, `run`, `fix`, commit-msg or baseline path
+ * selects it; only a backtest (`rulecast test --history`, `rulecast replay`) runs it.
+ */
+export function delivers(rule: Pick<CompiledRule, "severity">): boolean {
+  return rule.severity !== "candidate"
+}
+
+/**
+ * Whether a configured rule delivers now: switched on and not a candidate. The one owner of that
+ * pair; `delivers` asks it of the severity alone.
+ */
+export function isDelivering(rule: Pick<CompiledRule, "enabled" | "severity">): boolean {
+  return rule.enabled && delivers(rule)
+}
+
+/** `backtest`: a candidate is selected too, as the rule it would be once promoted. */
+export interface SelectOptions {
+  backtest?: boolean
+}
+
+const selectable = (rule: CompiledRule, options: SelectOptions) =>
+  options.backtest === true ? rule.enabled : isDelivering(rule)
+
 /** Rules whose detector runs on this event (their stages include it), with the files each applies to. */
 export function selectDetectorRules(
   rules: readonly CompiledRule[],
   event: DetectorEvent,
   files: readonly string[],
   disabled: ReadonlySet<string>,
+  options: SelectOptions = {},
 ): Selection[] {
   return rules
     .filter(
       (rule): rule is DetectorRule =>
-        isDetectorRule(rule) && rule.enabled && rule.stages.includes(event) && !disabled.has(rule.id),
+        isDetectorRule(rule) && selectable(rule, options) && rule.stages.includes(event) && !disabled.has(rule.id),
     )
     .map((rule) => ({ rule, files: files.filter((file) => rule.matches(file)) }))
     .filter((selection) => selection.files.length > 0)
@@ -36,10 +64,11 @@ export function selectTouchRules(
   files: readonly string[],
   touched: ReadonlySet<string>,
   disabled: ReadonlySet<string>,
+  options: SelectOptions = {},
 ): CompiledRule[] {
   return rules.filter(
     (rule) =>
-      rule.enabled &&
+      selectable(rule, options) &&
       rule.stages.includes("touch") &&
       !touched.has(rule.id) &&
       !disabled.has(rule.id) &&

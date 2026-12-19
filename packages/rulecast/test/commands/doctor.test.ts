@@ -12,7 +12,6 @@ import { runCli } from "../helpers/cli"
 import { localConfig } from "../helpers/config"
 import { createRepo, git } from "../helpers/git"
 import { stateDirFor, TEST_HOME, testEnv } from "../helpers/home"
-import { linkTool } from "../helpers/linters"
 import { stubAgentCli } from "../helpers/llm"
 import {
   breakPathRulecast,
@@ -147,11 +146,11 @@ describe("rulecast doctor", () => {
     const root = await createRepo({
       ".rulecast-config.yaml": localConfig([
         {
-          id: "lint",
-          name: "Lint",
+          id: "structure",
+          name: "Structure",
           files: "\\.ts$",
-          detect: { linter: { tool: "oxlint" } },
-          message: "{{file}}:{{line}} {{ruleId}}: {{message}}",
+          detect: { "ast-grep": { language: "typescript", rule: { pattern: "debugger" } } },
+          message: "{{file}}:{{line}} debugger.",
         },
         {
           id: "shell",
@@ -164,53 +163,11 @@ describe("rulecast doctor", () => {
       "src/x.ts": "const x = 1\n",
       "check.sh": "#!/bin/sh\necho '[]'\n",
     })
-    await linkTool(root, "oxlint")
     await chmod(path.join(root, "check.sh"), 0o755)
     const result = await doctor(root)
     expect(result.stdout).toContain("environment\n")
-    expect(result.stdout).toContain("ok       oxlint — node_modules/.bin/oxlint")
+    expect(result.stdout).toContain("ok       ast-grep — typescript")
     expect(result.stdout).toContain(`ok       ./check.sh — ${path.join(root, "check.sh")}`)
-  })
-
-  describe("a linter installed only in a package", () => {
-    const RUFF = {
-      id: "lint",
-      name: "Lint",
-      files: "\\.py$",
-      detect: { linter: { tool: "ruff" } },
-      message: "{{file}}:{{line}} {{ruleId}}: {{message}}",
-    }
-    async function stubRuff(dir: string) {
-      const bin = path.join(dir, "node_modules", ".bin")
-      await mkdir(bin, { recursive: true })
-      await writeFile(path.join(bin, "ruff"), "#!/bin/sh\necho '[]'\n")
-      await chmod(path.join(bin, "ruff"), 0o755)
-    }
-
-    test("is found from the package its files are linted from", async () => {
-      const root = await createRepo({
-        ".rulecast-config.yaml": localConfig([RUFF]),
-        "backend/pyproject.toml": "[project]\nname = 'x'\n",
-        "backend/app.py": "x = 1\n",
-      })
-      await stubRuff(path.join(root, "backend"))
-      const result = await doctor(root)
-      expect(result.stdout).toContain("ok       ruff — backend/node_modules/.bin/ruff")
-    })
-
-    test("missing where some of its files are linted from is an error naming those directories", async () => {
-      const root = await createRepo({
-        ".rulecast-config.yaml": localConfig([RUFF]),
-        "backend/pyproject.toml": "[project]\nname = 'x'\n",
-        "backend/app.py": "x = 1\n",
-        "frontend/ruff.toml": "",
-        "frontend/tool.py": "x = 1\n",
-      })
-      await stubRuff(path.join(root, "backend"))
-      const result = await doctor(root)
-      expect(result.stdout).toContain("error    ruff — not installed for frontend")
-      expect(result.stdout).toContain("(lint)")
-    })
   })
 
   test("a command that is not executable is an error naming its rule, and exits 2", async () => {
@@ -696,178 +653,6 @@ describe("rulecast doctor", () => {
     )
   })
 
-  /** AIP: an always_run hook wrapped by a rule with no filter runs its whole-project tool on every change. */
-  describe("a hook rule whose hook does not get its files", () => {
-    const preCommit = (keys: string) =>
-      `repos:\n  - repo: local\n    hooks:\n      - id: mypy-check\n        name: mypy\n        entry: uv run mypy app/\n        language: system\n${keys}`
-    const ALWAYS = "        always_run: true\n        pass_filenames: false\n"
-    const rule = (extra: Record<string, unknown> = {}) => ({
-      id: "mypy",
-      name: "mypy",
-      detect: { hook: { "pre-commit": "mypy-check" } },
-      message: "{{message}}",
-      ...extra,
-    })
-    /** A prek in node_modules/.bin that passes, so the environment and the dry run are clean. */
-    async function repo(keys: string, extra: Record<string, unknown> = {}): Promise<string> {
-      const root = await createRepo({
-        ".rulecast-config.yaml": localConfig([rule(extra)]),
-        ".pre-commit-config.yaml": preCommit(keys),
-        "node_modules/.bin/prek": "#!/bin/sh\necho 'mypy....Passed'\n",
-        "app/main.py": "x = 1\n",
-      })
-      await chmod(path.join(root, "node_modules/.bin/prek"), 0o755)
-      return root
-    }
-
-    test("warns, naming the types the hook cares about, and exits 0; quiet once the rule has them", async () => {
-      const result = await doctor(await repo(`${ALWAYS}        types_or: [ts, tsx]\n`))
-      expect(result.stdout).toContain(
-        "  warning  mypy — runs mypy-check on every change, docs included; its hook only cares about TypeScript or TSX files; " +
-          "add `types_or: [ts, tsx]` to the rule to run it only then\n",
-      )
-      expect(result.code).toBe(0)
-      const filtered = await doctor(await repo(`${ALWAYS}        types_or: [ts, tsx]\n`, { types_or: ["ts", "tsx"] }))
-      expect(filtered.stdout).not.toContain("on every change")
-    })
-
-    // AKA lead, 0.16.0: the rule selected every file, so `rulecast list` and the stop took Markdown
-    // to a Python hook. The detector now narrows; doctor tells the rule to say so itself.
-    test("a hook that gets its files: the rule is told to take its filter, as information", async () => {
-      const { stdout, code } = await doctor(await repo("        types: [python]\n"))
-      expect(stdout).toContain(
-        "  info     mypy — selects every file, but its hook mypy-check is only given Python files; " +
-          "add `types: [python]` to the rule so it selects the same\n",
-      )
-      expect(code).toBe(0)
-      const filtered = await doctor(await repo("        types: [python]\n", { types: ["python"] }))
-      expect(filtered.stdout).not.toContain("selects every file")
-    })
-
-    test("a pass_filenames: false hook: the rule is told the hook runs when those files change", async () => {
-      const { stdout } = await doctor(await repo("        pass_filenames: false\n        types: [python]\n"))
-      expect(stdout).toContain(
-        "  info     mypy — selects every file, but its hook mypy-check only runs when a Python file changed; " +
-          "add `types: [python]` to the rule so it selects the same\n",
-      )
-    })
-
-    test("types: [python] (AIP): the rule is told to take the hook's types", async () => {
-      const { stdout } = await doctor(await repo(`${ALWAYS}        types: [python]\n`))
-      expect(stdout).toContain(
-        "  warning  mypy — runs mypy-check on every change, docs included; its hook only cares about Python files; " +
-          "add `types: [python]` to the rule to run it only then\n",
-      )
-      const filtered = await doctor(await repo(`${ALWAYS}        types: [python]\n`, { types: ["python"] }))
-      expect(filtered.stdout).not.toContain("on every change")
-    })
-
-    test("a filter a rule can't match is said tag by tag, and a partly matched one says what is left out", async () => {
-      const text = await doctor(await repo(`${ALWAYS}        types: [text]\n`))
-      expect(text.stdout).toContain(
-        "  warning  mypy — runs mypy-check on every change, docs included; its hook's filter, types [text], can't be matched " +
-          "by a rule (text: pre-commit decides text from a file's content); add `files` or `types_or` to the rule naming the files it checks\n",
-      )
-      const partly = await doctor(await repo(`${ALWAYS}        types_or: [ts, dockerfile]\n        files: ^app/\n`))
-      expect(partly.stdout).toContain(
-        "  warning  mypy — runs mypy-check on every change, docs included; its hook only cares about files matching ^app/, " +
-          "narrowed further by types_or [ts, dockerfile], which a rule can't match (dockerfile: rulecast has no such file type); " +
-          'add `files: "^app/"` to the rule to run it only then\n',
-      )
-    })
-
-    test("a remote always_run hook whose manifest isn't on disk: its filter is unknown", async () => {
-      vi.stubEnv("XDG_CACHE_HOME", "/nonexistent-cache")
-      vi.stubEnv("PRE_COMMIT_HOME", "")
-      vi.stubEnv("PREK_HOME", "")
-      const root = await createRepo({
-        ".rulecast-config.yaml": localConfig([rule()]),
-        ".pre-commit-config.yaml":
-          "repos:\n  - repo: https://github.com/example/none\n    rev: v1\n    hooks:\n      - id: mypy-check\n        always_run: true\n",
-        "node_modules/.bin/prek": "#!/bin/sh\necho 'mypy....Passed'\n",
-      })
-      await chmod(path.join(root, "node_modules/.bin/prek"), 0o755)
-      expect((await doctor(root)).stdout).toContain(
-        "  warning  mypy — runs mypy-check on every change, docs included, and the hook's manifest isn't on disk, so its " +
-          "filter is unknown; add `files` or `types_or` to the rule naming the files it checks\n",
-      )
-    })
-
-    test("a hook whose filter takes in the whole project runs on every change there", async () => {
-      const root = await createRepo({
-        "backend/.rulecast-config.yaml": localConfig([rule()]),
-        ".pre-commit-config.yaml": preCommit(`${ALWAYS}        files: ^backend/\n`),
-        "node_modules/.bin/prek": "#!/bin/sh\necho 'mypy....Passed'\n",
-        "backend/main.py": "x = 1\n",
-      })
-      await chmod(path.join(root, "node_modules/.bin/prek"), 0o755)
-      const { stdout } = await doctor(path.join(root, "backend"))
-      expect(stdout).toContain(
-        "  warning  mypy — runs mypy-check on every change, docs included, and the hook's files and types take in every " +
-          "file in this project; add `files` or `types_or` to the rule naming the files it checks\n",
-      )
-    })
-
-    test("a files regex is suggested as the rule's files", async () => {
-      const { stdout } = await doctor(await repo(`${ALWAYS}        files: ^app/\n`))
-      expect(stdout).toContain(
-        "  warning  mypy — runs mypy-check on every change, docs included; its hook only cares about files matching ^app/; " +
-          'add `files: "^app/"` to the rule to run it only then\n',
-      )
-    })
-
-    test("a hook that names nothing: it runs on every change, and the rule should name what it checks", async () => {
-      const { stdout } = await doctor(await repo(ALWAYS))
-      expect(stdout).toContain(
-        "  warning  mypy — runs mypy-check on every change, docs included, and the hook names no files or types; " +
-          "add `files` or `types_or` to the rule naming the files it checks\n",
-      )
-    })
-
-    test("silent for a hook pre-commit filters itself: it gets its files, or pass_filenames: false with types", async () => {
-      expect((await doctor(await repo("        types: [python]\n"))).stdout).not.toContain("on every change")
-      const typed = await doctor(await repo("        pass_filenames: false\n        types: [python]\n"))
-      expect(typed.stdout).not.toContain("on every change")
-      const bare = await doctor(await repo("        pass_filenames: false\n"))
-      expect(bare.stdout).toContain("  warning  mypy — runs mypy-check on every change, docs included, and the hook")
-    })
-
-    test("lefthook: a job with no files template, by its glob when it has one", async () => {
-      const dump = JSON.stringify({
-        "pre-commit": {
-          jobs: [
-            { name: "mypy", run: "uv run mypy app/", glob: ["*.py", "*.pyi"] },
-            { name: "bare", run: "uv run mypy app/" },
-            { name: "given", run: "ruff check {staged_files}" },
-          ],
-        },
-      })
-      const lefthook = (id: string, job: string) => ({
-        id,
-        name: id,
-        detect: { hook: { lefthook: `pre-commit/${job}` } },
-        message: "{{message}}",
-      })
-      const root = await createRepo({
-        ".rulecast-config.yaml": localConfig([
-          lefthook("mypy", "mypy"),
-          lefthook("bare", "bare"),
-          lefthook("given", "given"),
-        ]),
-        "lefthook.yml": "pre-commit:\n  jobs: []\n",
-        "node_modules/.bin/lefthook": `#!/bin/sh\ncat <<'OUT'\n${dump}\nOUT\n`,
-      })
-      await chmod(path.join(root, "node_modules/.bin/lefthook"), 0o755)
-      const { stdout } = await doctor(root)
-      expect(stdout).toContain(
-        "  warning  mypy — runs pre-commit/mypy on every change, docs included; its hook only cares about files matching *.py or *.pyi; " +
-          'add `files: "^.*\\\\.py$|^.*\\\\.pyi$"` to the rule to run it only then\n',
-      )
-      expect(stdout).toContain("  warning  bare — runs pre-commit/bare on every change, docs included, and the hook")
-      expect(stdout).not.toContain("given — runs")
-    })
-  })
-
   /** #29: what a fresh environment gets wrong, checked as the hooks and `rulecast run --from-ref` meet it. */
   describe("--ci", () => {
     const ci = (cwd: string, ...args: string[]) => runCli(cwd, ["doctor", "--ci", ...args])
@@ -1074,6 +859,33 @@ describe("rulecast doctor", () => {
       expect(result.code).toBe(0)
     })
 
+    test("an external or structure rule says what enforces it", async () => {
+      const root = await createRepo({
+        ".rulecast-config.yaml": localConfig([
+          {
+            id: "ext",
+            name: "External",
+            files: "\\.ts$",
+            enforced_by: { external: { run: ["true"] } },
+            context: ["@docs/x.md"],
+          },
+          {
+            id: "shape",
+            name: "Structure",
+            enforced_by: { structure: "Only the client module can call fetch" },
+            context: ["@docs/x.md"],
+          },
+        ]),
+        "docs/x.md": "# X\n",
+        "src/x.ts": "const x = 1\n",
+      })
+      const result = await doctor(root)
+      expect(result.stdout).toContain(
+        "ok       ext — enforced by an external check, not run by rulecast: rulecast audit proves it",
+      )
+      expect(result.stdout).toContain("ok       shape — enforced by structure, nothing to run")
+    })
+
     test("touch context that fits in one message is ok", async () => {
       const root = await createRepo({
         ".rulecast-config.yaml": localConfig([
@@ -1178,42 +990,35 @@ describe("rulecast doctor", () => {
       expect((await doctor(root)).stdout).not.toContain("\ntiming\n")
     })
 
-    /** A lefthook the hook detector finds in node_modules/.bin, whose `dump` has these jobs. */
-    async function lefthookRepo(
-      jobs: Record<string, string>,
+    /** A repository whose rules run its own scripts; every `.sh` among `files` is made executable. */
+    async function toolRepo(
       rules: Record<string, unknown>[],
       settings: Record<string, unknown>,
       files: Record<string, string>,
     ): Promise<string> {
-      const dump = JSON.stringify({
-        "pre-commit": { jobs: Object.entries(jobs).map(([name, run]) => ({ name, run })) },
-      })
-      const root = await createRepo({
-        ".rulecast-config.yaml": localConfig(rules, settings),
-        "lefthook.yml": "pre-commit:\n  jobs: []\n",
-        "node_modules/.bin/lefthook": `#!/bin/sh\ncat <<'OUT'\n${dump}\nOUT\n`,
-        ...files,
-      })
-      await chmod(path.join(root, "node_modules/.bin/lefthook"), 0o755)
+      const root = await createRepo({ ".rulecast-config.yaml": localConfig(rules, settings), ...files })
       for (const file of Object.keys(files)) if (file.endsWith(".sh")) await chmod(path.join(root, file), 0o755)
       return root
     }
 
-    const hookRule = (id: string, job: string) => ({
+    const toolRule = (id: string, run: string[]) => ({
       id,
       name: id,
       files: "\\.py$",
-      detect: { hook: { lefthook: `pre-commit/${job}` } },
+      detect: { command: { run } },
       message: "{{message}}",
     })
 
+    /** Takes a lock in the repository first, so two of them at once run one after the other. */
+    const locked = (body: string) =>
+      `#!/bin/sh\nuntil mkdir lock 2>/dev/null; do sleep 0.05; done\n${body}\nrmdir lock\n`
+
     const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-    test("a formatter hook past the deadline is ended with everything it started, and its files are put back (#83)", async () => {
-      // The job's shell starts the formatter as a child of its own, which ending the shell alone left running.
-      const root = await lefthookRepo(
-        { fmt: "./fmt.sh {staged_files}" },
-        [hookRule("fmt", "fmt")],
+    test("a tool past the deadline is ended with everything it started (#83)", async () => {
+      // The script starts the rewrite as a child of its own, which ending the script alone left running.
+      const root = await toolRepo(
+        [toolRule("fmt", ["./fmt.sh", "{{files}}"])],
         { timeouts: { verify_ms: 700 } },
         {
           "fmt.sh": `#!/bin/sh\nsh -c 'sleep 1.5; for f in "$@"; do printf REFORMATTED > "$f"; done' _ "$@"\ntrue\n`,
@@ -1229,14 +1034,13 @@ describe("rulecast doctor", () => {
       expect(await readFile(path.join(root, "b.py"), "utf8")).toBe("b = 1\n")
     })
 
-    test("Ctrl-C during --time ends the tools, puts their files back and exits 130 (#83)", async () => {
-      // Writes at once, then takes its time: interrupted while every file is rewritten.
-      const root = await lefthookRepo(
-        { fmt: "./fmt.sh {staged_files}" },
-        [hookRule("fmt", "fmt")],
+    test("Ctrl-C during --time ends the tools and exits 130 (#83)", async () => {
+      // Logs at once; over both files it then takes its time, and is interrupted.
+      const root = await toolRepo(
+        [toolRule("slow", ["./slow.sh", "{{files}}"])],
         { timeouts: { verify_ms: 20_000 } },
         {
-          "fmt.sh": `#!/bin/sh\nfor f in "$@"; do printf REFORMATTED > "$f"; done\necho "$#" >> ran.log\nsleep 5\n`,
+          "slow.sh": `#!/bin/sh\necho "$#" >> ran.log\n[ "$#" -lt 2 ] && exit 0\nsleep 3\ntouch survived\n`,
           "a.py": "a = 1\n",
           "b.py": "b = 1\n",
         },
@@ -1250,16 +1054,16 @@ describe("rulecast doctor", () => {
       expect(code).toBe(130)
       expect(stderr).toContain("doctor interrupted")
       expect(stdout).not.toContain("touch context")
-      expect(await readFile(path.join(root, "a.py"), "utf8")).toBe("a = 1\n")
-      expect(await readFile(path.join(root, "b.py"), "utf8")).toBe("b = 1\n")
+      await settle(3500)
+      expect(existsSync(path.join(root, "survived"))).toBe(false)
     }, 30_000)
 
-    test("Ctrl-C during the run of all rules together stops it before the next hook starts (#83)", async () => {
-      // Quick for the dry run's two calls and --time's two; the run of both together then takes its time.
-      const job = `#!/bin/sh\necho "$0" >> calls.log\n[ "$(wc -l < calls.log)" -ge 5 ] && { touch together; sleep 8; }\ntrue\n`
-      const root = await lefthookRepo(
-        { one: "./job.sh", two: "./job.sh" },
-        [hookRule("one", "one"), hookRule("two", "two")],
+    test("Ctrl-C during the run of all rules together stops it before the next tool gets to run (#83)", async () => {
+      // Quick for the dry run's two calls and --time's two; the run of both together then takes its
+      // time holding the lock, which the other tool waits for.
+      const job = locked(`echo "$1" >> calls.log\n[ "$(wc -l < calls.log)" -ge 5 ] && { touch together; sleep 8; }`)
+      const root = await toolRepo(
+        [toolRule("one", ["./job.sh", "one"]), toolRule("two", ["./job.sh", "two"])],
         { timeouts: { verify_ms: 30_000 } },
         { "job.sh": job, "a.py": "a = 1\n" },
       )
@@ -1270,17 +1074,16 @@ describe("rulecast doctor", () => {
       const { code } = await running
       expect(code).toBe(130)
       expect(Date.now() - interrupted).toBeLessThan(3000)
-      // The second hook never started.
+      // The tool waiting for the lock never got to run.
       expect((await readFile(path.join(root, "calls.log"), "utf8")).trim().split("\n")).toHaveLength(5)
     }, 30_000)
 
     test("--time also runs every rule together, as a stop schedules them, against verify_ms (#83)", async () => {
-      // Hooks run one at a time: each fits alone, the two together do not.
-      const root = await lefthookRepo(
-        { one: "sleep 1", two: "sleep 1" },
-        [hookRule("one", "one"), hookRule("two", "two")],
+      // The tools share a lock: each fits alone, the two together do not.
+      const root = await toolRepo(
+        [toolRule("one", ["./job.sh", "one"]), toolRule("two", ["./job.sh", "two"])],
         { timeouts: { verify_ms: 1500 } },
-        { "a.py": "a = 1\n" },
+        { "job.sh": locked("sleep 1"), "a.py": "a = 1\n" },
       )
       const { stdout } = await runCli(root, ["doctor", "--time"])
       const timing = stdout.slice(stdout.indexOf("\ntiming\n"))

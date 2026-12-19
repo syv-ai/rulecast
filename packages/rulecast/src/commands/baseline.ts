@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
-
 import { EXIT } from "../adapters/cli/contract"
 import {
   BASELINE_FILE,
@@ -18,18 +17,18 @@ import {
 } from "../core/baseline/committed"
 import { type CompiledProject, compile, diagnosticText } from "../core/compile/project"
 import { CONFIG_FILE } from "../core/config/load"
-import { AGENT_DIR, agentDir } from "../core/delivery/persist"
+import { AGENT_DIR, agentDir, COMMITTED_FILES } from "../core/delivery/persist"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { isDelivering } from "../core/detection/select"
+import { UsageError } from "../core/errors"
 import { FINDING_ID_VERSION } from "../core/finding-id"
 import { allFiles, git } from "../core/git"
 import { cacheHome, ensureProjectState } from "../core/home"
 import { type PipelineResult, runPipeline } from "../core/pipeline"
 import { fetchingRepos } from "../core/repos/provider"
+import { plural } from "../core/text"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 const sizeText = (baseline: CommittedBaseline) => {
   const size = baselineSize(baseline)
@@ -109,7 +108,7 @@ export async function baselineCommand(
   // so --force keeps what the old file had for them rather than forgiving nothing.
   const leftOut = values["no-llm"]
     ? project.rules
-        .filter((rule) => rule.enabled && rule.detector !== null && metered.has(rule.detector.kind))
+        .filter((rule) => isDelivering(rule) && rule.detector !== null && metered.has(rule.detector.kind))
         .filter((rule) => rule.stages.includes("verify") && files.some((file) => rule.matches(file)))
         .map((rule) => rule.id)
     : []
@@ -220,7 +219,8 @@ async function prune(
 
 /**
  * A file git ignores cannot be committed without `-f`. rulecast's own `.rulecast/.gitignore` lets
- * the baseline through, but one the project edited, or a rule in its own ignore files, may not.
+ * the baseline through, but one the project edited, or a rule in its own ignore files, may not. The
+ * hint names every committed file, so fixing the ignore file once lets the review log through too.
  */
 async function warnIfIgnored(root: string, io: CliIo): Promise<void> {
   // -v alone is no answer: it also prints, and exits 0 for, the `!baseline.json` that un-ignores it.
@@ -233,7 +233,7 @@ async function warnIfIgnored(root: string, io: CliIo): Promise<void> {
   const file = /^(.*?):\d+:/.exec(source)?.[1] ?? ""
   const fix =
     file === "" || `/${file}`.endsWith(`/${AGENT_DIR}/.gitignore`)
-      ? "add !baseline.json to .rulecast/.gitignore, or commit it with git add -f"
+      ? `add ${new Intl.ListFormat("en-GB").format(COMMITTED_FILES.map((name) => `!${name}`))} to ${AGENT_DIR}/.gitignore, or commit it with git add -f`
       : `narrow or remove that pattern, or commit it with git add -f ${BASELINE_FILE}`
   io.stdout(`git ignores ${BASELINE_FILE}${source === "" ? "" : ` (${source})`}: ${fix}\n`)
 }

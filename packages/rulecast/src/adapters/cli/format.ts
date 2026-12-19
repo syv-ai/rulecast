@@ -1,6 +1,7 @@
 import { renderAgentText } from "../../core/delivery/render-agent"
 import { disabledCount, disabledText } from "../../core/disabled"
 import { FINDING_ID_VERSION } from "../../core/finding-id"
+import { plural } from "../../core/text"
 import type { Delivery, Finding, Severity } from "../../core/types"
 import { VERSION } from "../../core/version"
 import { renderBacklog, summarise } from "./backlog"
@@ -98,8 +99,6 @@ function skippedLine(skipped: readonly string[]): string {
 
 /** The worst files named before the rest are counted: enough to pick one, not a second listing. */
 const TOP_FILES = 10
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 /** The line above the tail: what the run looked at. */
 function checkedLine(checked: NonNullable<FormatOptions["checked"]>): string {
@@ -369,9 +368,12 @@ export function formatDelivery(delivery: Delivery, format: CliFormat, options: F
  * `run`'s exit code (adapters/cli/contract.ts). An incomplete run is 3 even with error findings: a
  * 1 promises every rule ran, and a loop that trusts it would stop checking what never ran.
  */
+/** Whether a run fails on a finding: what its exit code and its records (`run --records`) both rest on. */
+export const failsRun = (finding: { severity: Severity }): boolean => finding.severity === "error"
+
 export function exitCodeFor(delivery: Delivery, complete: boolean): number {
   if (!complete) return EXIT.incomplete
-  return delivery.findings.some((finding) => finding.severity === "error") ? EXIT.violations : EXIT.clean
+  return delivery.findings.some(failsRun) ? EXIT.violations : EXIT.clean
 }
 
 /**

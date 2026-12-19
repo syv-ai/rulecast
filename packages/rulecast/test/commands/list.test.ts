@@ -14,9 +14,9 @@ describe("rulecast list", () => {
       "docs/js.md": "# JS\n\n## Logging\nUse the logger.\n\n## Comparisons\nUse ===.\n",
       ".rulecast-config.yaml": localConfig([
         {
-          id: "linter/eslint",
-          name: "ESLint errors",
-          detect: { linter: { tool: "eslint" } },
+          id: "lint",
+          name: "Lint errors",
+          detect: { command: { run: ["./lint.sh", "{{files}}"] } },
           message: "{{message}} ({{ruleId}})",
           context_by_rule: { "no-console": "@docs/js.md#logging", eqeqeq: ["@docs/js.md#comparisons"] },
         },
@@ -28,7 +28,7 @@ describe("rulecast list", () => {
     const text = (await runCli(root, ["list"])).stdout
     expect(text).toContain("  cites for no-console: docs/js.md#logging\n  cites for eqeqeq: docs/js.md#comparisons\n")
     // One rule's view prints each section it can deliver.
-    const one = (await runCli(root, ["list", "linter/eslint"])).stdout
+    const one = (await runCli(root, ["list", "lint"])).stdout
     expect(one).toContain("--- docs/js.md#logging ---\n## Logging\nUse the logger.")
     expect(one).toContain("--- docs/js.md#comparisons ---")
   })

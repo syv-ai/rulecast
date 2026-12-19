@@ -4,9 +4,11 @@ import path from "node:path"
 import { z } from "zod"
 
 import { AGENT_DIR } from "../delivery/persist"
+import { isDelivering } from "../detection/select"
 import { errorMessage, parseReported } from "../errors"
 import { FINDING_ID_VERSION } from "../finding-id"
 import { git } from "../git"
+import type { Severity } from "../types"
 import { VERSION } from "../version"
 
 /**
@@ -216,7 +218,13 @@ export function pruneBaseline(
  * be fetched, or a rule with an error, is missing from `rules` without having been removed.
  */
 export function entryVerdict(options: {
-  rules: readonly { id: string; enabled: boolean; stages: readonly string[]; matches(file: string): boolean }[]
+  rules: readonly {
+    id: string
+    enabled: boolean
+    severity: Severity
+    stages: readonly string[]
+    matches(file: string): boolean
+  }[]
   compiledCleanly: boolean
   ran: ReadonlyMap<string, readonly string[]>
   exists: (file: string) => boolean
@@ -227,7 +235,8 @@ export function entryVerdict(options: {
     const rule = byId.get(id)
     if (rule === undefined) return options.compiledCleanly ? "gone" : "unchecked"
     if (!options.exists(file)) return "gone"
-    if (!rule.enabled) return "unchecked"
+    // Neither a disabled rule nor a candidate ran: its entries wait for it, as they would for a rule that failed.
+    if (!isDelivering(rule)) return "unchecked"
     if (!rule.matches(file) || !rule.stages.includes("verify")) return "gone"
     return ran.get(id)?.has(file) === true ? "checked" : "unchecked"
   }

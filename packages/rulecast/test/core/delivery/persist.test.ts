@@ -1,10 +1,11 @@
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
 
-import { writeOverflow } from "../../../src/core/delivery/persist"
+import { AGENT_DIR_IGNORE, agentDir, writeOverflow } from "../../../src/core/delivery/persist"
 import { type Delivery, emptyDelivery } from "../../../src/core/types"
+import { createRepo, git } from "../../helpers/git"
 
 const MESSAGE = "{{file}}:{{line}} returns HTTP {{status}} straight from the service layer. Raise a domain exception."
 
@@ -79,5 +80,48 @@ describe("writeOverflow", () => {
     const file = writeOverflow(path.join(dir, "deliveries"), "../../escape", delivery(1), at(1))
     expect(file).not.toBeNull()
     expect(path.dirname(file!)).toBe(path.join(dir, "deliveries"))
+  })
+})
+
+describe("agentDir", () => {
+  /** The two texts earlier versions of rulecast wrote: before the committed baseline, and before the review log. */
+  const OLD_IGNORES = [
+    "# Written by rulecast: files its hooks point an agent at.\n*\n",
+    "# Written by rulecast: files its hooks point an agent at, and the committed baseline.\n*\n!baseline.json\n",
+  ]
+  const read = (root: string, name: string) => readFileSync(path.join(root, ".rulecast", name), "utf8")
+
+  test("a hook's first overflow write leaves the ignore file and no attributes: the review log brings its own", () => {
+    const root = stateDir()
+    writeOverflow(path.join(agentDir(root), "deliveries"), "s1", delivery(1), at(1))
+    expect(read(root, ".gitignore")).toBe(AGENT_DIR_IGNORE)
+    expect(AGENT_DIR_IGNORE).toContain("*\n!baseline.json\n!review.jsonl\n!.gitattributes\n")
+    expect(existsSync(path.join(root, ".rulecast/.gitattributes"))).toBe(false)
+  })
+
+  test.each(OLD_IGNORES)("an ignore file an earlier rulecast wrote is brought up to date: %j", (old) => {
+    const root = stateDir()
+    mkdirSync(path.join(root, ".rulecast"))
+    writeFileSync(path.join(root, ".rulecast/.gitignore"), old)
+    agentDir(root)
+    expect(read(root, ".gitignore")).toBe(AGENT_DIR_IGNORE)
+  })
+
+  test("an ignore file the project edited is left alone", () => {
+    const root = stateDir()
+    mkdirSync(path.join(root, ".rulecast"))
+    const ignore = `${OLD_IGNORES[1]}!notes.md\n`
+    writeFileSync(path.join(root, ".rulecast/.gitignore"), ignore)
+    agentDir(root)
+    expect(read(root, ".gitignore")).toBe(ignore)
+  })
+
+  test("git ignores neither the review log nor the attributes file, and ignores the rest", async () => {
+    const root = await createRepo({ "README.md": "x\n" })
+    agentDir(root)
+    for (const file of [".rulecast/review.jsonl", ".rulecast/.gitattributes", ".rulecast/baseline.json"]) {
+      await expect(git(root, "check-ignore", "-q", file), file).rejects.toThrow()
+    }
+    await git(root, "check-ignore", "-q", ".rulecast/deliveries/s1.md")
   })
 })

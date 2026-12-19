@@ -59,15 +59,23 @@ describe("the Claude Code plugin", () => {
     expect(when_to_use).toMatch(/at most once per reply/)
   })
 
-  test("every eval case has a prompt and the no-rule-writes grader", () => {
+  test("every eval case has a prompt and pins what it may write to a config", () => {
     const evals = path.join(repoRoot, "evals/rulecast-plugin")
     const cases = readdirSync(evals, { withFileTypes: true }).filter(
       (entry) => entry.isDirectory() && entry.name !== "results",
     )
     expect(cases.length).toBeGreaterThan(0)
     for (const { name } of cases) {
+      const grader = (file: string) => existsSync(path.join(evals, name, "graders", file))
       expect(existsSync(path.join(evals, name, "prompt.md")), name).toBe(true)
-      expect(existsSync(path.join(evals, name, "graders/no-rule-writes.md")), name).toBe(true)
+      // Either the case writes no rule (one grader per tool) or it expects the config change it asked for.
+      const writesNothing = grader("no-rule-writes.md") && grader("no-rule-edits.md")
+      expect(writesNothing || grader("config-changed.md"), name).toBe(true)
+      // tool_used takes one tool name: "Edit|Write" matches no call, so a grader using it never fails.
+      for (const file of readdirSync(path.join(evals, name, "graders"))) {
+        const text = readFileSync(path.join(evals, name, "graders", file), "utf8")
+        expect(text, `${name}/${file}`).not.toMatch(/^tool: .*\|/m)
+      }
       // plugin eval skips a case whose case.yaml does not parse, and says so only in its log.
       const caseFile = path.join(evals, name, "case.yaml")
       if (existsSync(caseFile)) expect(parse(readFileSync(caseFile, "utf8")).name, name).toBe(name)

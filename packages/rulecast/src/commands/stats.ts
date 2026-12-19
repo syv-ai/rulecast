@@ -4,13 +4,31 @@ import path from "node:path"
 import { parseArgs } from "node:util"
 
 import { STATS_SCHEMA_VERSION } from "../adapters/cli/contract"
+import { MECHANICAL_LAYERS } from "../core/compile/layer"
 import { compile, diagnosticText } from "../core/compile/project"
 import { CONFIG_FILE } from "../core/config/load"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { isDelivering } from "../core/detection/select"
+import { UsageError } from "../core/errors"
 import { checkoutOf, git, repositoryTop } from "../core/git"
-import { CHECKOUT_FILE, cacheHome, projectStateDir } from "../core/home"
+import { CHECKOUT_FILE, cacheHome, projectPath, projectStateDir } from "../core/home"
 import { cachedRepos } from "../core/repos/provider"
-import { derive, type FindingLife, type RuleStats, ruleStats } from "../core/stats/derive"
+import { correctionsIn } from "../core/review/effects"
+import { type Correction, readReviewLog } from "../core/review/log"
+import {
+  agentTurns,
+  derive,
+  type EffectiveFalsePositives,
+  effectiveFalsePositiveShare,
+  type FindingLife,
+  isAgentTurn,
+  isRun,
+  NOISE_BUDGET,
+  NOISE_MIN_FIRED,
+  type RuleStats,
+  roundRate,
+  ruleStats,
+} from "../core/stats/derive"
 import {
   type InjectedRecord,
   type InjectedStats,
@@ -22,6 +40,15 @@ import {
 import { type FindingsRecord, readFindingsLog, readWeeklyRollup } from "../core/stats/log"
 import { ruleRuns, type StopBlocks, stopBlocks } from "../core/stats/runs"
 import {
+  type EvidenceSource,
+  fromSources,
+  localSource,
+  mergeRecords,
+  readEvidence,
+  type SourcedRecord,
+  sessionPartition,
+} from "../core/stats/sources"
+import {
   RECUR_MIN_SESSIONS,
   TREND_MIN_FIRED,
   TREND_MIN_RUNS,
@@ -32,9 +59,9 @@ import {
   weekOf,
   weekRows,
 } from "../core/stats/weekly"
+import { plural } from "../core/text"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
 
 /** What `rulecast stats --format json` prints (agents/reference/stats.md). */
 export interface StatsDocument {
@@ -47,6 +74,22 @@ export interface StatsDocument {
     truncated: boolean
   }
   sessions: number
+  /**
+   * Corrections the developer confirmed in a review (the review log), by the turn they corrected and
+   * made in one of the window's agent sessions, per agent turn: the outer measure, which the harness
+   * loop drives down. Null with no agent turn.
+   */
+  correctionsPerTurn: number | null
+  /** The agents' findings nobody acted on or wanted silenced, over every rule; null with none. */
+  effectiveFalsePositiveRate: number | null
+  /** How many rules the config still delivers are over the noise budget. */
+  overBudget: number
+  /**
+   * Of the corrections that made a rule or were declined, the share that made a mechanical rule
+   * (structure, external, detector): how much of what the developer teaches the harness holds
+   * without a model or a reader. Null with none.
+   */
+  graduationRate: number | null
   rules: RuleStats[]
   /**
    * Enabled detector rules in the current config with no finding in the window. Left out, with
@@ -250,6 +293,122 @@ export function parseSince(value: string, now: Date): Date {
   return date
 }
 
+/** A session's own id, without the checkout `--worktrees` marked it with. */
+const untagged = (session: string) => session.split("\u0000")[0]!
+
+/**
+ * The local logs' records with the `--from` records merged in (`mergeRecords`, the G-Set), so a
+ * record collected twice counts once: by its own identity, without the checkout tag `--worktrees`
+ * gives a local session. `--from` records are not tagged; they show under the project. `fresh`: the
+ * merged-in records the local logs lack, which no weekly summary counts.
+ */
+async function mergeFrom(
+  loaded: readonly Loaded[],
+  sources: readonly EvidenceSource[],
+  project: string,
+): Promise<{ records: FindingsRecord[]; fresh: FindingsRecord[]; skipped: number }> {
+  const evidence = await readEvidence(sources, { project })
+  const local = new Map<SourcedRecord, FindingsRecord>()
+  const lists = loaded.map((one) =>
+    one.records.map((tagged) => {
+      const record = { ...tagged, s: untagged(tagged.s) }
+      const item = { record, partition: sessionPartition(record, project) }
+      local.set(item, tagged)
+      return item
+    }),
+  )
+  const merged = mergeRecords([...lists, evidence.records])
+  return {
+    records: merged.map((item) => local.get(item) ?? item.record),
+    fresh: merged.filter((item) => !local.has(item)).map((item) => item.record),
+    skipped: evidence.sources.reduce((sum, source) => sum + source.skipped, 0),
+  }
+}
+
+const percent = (rate: number) => `${Math.round(rate * 100)}%`
+
+/** What the three numbers are made of, for the terminal to show beside them. */
+interface HarnessCounts {
+  /** Corrections whose corrected turn is in the window, made in one of its agent sessions. */
+  corrections: number
+  /** Of those, the ones that made a rule or were declined, and the ones that made a mechanical rule. */
+  decided: number
+  graduated: number
+  turns: number
+  efp: EffectiveFalsePositives
+  /** The rules over the noise budget that the config delivers now: the count and the list. */
+  overBudget: string[]
+}
+
+/**
+ * The harness loop's three numbers (PDCA's Check): corrections per agent turn (the outer measure),
+ * effective false positives (the noise, Tricorder's) and the graduation rate (the strength). The
+ * corrections come from the review log and count in the window by `turnAt`, when the corrected turn
+ * happened, not when a review recorded them; per turn, only those made in the window's agent
+ * sessions (`correctionsIn`), so numerator and denominator are one sample. `windowed`: with their
+ * own session ids, not `--worktrees`' tagged ones. `delivering`: the rules the config delivers.
+ */
+function harnessCounts(
+  windowed: readonly FindingsRecord[],
+  rules: readonly RuleStats[],
+  corrections: readonly Correction[],
+  from: string | undefined,
+  delivering: ReadonlySet<string>,
+): HarnessCounts {
+  const corrected = corrections.filter((correction) => from === undefined || correction.turnAt >= from)
+  const decided = corrected.filter((correction) => correction.outcome !== "existing")
+  const efp = { count: 0, fired: 0 }
+  for (const rule of rules) {
+    efp.count += rule.effectiveFalsePositives.count
+    efp.fired += rule.effectiveFalsePositives.fired
+  }
+  return {
+    corrections: correctionsIn(windowed, corrected).length,
+    decided: decided.length,
+    graduated: decided.filter(
+      (correction) => correction.outcome === "rule" && MECHANICAL_LAYERS.includes(correction.layer),
+    ).length,
+    turns: agentTurns(windowed),
+    efp,
+    overBudget: rules.filter((rule) => rule.overBudget && delivering.has(rule.rule)).map((rule) => rule.rule),
+  }
+}
+
+function harnessNumbers(
+  counts: HarnessCounts,
+): Pick<StatsDocument, "correctionsPerTurn" | "effectiveFalsePositiveRate" | "overBudget" | "graduationRate"> {
+  return {
+    correctionsPerTurn: counts.turns === 0 ? null : roundRate(counts.corrections / counts.turns),
+    effectiveFalsePositiveRate: counts.efp.fired === 0 ? null : roundRate(effectiveFalsePositiveShare(counts.efp)),
+    overBudget: counts.overBudget.length,
+    graduationRate: counts.decided === 0 ? null : roundRate(counts.graduated / counts.decided),
+  }
+}
+
+/** The three numbers, leading the terminal report. */
+function harnessLines(document: StatsDocument, counts: HarnessCounts): string[] {
+  const perTurn =
+    document.correctionsPerTurn === null
+      ? "- (no agent turns)"
+      : `${document.correctionsPerTurn} (${counts.corrections} in ${plural(counts.turns, "turn")})`
+  const over =
+    counts.overBudget.length === 0 ? "" : `; ${plural(counts.overBudget.length, "rule")} over the noise budget`
+  const noise =
+    document.effectiveFalsePositiveRate === null
+      ? "- (no agent findings)"
+      : `${percent(document.effectiveFalsePositiveRate)} (${counts.efp.count} of ${counts.efp.fired} agent findings)${over}`
+  const graduation =
+    document.graduationRate === null
+      ? "- (no correction made a rule or was declined)"
+      : `${percent(document.graduationRate)} (${counts.graduated} of ${plural(counts.decided, "correction")} made a ${MECHANICAL_LAYERS.slice(0, -1).join(", ")} or ${MECHANICAL_LAYERS.at(-1)} rule)`
+  return [
+    `corrections per agent turn: ${perTurn}`,
+    `effective false positives: ${noise}`,
+    `graduation rate: ${graduation}`,
+    "",
+  ]
+}
+
 const COLUMNS: [header: string, value: (rule: RuleStats) => string][] = [
   ["fired", (rule) => String(rule.fired)],
   ["blocked", (rule) => String(rule.blocked)],
@@ -261,9 +420,8 @@ const COLUMNS: [header: string, value: (rule: RuleStats) => string][] = [
   ["open", (rule) => String(rule.open)],
   ["repeated", (rule) => String(rule.repeated)],
   ["turns to fix", (rule) => (rule.medianTurnsToFix === null ? "-" : String(rule.medianTurnsToFix))],
+  ["efp", (rule) => percent(rule.effectiveFalsePositiveRate)],
 ]
-
-const percent = (rate: number) => `${Math.round(rate * 100)}%`
 
 /** Weeks shown in the text output; the JSON has them all. */
 const SHOWN_WEEKS = 8
@@ -304,8 +462,8 @@ function weeklyLines(weekly: StatsDocument["weekly"], several: boolean): string[
       const files = rule.recurringFiles.slice(0, SHOWN_FILES).map(({ file, sessions, checkouts }) =>
         // Which checkouts, only when there are several to tell apart (`--worktrees`).
         several && checkouts !== undefined && checkouts.length > 0
-          ? `${file} (${sessions} sessions; in ${checkouts.join(", ")})`
-          : `${file} (${sessions} sessions)`,
+          ? `${file} (${plural(sessions, "session")}; in ${checkouts.join(", ")})`
+          : `${file} (${plural(sessions, "session")})`,
       )
       const more = rule.recurringFileCount - files.length
       out.push(`  ${rule.rule}: ${files.join(", ")}${more > 0 ? `, and ${more} more` : ""}`)
@@ -343,7 +501,9 @@ function injectedLines(injected: InjectedStats): string[] {
   for (const one of injected.sessions.slice(0, INJECTED_SHOWN)) {
     const heavy = injected.heavySessions.includes(one.session) ? `  (over ${count(PER_TURN_FLAG_TOKENS)} a turn)` : ""
     const rate = one.perTurn === null ? "no stop recorded" : `${count(one.perTurn)} a turn`
-    out.push(`  session ${one.session}: ${count(one.tokens)} over ${count(one.turns)} turns, ${rate}${heavy}`)
+    out.push(
+      `  session ${one.session}: ${count(one.tokens)} over ${count(one.turns)} ${one.turns === 1 ? "turn" : "turns"}, ${rate}${heavy}`,
+    )
   }
   if (injected.large.length > 0) {
     const largest = injected.large[0]!
@@ -356,33 +516,40 @@ function injectedLines(injected: InjectedStats): string[] {
     out.push("  doc sections by cost:")
     for (const doc of injected.docs.slice(0, INJECTED_SHOWN)) {
       const rules = doc.rules.length === 0 ? "" : ` (${doc.rules.join(", ")})`
-      out.push(`    ${doc.ref}: ${count(doc.tokens)} over ${count(doc.deliveries)} deliveries${rules}`)
+      out.push(
+        `    ${doc.ref}: ${count(doc.tokens)} over ${count(doc.deliveries)} ${doc.deliveries === 1 ? "delivery" : "deliveries"}${rules}`,
+      )
     }
   }
   return out
 }
 
-function terminal(document: StatsDocument): string {
+function terminal(document: StatsDocument, counts: HarnessCounts): string {
   const out: string[] = []
   const since = document.window.since ?? document.window.firstRecord
-  const sessions = `${document.sessions} ${document.sessions === 1 ? "session" : "sessions"}`
+  const sessions = plural(document.sessions, "session")
   if (document.checkouts !== undefined) {
     const named = document.checkouts.map(
       (checkout) =>
         `${checkout.name}${checkout.exists ? "" : " (removed)"}${checkout.records === 0 ? " (nothing logged)" : ""}`,
     )
-    out.push(
-      `${document.checkouts.length} ${document.checkouts.length === 1 ? "checkout" : "checkouts"}: ${named.join(", ")}`,
-    )
+    out.push(`${plural(document.checkouts.length, "checkout")}: ${named.join(", ")}`)
   }
   // Only a weekly summary: the log itself holds nothing yet.
   out.push(since === null ? `${sessions} in the log` : `${sessions} since ${since}`, "")
+  out.push(...harnessLines(document, counts))
   if (document.rules.length > 0) {
     const width = Math.max(4, ...document.rules.map((rule) => rule.rule.length))
-    out.push(["rule".padEnd(width), ...COLUMNS.map(([header]) => header)].join("  "))
+    // Each column as wide as its header or its widest value, right-aligned.
+    const widths = COLUMNS.map(([header, value]) =>
+      Math.max(header.length, ...document.rules.map((rule) => value(rule).length)),
+    )
+    out.push(["rule".padEnd(width), ...COLUMNS.map(([header], index) => header.padStart(widths[index]!))].join("  "))
     for (const rule of document.rules) {
       out.push(
-        [rule.rule.padEnd(width), ...COLUMNS.map(([header, value]) => value(rule).padStart(header.length))].join("  "),
+        [rule.rule.padEnd(width), ...COLUMNS.map(([, value], index) => value(rule).padStart(widths[index]!))].join(
+          "  ",
+        ),
       )
     }
     out.push("")
@@ -398,6 +565,15 @@ function terminal(document: StatsDocument): string {
       )
       out.push(`  ${rule.rule}: ${reasons.join(", ")}`)
     }
+    out.push("")
+  }
+  // Removed ones stay under "no longer configured"; disabled ones and candidates deliver nothing.
+  const over = document.rules.filter((rule) => counts.overBudget.includes(rule.rule))
+  if (over.length > 0) {
+    out.push(
+      `over noise budget (effective false positives: agent findings left in place or silenced, above ${percent(NOISE_BUDGET)} once a rule fired ${NOISE_MIN_FIRED} times):`,
+    )
+    for (const rule of over) out.push(`  ${rule.rule}: efp ${percent(rule.effectiveFalsePositiveRate)}`)
     out.push("")
   }
   if (document.stopBlocks !== undefined && document.stopBlocks.length > 0) {
@@ -418,7 +594,7 @@ function terminal(document: StatsDocument): string {
     const runs = document.runs
     const ran = document.neverFired.filter((rule) => (runs[rule] ?? 0) > 0)
     if (ran.length > 0) {
-      const counted = ran.map((rule) => `${rule} (${runs[rule]} ${runs[rule] === 1 ? "check" : "checks"})`)
+      const counted = ran.map((rule) => `${rule} (${plural(runs[rule]!, "check")})`)
       out.push(`ran but never fired: ${counted.join(", ")}`, "")
     }
   }
@@ -431,7 +607,10 @@ function terminal(document: StatsDocument): string {
   if (document.injected !== undefined) out.push(...injectedLines(document.injected), "")
   if (document.window.truncated) out.push("the log was rotated: findings older than its first record are gone", "")
   if (document.skippedLines !== undefined)
-    out.push(`${document.skippedLines} unreadable lines in the log were skipped`, "")
+    out.push(
+      `${plural(document.skippedLines, "unreadable line")} in the log ${document.skippedLines === 1 ? "was" : "were"} skipped`,
+      "",
+    )
   return `${out.join("\n").trimEnd()}\n`
 }
 
@@ -453,6 +632,7 @@ export async function statsCommand(
       since: { type: "string" },
       format: { type: "string", default: "terminal" },
       worktrees: { type: "string", multiple: true },
+      from: { type: "string", multiple: true },
     },
   })
   if (positionals.length > 0) throw new UsageError(`unexpected arguments: ${positionals.join(" ")}`)
@@ -461,14 +641,16 @@ export async function statsCommand(
   }
   const since = values.since === undefined ? null : parseSince(values.since, new Date())
   if (!hasProject(root)) throw new Error(`no ${CONFIG_FILE} in ${io.cwd} or its parents`)
+  const extra = fromSources(values.from ?? [], io.cwd)
   const home = cacheHome(io.env)
   const globs = values.worktrees ?? null
   const checkouts = globs === null ? null : await checkoutProjects(root, home, globs)
   if (checkouts !== null && checkouts.length === 0) {
     throw new UsageError(`no checkout of this repository matches ${globs!.join(", ")} (git worktree list names them)`)
   }
+  const stateDir = projectStateDir(home, root)
   const loaded: (Loaded & { checkout: NonNullable<typeof checkouts>[number] | null })[] = []
-  if (checkouts === null) loaded.push({ ...(await loadLog(projectStateDir(home, root), null)), checkout: null })
+  if (checkouts === null) loaded.push({ ...(await loadLog(stateDir, null)), checkout: null })
   else {
     for (const checkout of checkouts) {
       const log =
@@ -478,15 +660,27 @@ export async function statsCommand(
       loaded.push({ ...log, checkout })
     }
   }
-  const records = loaded.flatMap((one) => one.records)
-  // A session's own id, without the checkout `--worktrees` marked it with.
-  const untagged = (session: string) => session.split("\u0000")[0]!
+  // Without --from, the local logs as they are; a --from naming a local log's own directory reads nothing twice.
+  const localKeys = new Set(
+    (checkouts === null ? [stateDir] : checkouts.flatMap((checkout) => checkout.stateDir ?? [])).map(
+      (dir) => localSource(dir).key,
+    ),
+  )
+  const merged =
+    extra.length === 0
+      ? null
+      : await mergeFrom(
+          loaded,
+          extra.filter((source) => !localKeys.has(source.key)),
+          projectPath(stateDir, root),
+        )
+  const records = merged?.records ?? loaded.flatMap((one) => one.records)
   const sessionOf = (record: FindingsRecord) => untagged(record.s)
   // The log's weekly rows, counted over every checkout at once: lives are told apart by the tagged
   // ids, sessions are counted on the real ones, so one session in three checkouts is one session.
   // The summaries' rows hold counts, not session ids, so they are added as they are: in the weeks a
   // summary covers, a session that ran in two checkouts counts twice.
-  const uncounted = loaded.flatMap((one) => one.uncounted)
+  const uncounted = [...loaded.flatMap((one) => one.uncounted), ...(merged?.fresh ?? [])]
   // With their checkout tags, which `withCheckouts` reads, and without, which the rows count.
   const uncountedLives = derive(uncounted)
   const live = weekRows(
@@ -494,7 +688,7 @@ export async function statsCommand(
     uncountedLives.map((life) => ({ ...life, session: untagged(life.session) })),
   )
   const rows = [...loaded.flatMap((one) => one.rolledUp), ...live]
-  const skipped = loaded.reduce((sum, one) => sum + one.skipped, 0)
+  const skipped = loaded.reduce((sum, one) => sum + one.skipped, merged?.skipped ?? 0)
   const rotated = loaded.some((one) => one.rotated)
   const rolledUpTo = loaded.reduce<string | null>(
     (latest, one) =>
@@ -530,8 +724,10 @@ export async function statsCommand(
     (first, { at }) => (first === null || at < first ? at : first),
     null,
   )
-  // Touch rules have no detector and never fire a finding.
-  const detectorRules = project.rules.filter((rule) => rule.enabled && rule.detector !== null).map((rule) => rule.id)
+  // Touch rules have no detector and never fire a finding; a candidate never runs where it could.
+  const detectorRules = project.rules
+    .filter((rule) => isDelivering(rule) && rule.detector !== null)
+    .map((rule) => rule.id)
   const neverFired = detectorRules.filter((rule) => !fired.has(rule)).sort()
   const runs = ruleRuns(windowed)
   const lastRecord = records.reduce<string | null>((last, { at }) => (last === null || at > last ? at : last), null)
@@ -539,13 +735,20 @@ export async function statsCommand(
     weeklyTrend(rows, { since: from ?? null, last: lastRecord ?? rolledUpTo, rolledUpTo }),
     checkouts === null ? null : uncountedLives,
   )
-  const skippedLines = skipped
+  const review = await readReviewLog(root)
+  const skippedLines = skipped + review.skipped
+  const counts = harnessCounts(
+    windowed.map((record) => ({ ...record, s: sessionOf(record) })),
+    rules,
+    review.state.corrections,
+    from,
+    new Set(project.rules.filter(isDelivering).map((rule) => rule.id)),
+  )
   const injectedRecords = loaded
     .flatMap((one) => one.injected)
     .filter((record) => from === undefined || record.at >= from)
-  // An agent's turn ends at its stop, which the findings log records whatever it found.
   const turns = new Map<string, number>()
-  for (const record of windowed) if (record.ev === "stop") turns.set(record.s, (turns.get(record.s) ?? 0) + 1)
+  for (const record of windowed) if (isAgentTurn(record)) turns.set(record.s, (turns.get(record.s) ?? 0) + 1)
   const citedBy = new Map<string, string[]>()
   for (const rule of project.rules) {
     for (const spec of [...rule.context, ...[...rule.contextByRule.values()].flat()]) {
@@ -573,8 +776,12 @@ export async function statsCommand(
       lastRecord,
       truncated: rotated && (from === undefined || (firstRecord !== null && firstRecord > from)),
     },
-    // A session that has read docs but not stopped yet is one too.
-    sessions: new Set([...windowed.map(sessionOf), ...injectedRecords.map((record) => untagged(record.s))]).size,
+    // The agents' sessions, not runs'; one that has read docs but not stopped yet is one too.
+    sessions: new Set([
+      ...windowed.filter((record) => !isRun(record)).map(sessionOf),
+      ...injectedRecords.map((record) => untagged(record.s)),
+    ]).size,
+    ...harnessNumbers(counts),
     rules,
     ...(notCompiled.length > 0
       ? { notCompiled }
@@ -599,6 +806,6 @@ export async function statsCommand(
           })),
         }),
   }
-  io.stdout(values.format === "json" ? `${JSON.stringify(document, null, 2)}\n` : terminal(document))
+  io.stdout(values.format === "json" ? `${JSON.stringify(document, null, 2)}\n` : terminal(document, counts))
   return 0
 }

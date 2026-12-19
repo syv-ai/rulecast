@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { readFile, rename, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { z } from "zod"
 
@@ -15,6 +15,10 @@ import { addWeeks, WEEKLY_KEEP_WEEKS, type WeekRow, weekOf, weekRows } from "./w
  * directory, shared by every session. Ids, rule ids, files and lines only — never a message, the
  * matched text or a capture, which can all hold the project's code — and never sent anywhere.
  *
+ * Every runtime writes the same records (event sourcing): the hooks append to this log, and
+ * `rulecast run --records <dir>` writes each invocation as its own immutable segment file
+ * (`writeSegment`), which a CI job or a cloud run keeps as an artifact.
+ *
  * Its format is internal and versioned by `v`; the `stats` JSON is the contract.
  *
  * The weekly summary (`stats.weekly_summary`, off by default) holds even less: per week and rule,
@@ -29,6 +33,9 @@ export const FINDINGS_WEEKLY = "findings-weekly.jsonl"
 export const FINDINGS_LOG_MAX_BYTES = 4 * 1024 * 1024
 
 export const FINDINGS_LOG_VERSION = 1
+
+/** The agent id of a `rulecast run` record: a CI job, a git hook or a person, never a coding agent. */
+export const RUN_AGENT = "cli"
 
 /**
  * What a finding's rulecast told the agent when this record was written. `blocked`: it kept a stop
@@ -56,10 +63,18 @@ export interface FindingsRecord {
   at: string
   /** Session id. */
   s: string
-  /** Agent id; "main" for the main agent. */
+  /** Agent id; "main" for the main agent, RUN_AGENT for a `rulecast run`. */
   a: string
-  /** `stop`: an agent's Stop or SubagentStop, which is also the end of one of its turns. */
-  ev: "edit" | "stop" | "guard"
+  /**
+   * `stop`: an agent's Stop or SubagentStop, which is also the end of one of its turns. `run`: one
+   * project's part of a `rulecast run --records`, replayed like a stop within its session.
+   */
+  ev: "edit" | "stop" | "guard" | "run"
+  /**
+   * The project: its root relative to the repository top, `.` at the top or outside a repository.
+   * Records from several projects' runs can share a directory; this says whose each one is.
+   */
+  p?: string
   via?: "shell"
   /** The files some rule ran on and completed. */
   files: string[]
@@ -91,6 +106,8 @@ export interface EventFindings {
   session: string
   agent: string
   ev: FindingsRecord["ev"]
+  /** FindingsRecord.p (core/home.ts `projectPath`). */
+  project: string
   via?: "shell"
   at: Date
   findings: readonly { id: string; rule: { id: string }; match: Match; outcome: WriteOutcome }[]
@@ -101,8 +118,14 @@ export interface EventFindings {
 }
 
 /**
+ * Whether an event is a checkpoint of its session: a stop ends an agent's turn, and a run is replayed
+ * like one (derive.ts), so a finding gone at the session's next run is fixed.
+ */
+export const isCheckpoint = (ev: FindingsRecord["ev"]) => ev === "stop" || ev === "run"
+
+/**
  * The record for one event, or null when no rule ran and nothing was found: it would say nothing.
- * A stop is always recorded, whatever it checked: it is the end of one of the agent's turns.
+ * A checkpoint is always recorded, whatever it checked: it is the end of one of the agent's turns.
  */
 export function findingsRecord(event: EventFindings): FindingsRecord | null {
   const files: string[] = []
@@ -118,7 +141,7 @@ export function findingsRecord(event: EventFindings): FindingsRecord | null {
       return at
     })
   }
-  if (event.ev !== "stop" && files.length === 0 && event.findings.length === 0) return null
+  if (!isCheckpoint(event.ev) && files.length === 0 && event.findings.length === 0) return null
   const tried = (event.tried ?? []).flatMap(({ id, rule, match }) =>
     id === undefined ? [] : [located(rule, match, id)],
   )
@@ -128,6 +151,7 @@ export function findingsRecord(event: EventFindings): FindingsRecord | null {
     s: event.session,
     a: event.agent,
     ev: event.ev,
+    p: event.project,
     ...(event.via === undefined ? {} : { via: event.via }),
     files,
     ran,
@@ -161,13 +185,36 @@ export async function appendFindingsLog(
 
 const loggedMatchSchema = z.object({ r: z.string(), id: z.string(), f: z.string(), l: z.number() })
 
+/**
+ * Writes `records` as one segment, `<dir>/findings-<segment>.jsonl`, and returns its path. The name is
+ * the content's hash (content addressing), so the same records written twice are one file, and a
+ * segment, once written, never changes. Through a temporary file, so a reader never sees half of one.
+ */
+export async function writeSegment(dir: string, records: readonly FindingsRecord[]): Promise<string> {
+  const text = records.map((record) => `${JSON.stringify(record)}\n`).join("")
+  const segment = createHash("sha256").update(text).digest("hex").slice(0, 16)
+  const file = path.join(dir, `findings-${segment}.jsonl`)
+  await mkdir(dir, { recursive: true })
+  // Per process: two runs writing the same segment at once must not share a half-written file.
+  const temporary = `${file}.${process.pid}.tmp`
+  await writeFile(temporary, text)
+  await rename(temporary, file)
+  return file
+}
+
+const SEGMENT_FILE = /^findings-([0-9a-f]{16})\.jsonl$/
+
+/** The segment id a file name holds (`writeSegment`), or null for any other file. */
+export const segmentOf = (name: string): string | null => SEGMENT_FILE.exec(name)?.[1] ?? null
+
 /** What the reader accepts: a parseable line of this version can still be cut short or hand-edited. */
 const recordSchema = z.object({
   v: z.literal(FINDINGS_LOG_VERSION),
   at: z.string(),
   s: z.string(),
   a: z.string(),
-  ev: z.enum(["edit", "stop", "guard"]),
+  ev: z.enum(["edit", "stop", "guard", "run"]),
+  p: z.string().optional(),
   via: z.literal("shell").optional(),
   files: z.array(z.string()),
   ran: z.record(z.string(), z.array(z.number().int().nonnegative())),

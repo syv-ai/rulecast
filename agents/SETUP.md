@@ -22,20 +22,12 @@ It writes nothing in the project. It fetches the catalog's rule data into ruleca
 
 - `committers` is null when nobody committed in the last six months (bots left out), or in a shallow clone.
 - `generated` and `vendored` list at most 20 files; `notListed` counts the rest. They are offered only when the catalog has the rule that covers them (`generated-code`, `vendored-code`).
-- A hook that runs one of the linters has `sameAs: "linter/<tool>"`.
 - `ci` lists every CI config found, each with its `system` (`github-actions`, `azure-pipelines`, `gitlab-ci`, `circleci`, `bitbucket-pipelines`, `jenkins`) and the coding `agent` it runs, or `null`.
-- `linters.unoffered` lists linters the project configures that are not offered, each with its `config` and `reason`: one rulecast doesn't support (a `command` rule can run it, [reference/tool-recipes.md](reference/tool-recipes.md)), or a supported one that isn't installed. Name them on the page, so a gap is seen, not silent.
-- A hook that exits 0 whatever it finds has `neverFails`, the part at the end of its command that makes it so (`"|| true"`, `"; exit 0"`, `"| tee"`). A rule on it would never fire.
-- A hook whose config names its git stages has `stages` (`["commit-msg"]`, `["manual"]`, `["pre-push"]`). A lefthook job's stage is the hook it sits under; an hk step's are the hooks it is in.
-- pre-commit runs an `always_run` hook on every commit, whatever changed. Its rule gets the part of the hook's own `types`, `types_or`, `exclude_types` or `files` that takes in every file the hook checks, so it runs only when such a file changed, and its description says so and names any part left out. A hook that would still run on every change, docs included, has `everyChange` saying why: `always_run` or `pass_filenames: false` with no files or types, a filter init can't carry over (such as `types: [text]`), a remote hook whose manifest isn't on disk, or a lefthook job with no files template, glob or root. Tell the developer, and ask which files it checks.
-- hk's steps are offered only when hk is installed, since only hk can read `hk.pkl`, and only when reading them needs no network: hk's Pkl package already in its cache. pre-push steps are never read, since hk asks the git remote for them. `hooks.skipped` says when steps were not read and which hk command lists them: show the developer, who can run it and then init again, or leave those steps out.
-- Each linter is an entry of `linters.offered`, with its `errorRules` (null when they could not be listed), `warningRules` (how many rules its config sets to warn; null whenever `errorRules` is) and `candidates`, the doc sections that name one of its error rules (step 7).
 
 Then read what needs judgement:
 
 - The docs: `README`, `AGENTS.md` or `CLAUDE.md`, `CONTRIBUTING`, anything under `docs/`. Note the conventions they state that code could show, such as "never edit `src/client/` by hand".
 - Your own memory of this project, if you keep one (in Claude Code, `~/.claude/projects/<project>/memory/`). Corrections the developer made before are the best candidates for rules.
-- The script of any hook with `modifies: null`, named in `runs`, to see whether it changes files.
 - Whether rulecast is installed: a devDependency puts it at `node_modules/.bin/rulecast`, and `command -v rulecast` finds one on the PATH (the standalone binary, or a global install). Note whether there is a `package.json`, and whether it lists its dev tools (linters, test runners) in devDependencies.
 
 ## 3. Defaults and questions
@@ -51,8 +43,6 @@ Each item on the page gets a default from what you found. Only the items below m
 | Pre-commit entry | `gitHooks` | on when pre-commit, lefthook or hk is there without rulecast; `off` for husky, which init can't read; left out when rulecast is already in it | never |
 | CI | `ci` | an aside in the footer naming each `system` found: rulecast never edits CI. For `github-actions`, point to [Git hooks and CI](https://syv-ai.github.io/rulecast/guides/git-hooks-ci/); for any other, the same steps in its own syntax: install rulecast, then `rulecast doctor --ci` and `rulecast run --from-ref <base>` | never |
 | Conventions location | the config's `conventions`, else an existing folder such as `docs/conventions/`, else `primaryDoc` | that path | none of the three exists |
-| Linter rules | `linters.offered` | each on, with `--linters`: the errors the linter's own config reports reach the agent after each edit (ESLint's when it stops), and only the ones its edit caused. The row says how many rules the config makes errors and how many warnings will not be delivered | never |
-| Hook rules | `hooks.offered` | each checker on; `modifies: true` off (it changes files); `modifies: null` on or off once you have read its script; one with `sameAs` off, because the linter rule it names runs the same linter, after each edit; one with `neverFails` off, because it can't fail, and tell the developer: they may count it as a gate; `stages` with `commit-msg` off, because it checks the commit message, not the code; `stages` with `manual` off, because it runs only when asked for and may be slower than the stop check's timeout | you cannot read the script |
 | Generated paths | `generated` | each on, with `--generated` | never |
 | Vendored paths | `vendored` | each on, with `--vendored` | never |
 | Catalog rules | `catalog.rules` with `matching` above 0, `installed: false`, not in a pack, not metered | each on, with `--catalog` | never. A metered one waits for the llm answer and is `off` until then |
@@ -64,10 +54,6 @@ Each item on the page gets a default from what you found. Only the items below m
 
 The weekly stats summary row's `why` says what turning it on keeps, as the example page's does.
 
-A linter rule delivers only errors: to have a warning delivered, the developer makes it an error in the linter's config. Each finding carries the linter's own page for its lint rule as a link, until a doc section is mapped to that rule after setup (step 7).
-
-A hook rule runs when the agent stops, not after every edit, so a whole-project type checker is fine; only one slower than the stop check's timeout (`timeouts.verify_ms`, 60 s by default) is worth leaving off. After writing the config, `rulecast doctor --time` runs each such rule once over all its files, then all the rules together as a stop runs them, and says whether each fits; it can take minutes, so say so before running it. Show the developer any line it reports over the timeout, with its two ways out: a larger `timeouts.verify_ms`, or the rule switched off and the tool run from a git hook or CI job of its own.
-
 Stated conventions become candidates only when a pattern in the code can show them, at most five. One that names a generated path is not a candidate of its own: it joins that path's item, with a note that `AGENTS.md` says so too.
 
 The loop answer decides the loop-safety pack (`rulecast add loop-safety`) and `RULECAST_MODE=unattended` for those runs. The llm answer decides `--llm-model` and `--llm-provider`; the provider is your own harness's (`claude-code` in Claude Code). Without a yes, no llm rule is ever proposed.
@@ -78,7 +64,7 @@ Fill [setup-page.html](setup-page.html) to publish the page as an artifact (it i
 
 - `questions`: the open questions from step 3, with their options and why they are asked.
 - `tree`: the repository as setup touches it. Configs, where sessions start, the conventions file or folder, generated and vendored paths, the files that change (`package.json` and its lockfile too, when rulecast is added as a devDependency), and what is not touched.
-- `rules`: linter rules, hook rules, catalog rules, generated and vendored paths, each with its state. A linter rule's `text` gives its counts ("2 error rules, 1 warning not delivered"); a hook that is `off` for `sameAs` says which linter rule runs it instead.
+- `rules`: catalog rules, generated and vendored paths, each with its state.
 - `decisions`: the setup rows from step 3. `found` is what step 2 showed, or null. `value` is the default. `why` says what it means here. `detail` shows exactly what changes: run the dry run again with the default flags and take the file contents from its `changes[].content`. For the install row, `detail` is the exact command step 6 will run (for the standalone binary, the whole command shown there).
 - `candidates`: the stated conventions and memory corrections to draft as rules after setup.
 - `footer`: what to say ("**go ahead**, or name numbers to strike or change"), which questions need an answer either way, and what the developer does themselves, such as CI.
@@ -111,7 +97,7 @@ Only after the developer approves. First, install rulecast as approved, by runni
 These are the install row's three options. The hooks look for the project's `node_modules/.bin/rulecast` first, then for `rulecast` on the PATH, where the standalone binary and a global install both are, then in the standalone binary's install directory. Then, in each config's directory:
 
 ```sh
-rulecast init --agent <your adapter, e.g. claude-code> [--scope personal] [--linters linter/eslint,linter/ruff] [--hooks id,id] [--catalog id,id] [--generated path,path] [--vendored path,path] [--llm-model <the model they chose> --llm-provider <your harness, e.g. claude-code>] [--conventions docs/conventions/] [--weekly-summary]
+rulecast init --agent <your adapter, e.g. claude-code> [--scope personal] [--catalog id,id] [--generated path,path] [--vendored path,path] [--llm-model <the model they chose> --llm-provider <your harness, e.g. claude-code>] [--conventions docs/conventions/] [--weekly-summary]
 ```
 
 Pass `--weekly-summary` where the developer turned on the weekly stats summary. Pass `--agent` only where sessions start. In a config's directory where they don't, pass `--no-agents` instead: hooks there would never run, and the install where sessions start already reaches that config.
@@ -130,7 +116,7 @@ Then tell the developer what to commit: the files init named, and the files you 
 
 ## 7. Then
 
-**Doc sections for the linter rules.** init writes each linter rule without any. For each `candidates` entry the dry run listed, and each error rule you find discussed in the docs by reading them, propose one mapping, one at a time, with the section quoted in a line. The developer agrees or rejects each one; a rule left unmapped keeps the linter's own link. Add the agreed ones under that rule's `context_by_rule` in the config, keyed by the lint rule's id as the dry run listed it (`eqeqeq: "@docs/conventions.md#comparisons"`), then run `rulecast validate`. The mappings go in the config only, never in the docs.
+**Checks the project already runs.** The project's linters, type checker and git hooks already tell the agent what they find. When one of them enforces a convention the developer cares about, record it with `/rulecast:add-rule` as an `enforced_by: external` rule, so `rulecast audit` shows the convention is enforced and its examples prove it. Offer this once, after the candidates below; never for every lint rule.
 
 Draft each candidate the developer kept, one at a time: in Claude Code with `/rulecast:add-rule`, elsewhere with [DRAFT-RULES.md](DRAFT-RULES.md) for that one convention. Show each draft and get it approved on its own.
 

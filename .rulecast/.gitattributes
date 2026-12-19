@@ -1,0 +1,2 @@
+# Written by rulecast: two branches' review events merge by keeping both.
+review.jsonl merge=union

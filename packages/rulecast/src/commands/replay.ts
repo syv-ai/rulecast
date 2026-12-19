@@ -2,7 +2,6 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { parseArgs } from "node:util"
-
 import { claudeConfigDir, listSessions, projectTranscriptDirs, readSession } from "../adapters/claude-code/transcript"
 import { codexSessionsDir, listCodexSessions, readCodexSession } from "../adapters/codex/transcript"
 import { listPiSessions, piSessionsDir, readPiSession } from "../adapters/pi/transcript"
@@ -11,12 +10,13 @@ import { CONFIG_FILE } from "../core/config/load"
 import { createReferenceResolver } from "../core/delivery/resolve"
 import { detectionFor } from "../core/detection/context"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { UsageError } from "../core/errors"
 import { cacheHome } from "../core/home"
 import { meteredCalls, type ReplayResult, replay } from "../core/replay"
 import { fetchingRepos } from "../core/repos/provider"
+import { plural } from "../core/text"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
 
 const ADAPTERS = ["claude-code", "codex", "pi"]
 const DEFAULT_SESSIONS = 20
@@ -73,8 +73,6 @@ export interface ReplayDocument extends ReplayResult {
   /** Present instead of the counts when an llm replay was asked for without --yes. */
   estimate?: { calls: number }
 }
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 /** Characters of a finding's message shown; --format json has it whole. */
 const MESSAGE_PREVIEW = 90

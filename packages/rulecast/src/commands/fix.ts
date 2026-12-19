@@ -1,23 +1,24 @@
 import { randomBytes } from "node:crypto"
 import { chmod, lstat, readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
 import path from "node:path"
-
 import type { CompiledProject } from "../core/compile/project"
 import { type DetectorRule, isDetectorRule } from "../core/compile/rule"
 import { createReferenceResolver } from "../core/delivery/resolve"
 import { detectionFor } from "../core/detection/context"
 import { readSourceFile } from "../core/detection/per-rule"
 import type { DetectorRegistry } from "../core/detection/registry"
-import { selectDetectorRules } from "../core/detection/select"
-import { errorMessage } from "../core/errors"
+import { delivers, isDelivering, selectDetectorRules } from "../core/detection/select"
+import { errorMessage, UsageError } from "../core/errors"
 import { runExamples } from "../core/examples"
 import { unifiedDiff } from "../core/fix/diff"
 import { type FixSite, fixPasses, MAX_PASSES } from "../core/fix/passes"
 import { cacheHome, ensureProjectState } from "../core/home"
 import { displayPath } from "../core/projects"
+import { plural } from "../core/text"
 import type { Delivery } from "../core/types"
 import type { CliIo } from "./main"
 import {
+  candidateUsage,
   checkRun,
   compileRun,
   exitCodeForChecks,
@@ -27,7 +28,6 @@ import {
   routeRun,
   type SelectedFiles,
 } from "./run"
-import { UsageError } from "./usage"
 
 interface FixArgs {
   run: RunArgs
@@ -50,6 +50,7 @@ export function parseFixArgs(args: string[]): FixArgs {
   if (run.session !== null) throw new UsageError("--session does not apply to fix")
   if (run.summary) throw new UsageError("--summary does not apply to fix")
   if (run.quiet) throw new UsageError("--quiet does not apply to fix")
+  if (run.records !== null) throw new UsageError("--records does not apply to fix")
   if (run.ref !== null) throw new UsageError("--ref only applies to try-repo")
   if (run.leading.length > 1) throw new UsageError(`unexpected arguments: ${run.leading.slice(1).join(" ")}`)
   if (run.files === null && !run.allFiles && run.fromRef === null) {
@@ -57,8 +58,6 @@ export function parseFixArgs(args: string[]): FixArgs {
   }
   return { run, dryRun }
 }
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 /** "fixed 37 findings in 12 files (python/logger-not-print ×30, react/x ×7)". */
 function summaryLine(fixed: readonly FixSite[], files: number, dryRun: boolean): string {
@@ -177,10 +176,9 @@ export async function fixCommand(root: string, args: string[], registry: Detecto
     registry,
     io,
   )
-  if (
-    ruleId !== null &&
-    !projects.some(({ project }) => project.rules.some((rule) => rule.id === ruleId && rule.fixable))
-  ) {
+  const named = projects.flatMap(({ project }) => project.rules).filter((rule) => rule.id === ruleId)
+  if (ruleId !== null && named.length > 0 && !named.some(delivers)) throw candidateUsage(ruleId)
+  if (ruleId !== null && !named.some((rule) => rule.fixable && delivers(rule))) {
     const warnings = projects[0]!.project.diagnostics
       .filter((diagnostic) => diagnostic.rule === ruleId && diagnostic.level === "warning")
       .map((diagnostic) => diagnostic.message)
@@ -276,10 +274,10 @@ async function fixProject(
   // A fix is applied to code nobody reviews line by line, so it is proven on the rule's own
   // examples first, every time: `rulecast test` may not have been run since the rule last changed.
   const usable: DetectorRule[] = []
-  const candidates = project.rules
+  const fixing = project.rules
     .filter(isDetectorRule)
-    .filter((rule) => rule.enabled && rule.fixable && (ruleId === null || rule.id === ruleId))
-  for (const rule of candidates) {
+    .filter((rule) => isDelivering(rule) && rule.fixable && (ruleId === null || rule.id === ruleId))
+  for (const rule of fixing) {
     const examples = await runExamples({ detection, rule, timeoutMs })
     // The good and bad examples, and the fix check on each bad one: a `baseline` example tests the
     // rule's sense of new against pre-existing, which says nothing about what the fix writes.

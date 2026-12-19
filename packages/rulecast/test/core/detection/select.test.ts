@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 
-import { selectDetectorRules, selectTouchRules } from "../../../src/core/detection/select"
+import { isDelivering, selectDetectorRules, selectTouchRules } from "../../../src/core/detection/select"
 import { rule } from "../../helpers/rules"
 
 const tsx = rule({ id: "tsx", files: "^src/.*\\.tsx$" })
@@ -41,5 +41,13 @@ describe("enabled: false", () => {
     expect(selectDetectorRules([off], "edit", ["src/a.tsx"], new Set())).toEqual([])
     expect(selectDetectorRules([off], "verify", ["src/a.tsx"], new Set())).toEqual([])
     expect(selectTouchRules([off], ["src/a.tsx"], new Set(), new Set())).toEqual([])
+  })
+})
+
+describe("isDelivering", () => {
+  test("a rule delivers now when it is switched on and not a candidate", () => {
+    expect(isDelivering(rule({ id: "on" }))).toBe(true)
+    expect(isDelivering(rule({ id: "off", enabled: false }))).toBe(false)
+    expect(isDelivering(rule({ id: "dark", severity: "candidate" }))).toBe(false)
   })
 })

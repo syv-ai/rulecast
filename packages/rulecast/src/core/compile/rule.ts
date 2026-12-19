@@ -13,6 +13,7 @@ import {
   ReferenceSyntaxError,
 } from "../references"
 import { CORE_VARIABLES, REMOVED_VARIABLES, templateVariables } from "../template"
+import { plural } from "../text"
 import type { Match, Severity } from "../types"
 import { isOlder, requiresNewerMessage, VERSION } from "../version"
 
@@ -74,6 +75,31 @@ export interface CompiledRule {
    * `validate` and `test` report differently from a rule that declared an empty set.
    */
   examples: RuleExamples | null
+  /**
+   * `enforced_by`: what enforces the convention when no rulecast detector does. Such a rule has no
+   * detector and no stages, so no hook, stats or run path ever selects it; `proofRule` is the only
+   * way its examples run. null for a detector or touch rule.
+   */
+  enforcedBy: EnforcedBy | null
+  provenance: Provenance | null
+}
+
+/**
+ * `external`: another tool's check, `run` as the project wires it, with `proof` the `command`
+ * detector its examples are run through. `structure`: an API or type that makes the mistake
+ * impossible, so there is nothing to run.
+ */
+export type EnforcedBy =
+  | { kind: "external"; run: string[]; proof: CompiledDetector }
+  | { kind: "structure"; note: string }
+
+export interface Provenance {
+  /** The correction the rule came from, as one sentence about the code. */
+  correction: string
+  /** Where: a session, a pull request, a commit. */
+  from: string | null
+  /** Why no higher layer of the ladder (core/compile/layer.ts) holds the convention. */
+  notHigher: string | null
 }
 
 /**
@@ -89,6 +115,62 @@ export type TouchRule = CompiledRule & { detector: null }
 /** Whether this rule runs a detector, as a type guard so the narrowing survives a filter. */
 export function isDetectorRule(rule: CompiledRule): rule is DetectorRule {
   return rule.detector !== null
+}
+
+/**
+ * The detector rule a rule's examples run through: the one owner of that, for `rulecast test` and
+ * `rulecast audit`. A detector rule is its own; an external rule's is its tool, run as a `command`
+ * at verify; a structure or touch rule has none.
+ */
+export function proofRule(rule: CompiledRule): DetectorRule | null {
+  if (isDetectorRule(rule)) return rule
+  if (rule.enforcedBy?.kind !== "external") return null
+  return { ...rule, detector: rule.enforcedBy.proof, message: rule.name, stages: ["verify"] }
+}
+
+/**
+ * Detectors removed in 0.22.0: a check another tool runs is recorded with `enforced_by: external`,
+ * and its own output explains itself, so rulecast no longer runs linters or git hooks as rules.
+ */
+const REMOVED_DETECTORS = new Set(["linter", "hook"])
+
+/** Keys only a rule rulecast runs can use, refused on an `enforced_by` rule. */
+const DETECTOR_ONLY_KEYS = ["message", "stages", "scope", "refuse_write", "expect", "context_by_rule"] as const
+
+/**
+ * An `enforced_by` rule's enforcer, or why it cannot be one. The external check is parsed by the
+ * `command` detector's own schema, which owns what a run, an output and exit codes may be.
+ */
+async function compileEnforcedBy(
+  data: RuleEntry & { name: string },
+  context: RuleContext,
+): Promise<EnforcedBy | string> {
+  const enforced = data.enforced_by!
+  if (data.detect) return "enforced_by replaces detect: use one"
+  const runBy = "external" in enforced ? "its own tool" : "nothing"
+  for (const key of DETECTOR_ONLY_KEYS) {
+    if (data[key] !== undefined) return `${key} applies to rules rulecast runs; this one is run by ${runBy}`
+  }
+  if (!data.context?.length) return "enforced_by needs context: the section that states the convention it enforces"
+  if ("structure" in enforced) {
+    if (data.examples) return "a structure rule has nothing to run its examples through"
+    return { kind: "structure", note: enforced.structure }
+  }
+  if ((data.examples?.baseline ?? []).length > 0) {
+    return "baseline examples judge an edit; an external check judges a file"
+  }
+  const implementation = context.registry.get("command")
+  if (!implementation) return 'enforced_by: external needs the "command" detector'
+  const { run, cwd, output, rules, exit_codes } = enforced.external
+  const raw = { run, output: output ?? "exit", cwd, rules, exit_codes }
+  const defined = Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== undefined))
+  const parsed = await parseReportedAsync(implementation.schema, defined, "enforced_by.external")
+  if (!parsed.success) return parsed.message
+  return {
+    kind: "external",
+    run,
+    proof: { kind: "command", config: parsed.data, captures: implementation.captures(parsed.data) },
+  }
 }
 
 export interface RuleInput {
@@ -136,6 +218,22 @@ export function requiresNewer(raw: unknown): string | null {
 export const FIX_WITHOUT_EXAMPLE =
   "fix ignored: a rule with fix needs at least one bad example for rulecast test to apply it to"
 
+/**
+ * Why a `severity: candidate` rule cannot be one, or null. A candidate keeps its stages, detector and
+ * examples, so promoting it is one word; it delivers nothing (dark launch), so whatever acts on a
+ * delivery contradicts it, and only a detector can be backtested.
+ */
+function candidateProblem(data: RuleEntry, context: RuleContext): string | null {
+  if (data.severity !== "candidate") return null
+  if (!data.detect) return "a candidate needs a detector to backtest"
+  const id = data.alias ?? data.id
+  if (data.escalate === true || context.config.unattended.escalate.includes(id)) {
+    return "a candidate delivers nothing to escalate"
+  }
+  if (data.refuse_write !== undefined && data.refuse_write !== false) return "a candidate delivers nothing to refuse"
+  return null
+}
+
 /** A ready rule with what `validate` should warn about it, or the diagnostic message that disables it. */
 export async function compileRule(
   input: RuleInput,
@@ -145,14 +243,27 @@ export async function compileRule(
   const tooNew = requiresNewer(data)
   if (tooNew !== null) return tooNew
 
+  const candidate = candidateProblem(data, context)
+  if (candidate !== null) return candidate
+
   const warnings: string[] = []
+  let enforcedBy: EnforcedBy | null = null
+  if (data.enforced_by) {
+    const compiled = await compileEnforcedBy(data, context)
+    if (typeof compiled === "string") return compiled
+    enforcedBy = compiled
+  }
   let detector: CompiledDetector | null = null
   let hasFix = false
   let defaultStages: Stage[] = ["touch"]
   if (data.detect) {
     const [kind, rawConfig] = Object.entries(data.detect)[0]!
     const implementation = context.registry.get(kind)
-    if (!implementation) return `unknown detector "${kind}"`
+    if (!implementation) {
+      return REMOVED_DETECTORS.has(kind)
+        ? `unknown detector "${kind}": removed in 0.22.0, use enforced_by: external`
+        : `unknown detector "${kind}"`
+    }
     // Asked of the detector, not of its kind name: a plugin that can fix needs no edit here.
     if (
       implementation.fixable === undefined &&
@@ -171,7 +282,8 @@ export async function compileRule(
     defaultStages = implementation.events(parsed.data)
     hasFix = implementation.fixable?.(parsed.data) === true
   }
-  const stages: Stage[] = data.stages ?? context.config.defaultStages ?? defaultStages
+  // An enforced_by rule is never selected for an event: its enforcer runs elsewhere.
+  const stages: Stage[] = enforcedBy !== null ? [] : (data.stages ?? context.config.defaultStages ?? defaultStages)
 
   if (stages.includes("commit-msg")) {
     // A commit message is no file in the project: rulecast run --commit-msg hands it to the
@@ -231,7 +343,7 @@ export async function compileRule(
     ])
     const unknown = templateVariables(data.message).find((name) => !known.has(name))
     if (unknown) return `unknown template variable "${unknown}"`
-  } else {
+  } else if (enforcedBy === null) {
     if (data.refuse_write) return "refuse_write needs detect: there is nothing to refuse a write for"
     if (data.scope) return "scope needs detect: there is nothing to classify"
     if (data.examples) return "examples need detect: there is nothing to run them against"
@@ -285,11 +397,8 @@ export async function compileRule(
     if (detector === null || !detector.captures.includes("ruleId")) {
       return `context_by_rule needs a detector that reports rule ids; ${detector?.kind ?? "a rule without detect"} does not`
     }
-    const checkRuleId = context.registry.get(detector.kind)?.checkRuleId
     for (const [ruleId, value] of Object.entries(data.context_by_rule)) {
       const prefix = `context_by_rule.${ruleId}: `
-      const problem = checkRuleId?.(detector.config, ruleId) ?? null
-      if (problem !== null) return `${prefix}${problem}`
       const root = input.contextByRuleRoot ?? input.contextRoot
       const specs = await compileReferences(Array.isArray(value) ? value : [value], context, root, prefix)
       if (typeof specs === "string") return specs
@@ -335,6 +444,15 @@ export async function compileRule(
     contextByRule,
     fixable: hasFix && bad.length > 0,
     examples: data.examples ?? null,
+    enforcedBy,
+    provenance:
+      data.provenance === undefined
+        ? null
+        : {
+            correction: data.provenance.correction,
+            from: data.provenance.from ?? null,
+            notHigher: data.provenance.not_higher ?? null,
+          },
   }
   return { rule, warnings }
 }
@@ -409,8 +527,6 @@ function lineCount(code: string): number {
   const lines = code.split(/\r?\n/)
   return Math.max(1, lines.at(-1) === "" ? lines.length - 1 : lines.length)
 }
-
-const plural = (count: number, word: string) => `${count} ${count === 1 ? word : `${word}s`}`
 
 const lines = (code: string) => plural(lineCount(code), "line")
 

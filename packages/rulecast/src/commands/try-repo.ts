@@ -6,13 +6,13 @@ import path from "node:path"
 import { compile } from "../core/compile/project"
 import { readConfigData, readManifest } from "../core/config/load"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { UsageError } from "../core/errors"
 import { fetchCheckout } from "../core/repos/fetch"
 import { repoLabel } from "../core/repos/layout"
 import { fixedRepo } from "../core/repos/provider"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
 import { executeRun, parseRunArgs } from "./run"
-import { UsageError } from "./usage"
 
 const isDirectory = (file: string) => existsSync(file) && statSync(file).isDirectory()
 
@@ -40,6 +40,8 @@ export async function tryRepoCommand(
   const [repo, ruleId, ...extra] = run.leading
   if (repo === undefined) throw new UsageError("try-repo needs a repository path or URL")
   if (run.quiet) throw new UsageError("--quiet does not apply to try-repo")
+  // Foreign rules: their records would be evidence about a harness the project does not have.
+  if (run.records !== null) throw new UsageError("--records does not apply to try-repo")
   if (extra.length > 0) throw new UsageError(`unexpected arguments: ${extra.join(" ")}`)
 
   const local = path.resolve(io.cwd, repo)

@@ -261,6 +261,7 @@ describe("sidebar", () => {
       "Writing rules",
       "Adopting rules",
       "Git hooks and CI",
+      "The harness loop",
       "Using it with your agent",
     ])
   })

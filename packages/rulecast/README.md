@@ -56,7 +56,7 @@ https://syv-ai.github.io/rulecast/agents/SETUP.md
 and follow it.
 ```
 
-The agent reads your repo, docs and agent memories, then shows you one page: the rules that fit (from your linters, your git hooks, generated code) and the few questions only you can answer. Nothing is written until you approve.
+The agent reads your repo, docs and agent memories, then shows you one page: the rules that fit (generated code, vendored code, the conventions your docs state) and the few questions only you can answer. Nothing is written until you approve.
 
 Agent hooks run in Claude Code, Pi and Codex. For an existing rulecast config:
 
@@ -71,6 +71,8 @@ requires reviewing and trusting hooks in `/hooks`. Pi and Codex check after writ
 not before them. See [agent setup and limitations](https://github.com/syv-ai/rulecast/blob/main/guides/agents.md).
 
 Most rules come later, one at a time: when the agent makes a mistake that shouldn't happen again, run `/rulecast:add-rule`.
+
+Now and then, run `/rulecast:review`. It looks at what the hooks, CI and your corrections recorded since the last review, and proposes changes: quiet a noisy rule, make one block, turn a correction into a rule. You decide each one. [The harness loop](https://github.com/syv-ai/rulecast/blob/main/guides/harness-loop.md) explains how.
 
 ## A rule
 
@@ -95,15 +97,13 @@ repos:
 - `message` is what the agent reads. Named capture groups become template variables.
 - `context` is the doc section delivered with the finding.
 
-More in [Writing rules](https://github.com/syv-ai/rulecast/blob/main/guides/writing-rules.md): refusing a write, linters with their docs, turning a rule off.
+More in [Writing rules](https://github.com/syv-ai/rulecast/blob/main/guides/writing-rules.md): refusing a write, recording the checks you already run, turning a rule off. `rulecast audit` lists every rule with what enforces it and whether its examples prove it.
 
 ## Detectors
 
 | Detector | Catches | Default stages |
 |---|---|---|
-| `linter` | Errors from ruff, oxlint, eslint or gitleaks under the project's own config, each with its doc section | `edit, verify`; `verify` for eslint |
 | `command` | Whatever a tool or script reports (SARIF, JSON, checkstyle, `file:line:` lines…): type checkers, dead-code finders, scanners [by config](https://github.com/syv-ai/rulecast/blob/main/agents/reference/tool-recipes.md) | `edit, verify`; `verify` with `scope: project` |
-| `hook` | A hook your `.pre-commit-config.yaml` or `lefthook.yml` already declares | `verify` |
 | `ast-grep` | Structure, not text: a call shape, a swallowed exception | `edit, verify` |
 | `regex` | A pattern in the file's text | `edit, verify` |
 | `path` | The file's path alone: "never edit `src/client/`" | `edit, verify` |
@@ -115,14 +115,16 @@ More in [Writing rules](https://github.com/syv-ai/rulecast/blob/main/guides/writ
 
 | Command | Does |
 |---|---|
-| `rulecast init` | Set rulecast up: config, settings, your existing git hooks as rules, agent hooks |
+| `rulecast init` | Set rulecast up: config, settings, catalog rules, agent hooks |
 | `rulecast install` / `uninstall` | Add (or upgrade) the agent hooks and fetch missing rule repos, or remove the hooks |
 | `rulecast run` | Check staged files (the default), changed files, or everything |
 | `rulecast fix` | Apply regex and ast-grep rules' fixes; `--dry-run` prints the diff |
 | `rulecast list` | Show every configured rule: where it comes from, what it matches, what it cites |
 | `rulecast add` | Add catalog rules or packs, such as loop-safety, to the nearest config |
 | `rulecast test` | Run each rule's good/bad examples; `--against` and `--history` say how much it would flag |
+| `rulecast audit` | Every rule's enforcer, proven on its examples, and the written conventions no rule covers |
 | `rulecast stats` | Per-rule outcomes from agent sessions: fired, fixed, ignored, noisy |
+| `rulecast review` | Proposals from the evidence since the last review: repair, demote, promote, graduate |
 | `rulecast validate` | Check the config (and a rules manifest) and print diagnostics |
 | `rulecast doctor` | Compile, check the environment and hooks, dry-run every rule, size touch context; exits 2 on errors, and with `--ci` also on a setup that would run degraded |
 
@@ -164,7 +166,7 @@ The edit hook is budgeted at p95 under 500 ms on a 30-rule project with warm cac
 
 ## Status
 
-0.21. Before 1.0 the config format and `rulecast run`'s output may change.
+0.22. Before 1.0 the config format and `rulecast run`'s output may change.
 
 Next: adapters for Cursor and OpenCode; Biome; an Azure OpenAI provider.
 

@@ -102,12 +102,18 @@ describe("rulecast test --history", () => {
   test("--max-rate fails a rule that fires in more of enough commits than it allows", async () => {
     const root = await createRepo({ ".rulecast-config.yaml": localConfig([httpException]), [PY]: "x = 0\n" })
     for (let n = 1; n <= 12; n++) {
-      await writeFile(path.join(root, PY), `x = ${n}\n${"raise HTTPException(1)\n".repeat(n % 2)}`)
+      await writeFile(path.join(root, PY), `x = ${n}\n${"raise HTTPException(1)\n".repeat(n % 3 === 0 ? 1 : 0)}`)
       await git(root, "commit", "-q", "-am", `change ${n}`)
     }
     const result = await runCli(root, ["test", RULE, "--history", "--max-rate", "0.2", "--format", "json"])
     expect(result.code).toBe(1)
-    expect(json(result.stdout).rules[0].history).toMatchObject({ commits: 12, commitsFired: 6, exceeded: true })
+    expect(json(result.stdout).rules[0].history).toMatchObject({
+      commits: 12,
+      commitsFired: 4,
+      // To four decimals, as every rate in JSON (D52).
+      rate: 0.3333,
+      exceeded: true,
+    })
   })
 
   describe("a rule that costs money per file", () => {

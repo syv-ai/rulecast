@@ -15,10 +15,10 @@ export const STAGED_DIR = ".rulecast-staged-"
  * detector get it three ways:
  *
  * - **`guards`** (`regex`, `path`, `ast-grep`) already read only through `read`.
- * - **`takesContent`** (ruff, eslint, `llm`) are run with `fromDisk: false`: they read through
+ * - **`takesContent`** (`llm`) are run with `fromDisk: false`: they read through
  *   `read` and hand the text to their tool under the file's real path, so configuration keyed on
  *   that path still applies.
- * - **`wholeProject`** (a `command` rule with `scope: project`, a `hook`) need the real tree — its
+ * - **`wholeProject`** (a `command` rule with `scope: project`) need the real tree — its
  *   imports, venv and node_modules — which a scratch copy does not have. They run on the working
  *   tree when their files there equal the content, and are skipped with a warning when not. Never
  *   by stashing: a stash under a running agent can lose its work.

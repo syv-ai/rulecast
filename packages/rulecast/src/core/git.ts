@@ -84,6 +84,12 @@ export async function headCommit(cwd: string): Promise<string | null> {
   return result.ok ? result.stdout.trim() : null
 }
 
+/** The branch HEAD is on, an unborn one included; null on a detached HEAD or outside a repository. */
+export async function currentBranch(cwd: string): Promise<string | null> {
+  const result = await git(cwd, ["symbolic-ref", "--short", "-q", "HEAD"])
+  return result.ok ? result.stdout.trim() : null
+}
+
 /** A repo-relative file's content at a commit, or null when it does not exist there. */
 export async function fileAtCommit(cwd: string, commit: string, file: string): Promise<string | null> {
   const result = await git(cwd, ["show", `${commit}:./${file}`])

@@ -32,6 +32,8 @@ export function rule(overrides: Overrides): CompiledRule {
     contextByRule: new Map(),
     fixable: false,
     examples: null,
+    enforcedBy: null,
+    provenance: null,
     matches: (file) => include.test(file),
     ...rest,
   }

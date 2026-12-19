@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises"
 import { constants } from "node:os"
 import path from "node:path"
 import { parseArgs } from "node:util"
-
 import { ADAPTERS } from "../adapters"
 import {
   BASELINE_FILE,
@@ -14,7 +13,7 @@ import {
 } from "../core/baseline/committed"
 import { INSTALL_COMMAND, installDir, pinnedInstallCommand } from "../core/binary-home"
 import { type CompiledProject, compile, diagnosticText, projectFilter } from "../core/compile/project"
-import { type DetectorRule, isDetectorRule } from "../core/compile/rule"
+import { type CompiledRule, type DetectorRule, isDetectorRule } from "../core/compile/rule"
 import { CONFIG_FILE } from "../core/config/load"
 import { type ActiveMode, ciVariable } from "../core/config/mode"
 import { createReferenceResolver, type ReferenceResolver } from "../core/delivery/resolve"
@@ -25,10 +24,11 @@ import { type DetectionContext, detectionFor } from "../core/detection/context"
 import { readSourceFile } from "../core/detection/per-rule"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { runDetection } from "../core/detection/run"
-import { errorMessage } from "../core/errors"
+import { delivers, isDelivering } from "../core/detection/select"
+import { errorMessage, UsageError } from "../core/errors"
 import { typedByPath } from "../core/files"
 import { FINDING_ID_VERSION } from "../core/finding-id"
-import { allFiles, isShallow, mergeBase, repositoryTop } from "../core/git"
+import { allFiles, isShallow, mergeBase } from "../core/git"
 import { cacheHome, ensureProjectState } from "../core/home"
 import { runPipeline } from "../core/pipeline"
 import { configRootsAbove } from "../core/projects"
@@ -41,18 +41,8 @@ import { type FindingsLog, readFindingsLog, readWeeklyRollup } from "../core/sta
 import { earliest } from "../core/stats/order"
 import { rulesRun } from "../core/stats/runs"
 import type { WeekRow } from "../core/stats/weekly"
+import { plural } from "../core/text"
 import { isOlder, VERSION } from "../core/version"
-import {
-  FILE_TEMPLATE,
-  findLefthookJob,
-  lefthookCommand,
-  lefthookDump,
-  preCommitHookScope,
-} from "../detectors/hook/resolve"
-import { type HookConfig, hookName } from "../detectors/hook/schema"
-import { filesSaid, filterText, type RuleFilter, verdictOf } from "../detectors/hook/scope"
-import { rebaseJob } from "../init/hooks"
-import { coveredByHooks } from "./doctor-covered"
 import { agentHookChecks, hooksWithoutProject, installRemedy, judgedGuard, unfetchedRepos } from "./doctor-hooks"
 import {
   configLabel,
@@ -67,7 +57,6 @@ import {
 } from "./install"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
 
 /** `info` is said and not counted: it changes no exit code. */
 type Level = "ok" | "warning" | "error" | "skipped" | "info"
@@ -128,10 +117,6 @@ function missingNames(groups: string[]): string {
         : group,
   )
   return [...new Set(names)].join(", ")
-}
-
-function plural(count: number, noun: string): string {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`
 }
 
 /** "unattended — from RULECAST_MODE=unattended; up to 10 blocked stops per prompt". */
@@ -256,17 +241,12 @@ export async function doctorCommand(
     env: io.env,
     timeoutMs: CHECK_TIMEOUT_MS,
   })
-  const everyChange = await everyChangeHooks(project, AbortSignal.timeout(CHECK_TIMEOUT_MS))
-  if (results.length > 0 || everyChange.length > 0) {
+  if (results.length > 0) {
     io.stdout("\nenvironment\n")
     for (const result of results) {
       count(result.level)
       const rules = result.level === "ok" ? "" : naming(result.rules)
       io.stdout(line(result.level, result.what, `${result.detail}${rules}`))
-    }
-    for (const result of everyChange) {
-      count(result.level)
-      io.stdout(line(result.level, result.rule, result.detail))
     }
   }
   // Rules that cannot run here: said once, above, and not timed again (--time).
@@ -417,11 +397,10 @@ export async function doctorCommand(
       io.stdout(line(check.level, check.what, check.detail))
     }
   }
-  // The dry run and --time run the project's tools, a formatter hook among them, which rewrites files
-  // until it is put back. Ctrl-C there ends the tools (core/detection/tool.ts forwards it), lets the
-  // rule being run put back what it changed, and stops before the next.
+  // The dry run and --time run the project's tools. Ctrl-C there ends the tools
+  // (core/detection/tool.ts forwards it) and stops before the next rule.
   const stop: { signal: NodeJS.Signals | null } = { signal: null }
-  // Ends the detection running now, so a hook rule does not go on to its next hook's tool.
+  // Ends the detection running now, so a rule does not go on to its next tool.
   const cancel = new AbortController()
   const interrupt = (signal: NodeJS.Signals) => {
     stop.signal ??= signal
@@ -469,16 +448,8 @@ export async function doctorCommand(
     for (const signal of INTERRUPTS) process.off(signal, interrupt)
   }
   if (stop.signal !== null) {
-    io.stderr("rulecast: doctor interrupted; the tools it ran have stopped, and files they changed are put back\n")
+    io.stderr("rulecast: doctor interrupted; the tools it ran have stopped\n")
     return 128 + constants.signals[stop.signal]
-  }
-
-  if ("files" in listed) {
-    const covered = await coveredByHooks(project, listed.files, AbortSignal.timeout(CHECK_TIMEOUT_MS)).catch(() => [])
-    if (covered.length > 0) {
-      io.stdout("\nalready in the git hooks\n")
-      for (const result of covered) io.stdout(line(result.level, result.rule, result.detail))
-    }
   }
 
   const history = await historyReport(project, findingsLog, stateDir, registry)
@@ -523,7 +494,7 @@ async function budgetLines(
   const lines: { rule: string; level: Level; detail: string }[] = []
   let since = ""
   const kinds = new Set(
-    project.rules.flatMap((rule) => (rule.enabled && rule.detector !== null ? [rule.detector.kind] : [])),
+    project.rules.flatMap((rule) => (isDelivering(rule) && rule.detector !== null ? [rule.detector.kind] : [])),
   )
   for (const kind of kinds) {
     const budget = registry.get(kind)?.fileBudget?.(settings)
@@ -579,7 +550,7 @@ async function historyReport(
   }
   const lines: { rule: string; level: Level; detail: string }[] = []
   for (const rule of project.rules) {
-    if (!rule.enabled || rule.detector === null) continue
+    if (!isDelivering(rule) || rule.detector === null) continue
     const times = fired.get(rule.id) ?? 0
     const ran = runs.get(rule.id) ?? 0
     if (times > 0) {
@@ -607,112 +578,6 @@ async function historyReport(
     ...(budgets.lines.length > 0 ? [`debug log since ${budgets.since}`] : []),
   ]
   return { heading: `history (${sources.join("; ")})`, lines: [...lines, ...budgets.lines] }
-}
-
-/** A rule that picks no files of its own: every change reaches its detector. */
-const unfiltered = ({ patterns }: DetectorRule) =>
-  patterns.files === "" &&
-  patterns.types.every((tag) => tag === "file") &&
-  patterns.typesOr.length === 0 &&
-  patterns.excludeTypes.length === 0
-
-/**
- * Hook rules that run a whole-project hook on every change, docs included: the hook does not get
- * the files it is run on (always_run, pass_filenames: false, a lefthook job with no files
- * template), and the rule names no files. pre-commit still skips a pass_filenames: false hook when
- * no file matches its filter, so only one with none counts. hk applies a step's glob and types to
- * the files it is given, so its rules are not here. Also, as information, the rules of pre-commit
- * hooks that do get their files and have a filter the rule could take: the detector narrows to it,
- * but the rule still selects every file.
- */
-async function everyChangeHooks(
-  project: CompiledProject,
-  signal: AbortSignal,
-): Promise<{ rule: string; detail: string; level: "warning" | "info" }[]> {
-  const rules = project.rules.filter(
-    (rule): rule is DetectorRule =>
-      isDetectorRule(rule) && rule.enabled && rule.detector.kind === "hook" && unfiltered(rule),
-  )
-  if (rules.length === 0) return []
-  const top = await repositoryTop(project.root).catch(() => project.root)
-  const relative = path.relative(top, project.root)
-  const prefix = relative === "" ? "" : `${relative.split(path.sep).join("/")}/`
-  const found: { rule: string; detail: string; level: "warning" | "info" }[] = []
-  const say = (rule: DetectorRule, hook: string, detail: string) =>
-    found.push({ rule: rule.id, detail: `runs ${hook} on every change, docs included${detail}`, level: "warning" })
-  const NAME_THEM = "add `files` or `types_or` to the rule naming the files it checks"
-  const NONE = `, and the hook names no files or types; ${NAME_THEM}`
-  const UNKNOWN = `, and the hook's manifest isn't on disk, so its filter is unknown; ${NAME_THEM}`
-  const WHOLE = `, and the hook's files and types take in every file in this project; ${NAME_THEM}`
-  const only = (said: string, filter: RuleFilter) =>
-    `; its hook only cares about ${said}; add ${filterText(filter)} to the rule to run it only then`
-  let dump: unknown
-  for (const rule of rules) {
-    const config = rule.detector.config as HookConfig
-    try {
-      if (config["pre-commit"] !== undefined) {
-        const scope = await preCommitHookScope(top, config["pre-commit"])
-        if (scope === null) continue
-        const hook = hookName(config)
-        if (scope.filter === null) {
-          // A remote hook with no clone and no filter of its own in the config.
-          if (scope.alwaysRun === true) say(rule, hook, UNKNOWN)
-          continue
-        }
-        const verdict = verdictOf(scope.filter, prefix)
-        // pre-commit skips a pass_filenames: false hook itself when no file matches its filter.
-        const whatever = scope.alwaysRun === true || scope.passFilenames === false
-        if (verdict.kind === "none" && whatever) say(rule, hook, NONE)
-        else if (verdict.kind === "whole" && whatever) say(rule, hook, WHOLE)
-        else if (scope.alwaysRun !== true) {
-          // pre-commit gives the hook only its filter's files, and the detector narrows to them too,
-          // but the rule still selects the rest: `rulecast list` and what a stop takes say so.
-          if (verdict.kind === "filter") {
-            found.push({
-              rule: rule.id,
-              // A pass_filenames: false hook is given no files: its filter only decides when it runs.
-              detail: `selects every file, but its hook ${hook} ${scope.passFilenames === false ? `only runs when ${filesSaid(verdict.rule)} changed` : `is only given ${filesSaid(verdict.rule, true)}`}; add ${filterText(verdict.rule)} to the rule so it selects the same`,
-              level: "info",
-            })
-          }
-        } else if (verdict.kind === "filter") {
-          const said =
-            verdict.left === null
-              ? filesSaid(verdict.rule, true)
-              : `${filesSaid(verdict.rule, true)}, narrowed further by ${verdict.left.parts}, which a rule can't match (${verdict.left.why})`
-          say(rule, hook, only(said, verdict.rule))
-        } else if (verdict.kind === "left") {
-          say(
-            rule,
-            hook,
-            `; its hook's filter, ${verdict.parts}, can't be matched by a rule (${verdict.why}); ${NAME_THEM}`,
-          )
-        }
-      } else if (config.lefthook !== undefined) {
-        if (dump === undefined) {
-          const command = await lefthookCommand(project.root, top, signal)
-          dump = command === null ? null : await lefthookDump(command, top, signal)
-        }
-        const job = findLefthookJob(dump, config.lefthook)
-        if (job === null || FILE_TEMPLATE.test(job.run)) continue
-        const root = job.root === "" ? "" : `${job.root}/`
-        const rebased = rebaseJob(job.globs, root, prefix)
-        if (job.globs.length === 0 && root === "") say(rule, config.lefthook, NONE)
-        else if (!("files" in rebased)) continue
-        else if (rebased.files === null) say(rule, config.lefthook, WHOLE)
-        else {
-          const where =
-            job.globs.length === 0
-              ? `files under ${root}`
-              : `files matching ${job.globs.join(" or ")}${root === "" ? "" : ` under ${root}`}`
-          say(rule, config.lefthook, only(where, { files: rebased.files }))
-        }
-      }
-    } catch {
-      // The environment checks above say what is wrong with the hook manager.
-    }
-  }
-  return found
 }
 
 /** "2026-03-02 (228 days ago)": a date says when, the count says whether to worry. */
@@ -824,7 +689,7 @@ interface DryRunLine {
   failed?: boolean
 }
 
-/** What doctor stops on, once the rule being run has ended and put back what it changed. */
+/** What doctor stops on, once the rule being run has ended. */
 const INTERRUPTS = ["SIGINT", "SIGTERM"] as const
 
 const DRY_RUN_FOOTER = "the dry run tries one file per rule; rulecast run --all-files checks them all"
@@ -859,10 +724,20 @@ async function dryRun(
       lines.push({ rule: rule.id, level: "skipped", detail: "disabled" })
       continue
     }
+    if (!delivers(rule)) {
+      lines.push({ rule: rule.id, level: "skipped", detail: "candidate: backtest only, delivers nothing" })
+      continue
+    }
     // isDetectorRule, not `rule.detector === null`: narrowing the property does not narrow the
     // rule, and runDetection below takes a rule whose detector is known to be there.
     if (!isDetectorRule(rule)) {
-      lines.push({ rule: rule.id, level: "ok", detail: "context only, nothing to run" })
+      const detail =
+        rule.enforcedBy?.kind === "external"
+          ? "enforced by an external check, not run by rulecast: rulecast audit proves it"
+          : rule.enforcedBy?.kind === "structure"
+            ? "enforced by structure, nothing to run"
+            : "context only, nothing to run"
+      lines.push({ rule: rule.id, level: "ok", detail })
       continue
     }
     // A commit-msg rule judges a message, not the project's files (#79).
@@ -1029,6 +904,9 @@ interface Neighbour {
   label: string
 }
 
+/** A rule whose context the hook sends when a file it matches is first opened. */
+const sendsOnTouch = (rule: CompiledRule) => isDelivering(rule) && rule.stages.includes("touch")
+
 /**
  * The other projects a hook runs for this project's files: the configs above each file's directory,
  * as `projectsForFiles` finds them, this one left out. Compiled from the cache only, as the hooks do.
@@ -1041,7 +919,7 @@ async function neighbourProjects(
   env: CliIo["env"],
 ): Promise<Neighbour[]> {
   if (!("files" in listed)) return []
-  if (!project.rules.some((rule) => rule.enabled && rule.stages.includes("touch"))) return []
+  if (!project.rules.some(sendsOnTouch)) return []
   const roots = new Set<string>()
   const seen = new Set<string>()
   for (const file of listed.files) {
@@ -1066,7 +944,7 @@ function alsoSending(root: string, file: string, neighbours: readonly Neighbour[
     const relative = path.relative(project.root, absolute)
     if (relative.startsWith("..") || path.isAbsolute(relative)) return false
     const own = relative.split(path.sep).join("/")
-    return project.rules.some((rule) => rule.enabled && rule.stages.includes("touch") && rule.matches(own))
+    return project.rules.some((rule) => sendsOnTouch(rule) && rule.matches(own))
   })
 }
 
@@ -1084,7 +962,7 @@ async function touchPayloads(
   neighbours: readonly Neighbour[],
 ): Promise<{ level: Level; what: string; detail: string }[]> {
   if (!("files" in listed)) return []
-  const touchRules = project.rules.filter((rule) => rule.enabled && rule.stages.includes("touch"))
+  const touchRules = project.rules.filter(sendsOnTouch)
   if (touchRules.length === 0) return []
   const groups = new Map<string, { rules: typeof touchRules; sharing: Neighbour[]; files: string[] }>()
   for (const file of listed.files) {
@@ -1179,6 +1057,7 @@ async function timeRules(input: TimeInput): Promise<DryRunLine[]> {
   const atStop = project.rules.filter(
     (rule): rule is DetectorRule =>
       rule.enabled &&
+      delivers(rule) &&
       isDetectorRule(rule) &&
       rule.stages.includes("verify") &&
       listed.files.some((file) => rule.matches(file)),

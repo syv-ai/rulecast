@@ -52,7 +52,7 @@ export const outputSchema: z.ZodType<OutputFormat, unknown> = z.union([
 ])
 
 /**
- * Turns a tool's output into findings: the single owner of that, for `command` and `hook`.
+ * Turns a tool's output into findings: the single owner of that, for `command`.
  *
  * Output that is only whitespace is no findings in every format: a clean tool may print nothing.
  * Whether the tool failed is the exit code's question, not this one's.

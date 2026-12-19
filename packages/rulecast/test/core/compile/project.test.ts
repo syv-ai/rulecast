@@ -631,8 +631,8 @@ describe("compile: rule repos", () => {
     ])
   })
 
-  describe("context_by_rule on an override of a catalog linter rule", () => {
-    const linters = createRegistry([...builtinDetectors])
+  describe("context_by_rule on an override of a catalog command rule", () => {
+    const builtins = createRegistry([...builtinDetectors])
     async function overridden(override: Record<string, unknown>) {
       const url = await createRuleRepo([
         {
@@ -642,7 +642,7 @@ describe("compile: rule repos", () => {
               {
                 id: "python/x",
                 name: "X",
-                detect: { linter: { tool: "ruff", rules: ["S110"] } },
+                detect: { command: { run: ["./lint.sh"], rules: ["S110"] } },
                 message: "{{message}}",
                 context: ["@errors.md#swallowed"],
               },
@@ -657,7 +657,7 @@ describe("compile: rule repos", () => {
           repos: [{ repo: url, rev: "v1.0.0", rules: [{ id: "python/x", ...override }] }],
         }),
       })
-      return compile({ root, registry: linters, repos: fetchingRepos(TEST_HOME) })
+      return compile({ root, registry: builtins, repos: fetchingRepos(TEST_HOME) })
     }
 
     test("resolves in the project, while the rule's own context stays the repo's", async () => {

@@ -34,7 +34,7 @@ A convention says what should hold from now on. If what happened was a one-off b
 
 ## 2. Check that rulecast is set up, and find the config
 
-1. Find the `.rulecast-config.yaml` files above the files the convention is about. A repository can have one at the top, one per package, or both, and every config above a file applies to it. If there is none, stop: rulecast is not set up yet. Offer `/rulecast:setup`, which follows [SETUP.md](https://raw.githubusercontent.com/syv-ai/rulecast/v0.21.0/agents/SETUP.md) with the developer.
+1. Find the `.rulecast-config.yaml` files above the files the convention is about. A repository can have one at the top, one per package, or both, and every config above a file applies to it. If there is none, stop: rulecast is not set up yet. Offer `/rulecast:setup`, which follows [SETUP.md](https://raw.githubusercontent.com/syv-ai/rulecast/v0.22.0/agents/SETUP.md) with the developer.
 2. Choose the config with the developer. A convention about one package goes in that package's config; one for the whole repository goes in the top config.
 3. In that config's directory, run `rulecast list`. If a rule already enforces the convention and should have caught what happened, the work is to fix that rule rather than add one. Show the developer what it checks and why it missed, and continue from "4. Draft, measure and confirm the rule" below with that rule. If the `not_checked` entries it prints at the end name the convention's section, the convention was considered before: tell the developer the reason given then, and ask whether it still holds.
 4. Run `rulecast list --catalog`. If a catalog rule enforces the convention, recommend adopting it over drafting a new one: show what it checks and how many of the project's files it matches (`rulecast list --catalog <id>`), and with the developer's agreement run `rulecast add <id>` in that config's directory. Then find its section as "3. Find where the convention is written" below says, add it as a `context` override on the entry, and go to "5. Finish".
@@ -48,8 +48,15 @@ Every rule cites the doc section that states its convention, so the agent that b
 
 ## 4. Draft, measure and confirm the rule
 
-Follow [DRAFT-RULES.md](https://raw.githubusercontent.com/syv-ai/rulecast/v0.21.0/agents/DRAFT-RULES.md) for this one convention: section 2 to tell whether code can show a break and to pick the detector, then section 3, steps 1 to 7. Draft in the config chosen in step 2, and run its commands in that config's directory.
+Follow [DRAFT-RULES.md](https://raw.githubusercontent.com/syv-ai/rulecast/v0.22.0/agents/DRAFT-RULES.md) for this one convention: section 2 to tell whether code can show a break and to pick the detector, then section 3, steps 1 to 7. Draft in the config chosen in step 2, and run its commands in that config's directory.
 
+- **Climb the ladder first** (DRAFT-RULES.md section 2): recommend the highest layer that holds the convention, and say why each higher one does not.
+  1. **Structure:** an API or type change that makes the mistake impossible. Propose it; on a yes, write an `enforced_by: structure` rule, plus a pattern rule that locks out the old form until it is gone.
+  2. **External:** a check the project already runs catches it. Write an `enforced_by: external` rule whose `run` is that check exactly as the project runs it, with `output` and `rules` pinning it to the one lint rule when the tool reports rule ids.
+  3. **Detector**, then **judgment** (`llm`, only as DRAFT-RULES.md allows), then **guidance** (a touch rule).
+
+  Record the choice in the rule's `provenance`: `correction` is the sentence from step 1, and `not_higher` says why no higher layer holds it.
+- Every rule except a structure or touch rule needs at least one `bad` and one `good` example, and `rulecast test <id>` must pass: the examples are the proof that its enforcer catches the break and leaves the fix alone.
 - If code cannot show a break, there is no pattern rule. Offer a touch rule that delivers the section, as DRAFT-RULES.md does for guidance. If the developer does not want one, propose a `not_checked` entry in the config instead, with the section and the reason, as DRAFT-RULES.md section 4 describes. Write nothing about it in the docs.
 - When the convention came from this session, the code that broke it is the best `bad` example, and the fix is a good `good` one. Shorten both to the lines that matter.
 
@@ -60,7 +67,8 @@ If the approved rule has `refuse_write` (adopted with `rulecast add` or written 
 Tell the developer, briefly:
 
 - the convention, and the doc section it now cites;
-- the rule's id and what it checks, with the `--against` (or `--history`) counts;
+- the rule's id, its layer and what enforces it, with the `--against` (or `--history`) counts where they apply;
+- what `rulecast audit` now says about it, and any convention section it lists as not covered;
 - anything you proposed and they turned down.
 
 ## Never

@@ -240,6 +240,7 @@ A detector that fails on an example is not a `2`: that example fails, with the d
     {
       "rule": "backend/no-print",
       "detector": "regex",
+      "layer": "detector",
       "scope": "instance",
       "status": "failed",
       "examples": {
@@ -269,9 +270,9 @@ A detector that fails on an example is not a `2`: that example fails, with the d
 |---|---|
 | `schemaVersion` | The version of this document. It is versioned on its own, apart from `run`'s, under the same [policy](#version-policy). |
 | `passed` | `true` exactly when the exit code is 0. |
-| `rules` | One entry per rule tested: every detector rule, or the one named. |
-| `rules[].rule`, `detector`, `scope` | The rule's id, its detector kind (`null` for a touch rule) and its `scope`. |
-| `rules[].status` | `passed`; `failed` (an example failed, or the rule is over `--max-rate`); `no-examples`; `not-run` (an `llm` rule, which runs only when named, because it costs money; or, under `--against` or `--history`, a `scope: removed` rule, whose matches are what a file keeps and which has no baseline there to count a drop against); `touch` (a named touch rule: nothing to test). |
+| `rules` | One entry per rule tested: every detector rule and external rule, or the one named. |
+| `rules[].rule`, `detector`, `layer`, `scope` | The rule's id, its detector kind (`null` for a touch or structure rule; `command` for an external rule, whose check runs as one), its layer of the enforcer ladder and its `scope`. |
+| `rules[].status` | `passed`; `failed` (an example failed, or the rule is over `--max-rate`); `no-examples`; `not-run` (an `llm` rule, which runs only when named, because it costs money; or, under `--against` or `--history`, a `scope: removed` rule, whose matches are what a file keeps and which has no baseline there to count a drop against); `touch` (a named touch rule: nothing to test); `structure` (a named structure rule: nothing to run). `--against` and `--history` on an external or structure rule are a usage error: they measure rulecast detectors. |
 | `rules[].examples` | Without `--against`, when examples ran: `outcomes`, and `precision` and `recall` over the `good` and `bad` examples. Otherwise `null`. |
 | `rules[].against` | With `--against`, when the rule ran ([below](#against-the-rule-on-real-files)). Otherwise `null`. |
 | `rules[].history` | Only with `--history`: what the rule found in recent commits ([below](#history-the-rule-on-recent-commits)), or `null` when it was not run (such as a `scope: removed` rule). |
@@ -299,7 +300,7 @@ A detector that fails on an example is not a `2`: that example fails, with the d
   "matchingFiles": 120,
   "violatingFiles": 70,
   "violations": 212,
-  "rate": 0.5833333333333334,
+  "rate": 0.5833,
   "maxRate": 0.5,
   "exceeded": true,
   "smallSample": false,
@@ -312,7 +313,7 @@ A detector that fails on an example is not a `2`: that example fails, with the d
 | `paths` | The `--against` paths, as given. |
 | `matchingFiles` | Files under the paths that the rule's own `files` and `exclude` match: the denominator. |
 | `violatingFiles`, `violations` | Matching files with at least one finding, and the findings in them. |
-| `rate` | `violatingFiles / matchingFiles`; `null` when no file matches. |
+| `rate` | `violatingFiles / matchingFiles`, to four decimals; `null` when no file matches. `exceeded` compares the exact share. |
 | `maxRate` | The `--max-rate` given, or `null`. |
 | `exceeded` | `rate` is over `maxRate`, and `smallSample` is `false`. This is what fails the rule. |
 | `smallSample` | Under 25 matching files. `--max-rate` is not applied: a share of a handful of files says nothing about the rule. |
@@ -341,14 +342,129 @@ A detector that fails on an example is not a `2`: that example fails, with the d
 |---|---|
 | `commits` | Commits judged. |
 | `commitsFired` | Of those, the commits the rule found something new in. |
-| `rate` | `commitsFired / commits`; `null` when there was no commit to judge. |
+| `rate` | `commitsFired / commits`, to four decimals; `null` when there was no commit to judge. `exceeded` compares the exact share. |
 | `maxRate`, `exceeded` | As under `against`. Not applied when `smallSample` is `true`. |
 | `smallSample` | Under 10 commits. |
 | `findings` | Every new finding, newest commit first, with the commit's subject and the rule's message. `label` is the developer's mark, when the label file has one. |
 | `labels` | From `.rulecast/history/<rule id, / as __>.json`, or `null` when there is no such file. `--label` writes the findings there with `"label": null`, keeping any mark already in it. The developer, or an agent with them, sets each to `"real"` or `"false"`. `precision` is `real / (real + false)` over this run's findings, or `null` when none is marked. |
 
+## rulecast audit
+
+`rulecast audit` audits the nearest config and every config below the directory, each on its own. For each it lists every rule by its layer of the enforcer ladder ([rule-format.md](rule-format.md#enforced_by)) and whether its examples prove its enforcer, and the sections of the config's `conventions` doc that nothing covers.
+
+```sh
+rulecast audit --format json   # --ci runs every external check for real; --strict; --yes runs llm rules
+```
+
+| Code | Meaning | stdout |
+|---|---|---|
+| `0` | Every proof holds. | the report |
+| `1` | In any config: a proof is broken, a rule did not compile (a citation of a missing section is one), or the `conventions` doc it names does not exist. With `--strict`, also a rule that is `unproven` or a section whose `state` is not `covered` (nothing covers it, or only a candidate does). | the report |
+| `2` | rulecast could not run: a usage error, no config or one that does not load. | empty; the message is on stderr |
+
+`--format json` prints one document:
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion` | `1`, versioned apart from the other documents. |
+| `projects[]` | One per config audited, the nearest first: `root` (`.` for the nearest, else its path from there) and the fields below. |
+| `rules[]` | One per compiled rule: `id`, `layer` (`structure`, `external`, `detector`, `judgment`, `guidance`), `proof`, `recorded`, `failures` and `provenance` (whether the rule has one). |
+| `proof` | `proven`: at least one `bad` and one `good` example, and every example passed through the enforcer. `unproven`: a `bad` or a `good` example is missing. `broken`: an example failed; `failures` says which and why. `skipped`: an `llm` rule, run only with `--yes`. `n/a`: a structure or touch rule, which has nothing to run. `off`: a disabled rule, not run. |
+| `recorded` | An external rule's proof is a passing result of an earlier run with the same check, examples and project scripts, kept in rulecast's cache. `--ci` never reuses one. Only passing results are kept, so a broken or missing tool runs again every time. |
+| `uncompiled` | The diagnostics of rules and rule repos that did not compile. |
+| `coverage` | `path`: what the config's `conventions` names, or `null`. `state`: `own` (this config names `conventions`), `missing` (it names one that does not exist), `inherited` (a config above does, named in `declaredBy`, and audits them against its own rules) or `none`. `sections[]`: each heading of the conventions file, or of each markdown file in the conventions folder but `declined.md`, with `file`, `slug`, `title`, `coveredBy`: the ids of enabled rules (candidates included) whose `context` cites it, a section inside it or one around it, and `not_checked` for an entry, and `state`: `covered` (a rule that delivers, or a `not_checked` entry, accounts for it), `candidate` (only a candidate does, which delivers nothing yet; its promotion is the action, so it is no repair, but it fails `--strict`) or `uncovered`. |
+| `passed` | Per project, and at the top for the run: exit 0 exactly when the top one is `true`. |
+
 ## rulecast list
 
-`rulecast list --format json` prints an array with one entry per configured rule, catalog rules included: its `id`, `name`, `source` (`local` or the rule repo's label), `enabled`, `stages`, `detector` and `config` (`null` for a touch rule), `severity`, `files`, `exclude`, `matchingFiles` (`null` outside a git repository), `context`, and `contextByRule` when the rule has one. With a rule id it holds that rule alone, with `matching`, `message` and `sections` (each `{ "ref", "content" }`, `content` `null` when the section is not found) added. `--catalog` adds `description`, `pack`, `installed`, `cost` and, with a rule id, `examples`.
+`rulecast list --format json` prints an array with one entry per configured rule, catalog rules included: its `id`, `name`, `source` (`local` or the rule repo's label), `enabled`, `stages`, `detector` and `config` (`null` for a touch, external or structure rule), `layer`, `enforcedBy` (`{ "external": [run…] }`, `{ "structure": "…" }` or `null`), `severity`, `files`, `exclude`, `matchingFiles` (`null` outside a git repository), `context`, and `contextByRule` when the rule has one. With a rule id it holds that rule alone, with `matching`, `message` and `sections` (each `{ "ref", "content" }`, `content` `null` when the section is not found) added. `--catalog` adds `description`, `pack`, `installed`, `cost` and, with a rule id, `examples`.
 
 The `not_checked` entries are not in it, because they are not rules and the array holds only rules. The terminal output lists them after the rules, with each malformed entry's warning, and a script reads them from `.rulecast-config.yaml` itself.
+
+## Records: `rulecast run --records`
+
+`rulecast run … --records DIR` also writes what the run found as findings records, the same records agent hooks append to the local findings log ([stats.md](stats.md#the-findings-log)), so `rulecast stats --from` and `rulecast review --from` count a CI job's or a cloud run's findings with the agents'. Without `--records`, `run` writes no record.
+
+```sh
+rulecast run --from-ref origin/main --records rulecast-records --records-session "$GITHUB_HEAD_REF"
+```
+
+- **One file per invocation:** `DIR/findings-<segment>.jsonl`, where `<segment>` is the first 16 hex digits of the SHA-256 of its content. The file is never changed once written, and the same records written twice are one file. `DIR` is created when missing. It is written whatever the exit code but `2`.
+- **One record per project the run reached**, with `ev: "run"`, `a: "cli"` and `p`, the project's root relative to the repository top (`.` at the top, and outside a repository). It holds the files each rule ran on and completed, the new findings (`blocked` where the run fails on them, else `delivered`) and the matches a `rulecast-ignore` dropped. Never a message, matched text or capture.
+- **The session (`s`)** is `run:` followed by what `--records-session ID` names (always prefixed, even an `ID` that already starts with `run:`); without it, `run:<branch>` for the branch `HEAD` is on, else `run:<commit sha>`. Runs of one session are replayed in order like an agent's stops, so a finding a later run no longer reports is fixed. A CI job checks out a detached commit, so pass the PR branch, which gives the session a local run on that branch has, to tie its runs to the local ones. `--records-session` needs `--records`; `--records` does not go with `--commit-msg`. `--session` is a different flag: it names the agent session a run checks against.
+
+The records' format is internal and versioned by `v`; the `stats` and `review` JSON are the contract.
+
+## rulecast review
+
+`rulecast review` turns the evidence since the last review into proposals; [The harness loop](../../guides/harness-loop.md) explains them for people. It reviews the nearest config and every config below the directory, each as its own project. It reads the local findings log and each `--from DIR` (segments `run --records` wrote, in the directory or any below it, so a CI artifact download is read as it lands, or a copied `findings.jsonl` and `findings.1.jsonl` in the directory itself: one project's cache folder), counts each record once however often it is collected, and keeps only records of the project's own `p`. What has been reviewed is kept in each project's `.rulecast/review.jsonl` (below). It never edits a config.
+
+```sh
+rulecast review --from ci-records --format json > report.json
+rulecast review --adopt <id> --from ci-records       # before making the change; same --from as the report
+rulecast review --decline <id> --from ci-records
+rulecast review --record-correction '{"s":"…","turnAt":"2026-12-18T10:04:00Z","sentence":"…","outcome":"rule","rule":"backend/no-print","layer":"detector"}' [--project packages/api]
+rulecast review --done report.json
+```
+
+| Code | Meaning | stdout |
+|---|---|---|
+| `0` | The report, or the decision recorded. Proposals do not fail it: it is a report, not a gate. | the report, or one line |
+| `2` | rulecast could not run: a usage error (a proposal id that is not among the current proposals, an invalid correction, a `--done` file that is not a report, a `--from` directory that does not exist) or a config that does not load. | empty; the message is on stderr |
+
+`--format json` prints one document:
+
+```json
+{
+  "schemaVersion": 1,
+  "transcripts": [
+    { "harness": "claude-code", "session": "0f9c…", "path": "/home/dev/.claude/projects/…/0f9c….jsonl", "lines": 412, "fromLine": 230 }
+  ],
+  "transcriptMarks": { "transcript:claude-code:0f9c…": 412 },
+  "projects": [
+    {
+      "root": ".",
+      "sources": [
+        { "label": "local", "records": 118, "skipped": 0 },
+        { "label": "/home/dev/app/ci-records", "records": 6, "skipped": 0 }
+      ],
+      "evidence": { "records": 41, "corrections": 1, "agentTurns": 25 },
+      "proposals": [
+        {
+          "id": "3f2a9c1e7b4d",
+          "kind": "demote",
+          "rule": "backend/no-print",
+          "subject": null,
+          "from": "warning",
+          "to": "off",
+          "why": "7 of its 12 agent findings (58%) were left or silenced, over the 10% noise budget",
+          "evidence": { "agentFindings": 12, "leftOrSilenced": 7, "effectiveFalsePositiveRate": 0.58 },
+          "expected": { "metric": "effectiveFalsePositiveRate", "direction": "down" }
+        }
+      ],
+      "blocked": [],
+      "adopted": [],
+      "marks": { "segment:48711524c090a183": true, "session:.:0f9c…": { "at": "2026-12-18T10:04:12.000Z", "ids": ["9d1c0b2a33e4f501"] } }
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion` | `1`, versioned apart from the other documents. |
+| `transcripts[]` | The agent transcripts of this workspace (Claude Code, Codex, Pi) with lines no review has seen: `harness`, `session`, `path`, `lines` (whole lines now) and `fromLine`, the 0-based line to read from. `running: true` marks the session running the review (Claude Code, from `CLAUDE_CODE_SESSION_ID`): `--done` marks it to its end, past `transcriptMarks`, because its later lines are the review itself. Listed once for the whole run. rulecast lists them and counts lines; it never reads what they say. The `/rulecast:review` skill mines them. |
+| `transcriptMarks` | The cursors that mark those lines reviewed, `transcript:<harness>:<session>` → `lines`. Kept in the topmost config's log in the repository. |
+| `projects[]` | One per config: `root`, the project's root relative to the repository top, as on records. |
+| `sources[]` | Per source read: `label` (`local`, or the directory's real path), the project's `records` in it and the `skipped` lines that were not a record. A directory named twice is listed once. |
+| `evidence` | What this review shows for the first time: `records` and `corrections` past the review log's marks, and the `agentTurns` (agent stops; a `run` is none) among those records. |
+| `proposals[]` | Computed on demand from the evidence and `rulecast audit`, never stored. `id` is the same on every checkout and machine (a hash of the project, kind, rule, subject, `from` and `to`). `kind`: `repair` (a broken or unproven proof, a rule that did not compile, a section nothing covers, not even a candidate, a missing conventions doc; `subject` names what has no rule), `demote` (over the noise budget: `error` → `warning`, `warning` → `off`; nothing else is proposed for that rule in the same report), `promote` (`warning` → `error` when its findings get fixed, near-zero are left or silenced and the project has none; `candidate` → `warning` once audit proves it), `graduate` (to the next layer up: `judgment` → `detector`, `detector` → `structure`). `evidence` holds the numbers behind `why`, a rate in it to four decimals; a demote's are the effective false positives' own: `agentFindings` (the agents' findings, a run's left out) and `leftOrSilenced` of them. `expected` is the metric adopting it should move and which way, `null` for a repair: `blockedPerTurn` (the stops the rule blocked, per agent turn) down for `error` → `warning`, `effectiveFalsePositiveRate` down for `warning` → `off`, `correctionsPerTurn` down for a promote, `firedPerTurn` down for a graduate. In that order, then by rule and subject. A declined id is not proposed again. |
+| `blocked[]` | Promotions `warning` → `error` that meet every threshold but the last: the project has existing instances of the rule, or they could not be counted. Shown for information, not decided: each has the `proposals[]` shape and the `id` it has once unblocked, plus `blockedBy`, what blocks it: `<n> existing instance(s)`, or `unmeasured: <why>` (`llm rule`, `proven by another tool`, `no detector`, `not in a git work tree`, `the run did not complete`); `evidence.existing` is the count or `"unmeasured"`. `--adopt` of a blocked id exits `2` with what blocks it; `--decline` of one records it as declined, and it is then left out here too. |
+| `adopted[]` | Each adopted proposal and whether it held: `proposal`, `kind`, `rule`, `subject`, `at`, `metric`, `expected`, `before` (over the 30 days of evidence before the adoption), `now` (since), both to four decimals, `turns` (agent turns since) and `held`: `true` when the exact `now` moved from the exact `before` (the review log keeps it unrounded) the expected way, or stayed at `0` when expected down from `0`, `false` when it did not (equal included), `null` until 20 agent turns have passed. A per-turn metric counts what happened in agent turns; `correctionsPerTurn` counts only corrections made in the agent sessions those turns are from. A repair holds once the evidence no longer raises it; declining it does not count (it hides the proposal, the problem stays). |
+| `marks` | The cursors that mark everything this project's report showed as reviewed; what `--done` appends to its log. |
+
+### The review log
+
+`.rulecast/review.jsonl` in each project is an append-only event log, to be committed. Each line is one event: `reviewed` (the marks a `--done` appended), `adopted`, `declined` or `correction`. The state is a fold over its events, so lines in any order give the same state, and `rulecast review` writes `.rulecast/.gitattributes` with `review.jsonl merge=union` beside it: two branches' reviews merge by keeping both sides' lines. Partitions are marked as their data allows: a segment and a correction all at once, a local agent session up to a time, a transcript up to a line. Records that arrive after a review, such as an older CI job's segment collected later, are still unreviewed. A line that does not read as an event is skipped, and `review` says how many on stderr.
+
+`--record-correction` takes a JSON object with exactly these keys: `s` (the session the correction was made in), `turnAt` (when that turn happened, an ISO time in UTC ending in `Z`), `sentence` (the convention, as one sentence about the code), `outcome` and, by outcome, `rule` and `layer`: `rule` needs both, `existing` needs `rule` and takes a `layer` or `null`, and `declined` has both `null`. `stats` counts corrections by `turnAt`, and per turn only those whose `s` is an agent session in its evidence.

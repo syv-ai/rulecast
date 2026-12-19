@@ -1,4 +1,5 @@
 import { templateBindings, templateLiteralLength, templateSkeleton, templateVariables } from "../template"
+import { plural } from "../text"
 import type { DeliveredReference, Delivery, Finding, Omitted } from "../types"
 
 export interface RenderOptions {
@@ -68,8 +69,6 @@ const overflowLines = (rules: number, paths: readonly string[]) => [
 
 /** Where a packed list of locations wraps. */
 const WRAP = 96
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 /** The title over findings: in one file it names it, and a shell edit says that is what changed it. */
 function violatedTitle(rules: number, file: string | null, via: Delivery["via"]): string {

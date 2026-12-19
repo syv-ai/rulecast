@@ -8,7 +8,7 @@ import { runDetection } from "./detection/run"
 import { selectDetectorRules } from "./detection/select"
 import type { TranscriptEdit, TranscriptSession } from "./replay-types"
 import { renderTemplate } from "./template"
-import type { DetectorEvent } from "./types"
+import type { DetectorEvent, Severity } from "./types"
 
 /**
  * `rulecast replay`: what the project's rules would have done in sessions that already happened,
@@ -18,7 +18,7 @@ import type { DetectorEvent } from "./types"
  * session, and `rulecast stats` must not count it.
  *
  * Content comes from the transcript, not the disk, so only rules whose detector reads content can
- * run (`regex`, `path`, `ast-grep`, `llm`, linters that take stdin). A rule whose tool needs the
+ * run (`regex`, `path`, `ast-grep`, `llm`). A rule whose tool needs the
  * files on disk, a `command` script or a whole-project tool, is skipped and named, and so is a
  * `scope: removed` or `container` rule.
  */
@@ -36,7 +36,7 @@ export interface ReplayFinding {
 
 export interface ReplayRuleStats {
   rule: string
-  severity: "error" | "warning"
+  severity: Severity
   /** Edits the rule was run on, and those it found something new in. */
   edits: number
   editsFired: number
@@ -75,12 +75,15 @@ export interface ReplayInput {
   timeoutMs: number
 }
 
+/** A replay is a backtest: a candidate is judged as the rule it would be once promoted. */
+const BACKTEST = { backtest: true }
+
 /** Model calls an llm rule would make: one per file per judged event (llm groups its rules into one call). */
 export function meteredCalls(input: Omit<ReplayInput, "detection" | "timeoutMs">): number {
   const metered = (rule: DetectorRule) => input.registry.get(rule.detector.kind)?.metered === true
   let calls = 0
   for (const { stage, files } of judged(input.sessions)) {
-    const selections = selectDetectorRules(input.project.rules, stage, files, new Set()).filter(
+    const selections = selectDetectorRules(input.project.rules, stage, files, new Set(), BACKTEST).filter(
       ({ rule }) => metered(rule) && (input.onlyRules?.has(rule.id) ?? true),
     )
     calls += new Set(selections.flatMap((selection) => selection.files)).size
@@ -154,7 +157,7 @@ export async function replay(input: ReplayInput): Promise<ReplayResult> {
   for (const event of judged(input.sessions)) {
     if (event.stage === "edit") edits++
     else turns++
-    const selections = selectDetectorRules(input.project.rules, event.stage, event.files, new Set()).filter(
+    const selections = selectDetectorRules(input.project.rules, event.stage, event.files, new Set(), BACKTEST).filter(
       ({ rule }) =>
         !input.skipKinds.has(rule.detector.kind) && (input.onlyRules?.has(rule.id) ?? true) && !errors.has(rule.id),
     )
