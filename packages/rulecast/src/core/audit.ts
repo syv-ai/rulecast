@@ -60,12 +60,23 @@ function statusOf(result: ExampleResult): ProofStatus {
   return kinds.has("bad") && kinds.has("good") ? "proven" : "unproven"
 }
 
+/** Characters of what a finding matched shown with a failure: an external tool's first words of stderr. */
+const MATCHED_PREVIEW = 120
+
+/**
+ * Why each example failed. A `good` example that fired also says what the enforcer matched: for an
+ * external check that is the tool's own stderr, which tells a tool that errored from one that found
+ * a real break.
+ */
 function failuresOf(result: ExampleResult): string[] {
-  return result.outcomes.flatMap((outcome) =>
-    outcome.passed
-      ? []
-      : outcome.failures.map((failure) => `${outcome.kind}[${outcome.index}] ${outcome.path}: ${failure}`),
-  )
+  return result.outcomes.flatMap((outcome) => {
+    if (outcome.passed) return []
+    const matched = outcome.kind === "good" ? outcome.findings[0]?.text.trim().split(/\r?\n/)[0] : undefined
+    const shown = matched
+      ? ` (${matched.length > MATCHED_PREVIEW ? `${matched.slice(0, MATCHED_PREVIEW)}…` : matched})`
+      : ""
+    return outcome.failures.map((failure) => `${outcome.kind}[${outcome.index}] ${outcome.path}: ${failure}${shown}`)
+  })
 }
 
 /**

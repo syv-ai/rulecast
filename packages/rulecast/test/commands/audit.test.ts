@@ -15,7 +15,7 @@ const NO_TODO = [
   'const fs = require("node:fs")',
   'const mode = fs.existsSync("scripts/mode") ? fs.readFileSync("scripts/mode", "utf8").trim() : ""',
   'const hit = process.argv.slice(2).filter((file) => fs.readFileSync(file, "utf8").includes("TODO"))',
-  'if (mode === "always") process.exit(1)',
+  'if (mode === "always") { console.error("no-todo: config broken"); process.exit(1) }',
   'if (mode === "never") process.exit(0)',
   "process.exit(hit.length > 0 ? 1 : 0)",
   "",
@@ -109,6 +109,7 @@ describe("rulecast audit", () => {
     expect(code).toBe(1)
     expect(report.rules[0].proof).toBe("broken")
     expect(report.rules[0].failures[0]).toMatch(/^good\[0\] a\.py: expected no finding, found 1 on line 1/)
+    expect(report.rules[0].failures[0]).toContain("no-todo: config broken")
   })
 
   test("a dead citation is uncompiled and fails", async () => {
