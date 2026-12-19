@@ -34,6 +34,10 @@ export function adapterContract(adapter: Adapter, fixture: AdapterFixture): Cont
           "maxContextChars must be null or positive",
         )
         assert.ok(Number.isInteger(adapter.restoredFiles) && adapter.restoredFiles >= 0, "restoredFiles must be >= 0")
+        assert.ok(
+          adapter.listSessions === null || typeof adapter.listSessions === "function",
+          "listSessions must be null or a function",
+        )
       },
     },
     {

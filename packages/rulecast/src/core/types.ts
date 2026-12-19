@@ -605,6 +605,18 @@ export interface Adapter {
   ): { stdout: string; exitCode: number; modelText?: string }
   /** null: the agent has no hooks to install. */
   install: AdapterInstall | null
+  /**
+   * The workspace's session transcripts, one per session, as the agent writes them: discovery
+   * only, no session is parsed. A session launched outside the workspace is not one of them.
+   * null: the agent keeps no transcript rulecast can read.
+   */
+  listSessions: ((root: string, env: Readonly<Record<string, string | undefined>>) => Promise<SessionFile[]>) | null
+}
+
+/** One session's transcript: an append-only JSONL file. */
+export interface SessionFile {
+  session: string
+  path: string
 }
 
 export function emptyDelivery(): Delivery {

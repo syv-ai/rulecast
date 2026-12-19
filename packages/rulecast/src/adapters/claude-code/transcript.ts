@@ -7,6 +7,7 @@ import { createInterface } from "node:readline"
 import { isNotFound } from "../../core/errors"
 import { repositoryTop } from "../../core/git"
 import type { TranscriptAgent, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
+import type { SessionFile } from "../../core/types"
 
 export type { TranscriptAgent, TranscriptEdit, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
 
@@ -61,6 +62,15 @@ export async function listSessions(
     .flat()
     .sort((a, b) => b.modified - a.modified)
     .slice(0, limit)
+}
+
+/** The workspace's sessions (Adapter.listSessions): those launched in the root or a directory above it in its repository. */
+export async function workspaceSessions(
+  root: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<SessionFile[]> {
+  const sessions = await listSessions(await projectTranscriptDirs(root, claudeConfigDir(env)), Number.MAX_SAFE_INTEGER)
+  return sessions.map(({ session, file }) => ({ session, path: file }))
 }
 
 async function sessionsIn(dir: string): Promise<{ session: string; file: string; modified: number }[]> {

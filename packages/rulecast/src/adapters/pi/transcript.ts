@@ -6,6 +6,7 @@ import { createInterface } from "node:readline"
 
 import { isNotFound } from "../../core/errors"
 import type { TranscriptSession, TranscriptTurn } from "../../core/replay-types"
+import type { SessionFile } from "../../core/types"
 import { piToolPath } from "./paths"
 import { reconstructPiEdit } from "./proposal"
 
@@ -95,6 +96,15 @@ export async function listPiSessions(dir: string, root: string, limit: number): 
     }
   }
   return found.sort((a, b) => b.modified - a.modified || a.file.localeCompare(b.file)).slice(0, limit)
+}
+
+/** The workspace's sessions (Adapter.listSessions): those started in the root, wherever Pi is set to keep them. */
+export async function workspaceSessions(
+  root: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<SessionFile[]> {
+  const sessions = await listPiSessions(await piSessionsDir(root, env), root, Number.MAX_SAFE_INTEGER)
+  return sessions.map(({ session, file }) => ({ session, path: file }))
 }
 
 function fullRead(input: RecordValue, result: RecordValue): string | null {

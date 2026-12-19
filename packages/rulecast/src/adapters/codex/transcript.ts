@@ -6,6 +6,7 @@ import { createInterface } from "node:readline"
 
 import { isNotFound } from "../../core/errors"
 import type { TranscriptAgent, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
+import type { SessionFile } from "../../core/types"
 import { codexPatchPaths, reconstructCodexPatch } from "./patch"
 
 interface SessionEntry {
@@ -116,6 +117,15 @@ export async function listCodexSessions(dir: string, root: string, limit: number
   const modified = (entry: SessionEntry): number => Math.max(entry.modified, ...(entry.children ?? []).map(modified))
   for (const entry of roots) entry.modified = modified(entry)
   return roots.sort((a, b) => b.modified - a.modified || a.file.localeCompare(b.file)).slice(0, limit)
+}
+
+/** The workspace's sessions (Adapter.listSessions): those started in the root; a subagent's thread is its parent's. */
+export async function workspaceSessions(
+  root: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<SessionFile[]> {
+  const sessions = await listCodexSessions(codexSessionsDir(env), root, Number.MAX_SAFE_INTEGER)
+  return sessions.map(({ session, file }) => ({ session, path: file }))
 }
 
 function outputText(output: unknown): string {
