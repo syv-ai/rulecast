@@ -49,7 +49,7 @@ Every hook invocation is a **fresh process**, with no daemon. Each event flows t
 Where things live:
 
 - `adapters/` knows about one agent each (`claude-code`, `pi`, `codex`, `cli`). The core is agent-neutral: shell and session-start events are mapped by the adapter, but the working-tree comparison and the sweep live in `core/session/tree.ts`.
-- `detectors/` holds `regex`, `path`, `ast-grep`, `command`, `hook` (pre-commit and lefthook hooks), `linter` (ruff, oxlint, eslint, gitleaks) and `llm`. Tool output is read in one place, `core/detection/outputs/`.
+- `detectors/` holds `regex`, `path`, `ast-grep`, `command` and `llm`. Tool output is read in one place, `core/detection/outputs/`.
 - Pi uses a generated native extension; Codex uses native command hooks. Both support native prewrite guards. Read [ADR 0004](docs/adr/0004-pi-native-workflows-and-judging.md)
   before changing bridge capabilities, workflow ownership, judging isolation or
   activation assumptions, [ADR 0006](docs/adr/0006-pi-atomic-sdk-judging.md) before
