@@ -15,7 +15,7 @@ Check staged files (the default), changed files, or everything
   --commit-msg FILE       Judge the commit message in FILE with the stages: [commit-msg] rules, and nothing else
   --quiet                 Print nothing when the run is clean (the git hooks pass it); findings print as usual
   --records <dir>         Also write this run's findings records to <dir>, one new file per run (CI, cloud)
-  --records-session <id>  The session the records belong to (a CI job: run:<PR branch>). Default: run:<branch>, else run:<commit>
+  --records-session <id>  The session the records belong to, stored as run:<id> (a CI job: its PR branch). Default: the branch, else the commit
 
 With --all-files or --files, findings listed in a committed .rulecast/baseline.json are
 pre-existing (see rulecast baseline).

@@ -147,7 +147,7 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npx rulecast audit --ci
-      - run: npx rulecast run --from-ref origin/${{ github.base_ref }} --format sarif --records rulecast-records --records-session "run:$GITHUB_HEAD_REF" > rulecast.sarif
+      - run: npx rulecast run --from-ref origin/${{ github.base_ref }} --format sarif --records rulecast-records --records-session "$GITHUB_HEAD_REF" > rulecast.sarif
       - uses: github/codeql-action/upload-sarif@v4
         if: always() # rulecast exits 1 on findings and 3 when a rule could not run, which is when the upload matters
         with:
@@ -185,18 +185,18 @@ A new git worktree on the same machine needs only step 2: rule repos are cached 
 
 `rulecast run --records <dir>` writes the run's findings to `<dir>`, so `/rulecast:review` can count them with your agents' ([The harness loop](harness-loop.md)). Each run writes one new file, `findings-<hash>.jsonl`, named after its content. Files from different jobs never clash, and the same file collected twice counts once.
 
-Runs of one session are compared in order: a finding that a later run no longer reports was fixed. A CI job checks out a single commit, so pass the PR's branch as the session, as `run:<branch>`:
+Runs of one session are compared in order: a finding that a later run no longer reports was fixed. A CI job checks out a single commit, so pass the PR's branch as the session:
 
 | CI | `--records-session` |
 |---|---|
-| GitHub Actions | `"run:$GITHUB_HEAD_REF"` |
-| GitLab CI | `"run:$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"` |
-| CircleCI | `"run:$CIRCLE_BRANCH"` |
-| Buildkite | `"run:$BUILDKITE_BRANCH"` |
+| GitHub Actions | `"$GITHUB_HEAD_REF"` |
+| GitLab CI | `"$CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"` |
+| CircleCI | `"$CIRCLE_BRANCH"` |
+| Buildkite | `"$BUILDKITE_BRANCH"` |
 
-Without it, the session is `run:<branch>` when the checkout is on a branch, else `run:<commit>`. So CI and a local `rulecast run --records` on the same branch share a session, and a finding CI reported that you fixed locally reads as fixed.
+rulecast stores it as `run:<branch>`. Without it, the session is `run:<branch>` when the checkout is on a branch, else `run:<commit>`. So CI and a local `rulecast run --records` on the same branch share a session, and a finding CI reported that you fixed locally reads as fixed.
 
-The variable is empty in a build that is not for a pull request, such as a GitHub Actions push build or a GitLab branch pipeline. There, leave the flag out: on a checkout that is on a branch, the default `run:<branch>` applies. Passing `"run:"` would put every such build in one session.
+The variable is empty in a build that is not for a pull request, such as a GitHub Actions push build or a GitLab branch pipeline. There, leave the flag out: on a checkout that is on a branch, the default `run:<branch>` applies. Passing an empty value would put every such build in one session.
 
 Keep `<dir>` as an artifact, as the [GitHub Actions](#github-actions) example does. A cloud agent can write it to any volume you can copy from. To review, download the runs you want into one directory and pass it with `--from`:
 

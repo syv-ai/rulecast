@@ -386,12 +386,12 @@ The `not_checked` entries are not in it, because they are not rules and the arra
 `rulecast run … --records DIR` also writes what the run found as findings records, the same records agent hooks append to the local findings log ([stats.md](stats.md#the-findings-log)), so `rulecast stats --from` and `rulecast review --from` count a CI job's or a cloud run's findings with the agents'. Without `--records`, `run` writes no record.
 
 ```sh
-rulecast run --from-ref origin/main --records rulecast-records --records-session "run:$GITHUB_HEAD_REF"
+rulecast run --from-ref origin/main --records rulecast-records --records-session "$GITHUB_HEAD_REF"
 ```
 
 - **One file per invocation:** `DIR/findings-<segment>.jsonl`, where `<segment>` is the first 16 hex digits of the SHA-256 of its content. The file is never changed once written, and the same records written twice are one file. `DIR` is created when missing. It is written whatever the exit code but `2`.
 - **One record per project the run reached**, with `ev: "run"`, `a: "cli"` and `p`, the project's root relative to the repository top (`.` at the top, and outside a repository). It holds the files each rule ran on and completed, the new findings (`blocked` where the run fails on them, else `delivered`) and the matches a `rulecast-ignore` dropped. Never a message, matched text or capture.
-- **The session (`s`)** is what `--records-session ID` names; without it, `run:<branch>` for the branch `HEAD` is on, else `run:<commit sha>`. Runs of one session are replayed in order like an agent's stops, so a finding a later run no longer reports is fixed. A CI job checks out a detached commit, so pass `run:<PR branch>`, the session a local run on that branch has, to tie its runs to the local ones. `--records-session` needs `--records`; `--records` does not go with `--commit-msg`. `--session` is a different flag: it names the agent session a run checks against.
+- **The session (`s`)** is `run:` followed by what `--records-session ID` names (always prefixed, even an `ID` that already starts with `run:`); without it, `run:<branch>` for the branch `HEAD` is on, else `run:<commit sha>`. Runs of one session are replayed in order like an agent's stops, so a finding a later run no longer reports is fixed. A CI job checks out a detached commit, so pass the PR branch, which gives the session a local run on that branch has, to tie its runs to the local ones. `--records-session` needs `--records`; `--records` does not go with `--commit-msg`. `--session` is a different flag: it names the agent session a run checks against.
 
 The records' format is internal and versioned by `v`; the `stats` and `review` JSON are the contract.
 

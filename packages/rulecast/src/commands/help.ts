@@ -104,7 +104,7 @@ export const COMMANDS: CommandHelp[] = [
       ["--records <dir>", "Also write this run's findings records to <dir>, one new file per run (CI, cloud)"],
       [
         "--records-session <id>",
-        "The session the records belong to (a CI job: run:<PR branch>). Default: run:<branch>, else run:<commit>",
+        "The session the records belong to, stored as run:<id> (a CI job: its PR branch). Default: the branch, else the commit",
       ],
     ],
     notes: [

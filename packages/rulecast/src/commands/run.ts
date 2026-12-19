@@ -83,7 +83,7 @@ export interface RunArgs {
   quiet: boolean
   /** --records DIR: also write the run's findings records there, as one segment (`writeRunRecords`). */
   records: string | null
-  /** --records-session ID: the session those records belong to; null: from git (`recordsSession`). */
+  /** --records-session ID: the session those records belong to, prefixed `run:`; null: from git (`recordsSession`). */
   recordsSession: string | null
 }
 
@@ -644,16 +644,14 @@ export async function runCommand(root: string, args: string[], registry: Detecto
 }
 
 /**
- * The session a run's records belong to: what `--records-session` names (a CI job passes
- * `run:<PR branch>`), else `run:<branch>` for the branch HEAD is on, else `run:<commit>`. Within one session
- * runs replay like an agent's stops (stats/derive.ts), so a finding gone at its next run is fixed.
+ * The session a run's records belong to: `run:` and what `--records-session` names (a CI job passes
+ * its PR branch), else the branch HEAD is on, else the commit. One namespace, so CI and a local run on
+ * the same branch share a session (D47). Within one session runs replay like an agent's stops
+ * (stats/derive.ts), so a finding gone at its next run is fixed.
  */
 async function recordsSession(root: string, run: RunArgs): Promise<string> {
-  if (run.recordsSession !== null) return run.recordsSession
-  const branch = await currentBranch(root)
-  if (branch !== null) return `run:${branch}`
-  const commit = await headCommit(root)
-  return commit === null ? "run" : `run:${commit}`
+  const name = run.recordsSession ?? (await currentBranch(root)) ?? (await headCommit(root))
+  return name === null ? "run" : `run:${name}`
 }
 
 /** One project's part of a run as a findings record: the new findings, blocked where the run fails on them. */

@@ -56,7 +56,7 @@ rulecast review --from ci-records
 
 Local runs, CI runs and cloud runs all write the same records, so a mix of them works. [Records for review](git-hooks-ci.md#records-for-review) has the CI step.
 
-Runs of one session are compared in order. A finding that a later run no longer reports was fixed. A CI job usually checks out a single commit, not a branch, so pass the PR's branch as the session: `--records-session "run:$GITHUB_HEAD_REF"`. That is the session a local `rulecast run --records` on the same branch uses, so a finding CI reported and you fixed locally reads as fixed.
+Runs of one session are compared in order. A finding that a later run no longer reports was fixed. A CI job usually checks out a single commit, not a branch, so pass the PR's branch as the session: `--records-session "$GITHUB_HEAD_REF"`. rulecast stores it as `run:<branch>`, the session a local `rulecast run --records` on the same branch uses, so a finding CI reported and you fixed locally reads as fixed.
 
 ## The review log
 

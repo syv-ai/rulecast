@@ -124,7 +124,19 @@ describe("rulecast run --records", () => {
     const named = await run(root, "--all-files", "--format", "json", "--records", out, "--records-session", "x")
     expect(JSON.parse(named.stdout).checked).toEqual(JSON.parse(plain.stdout).checked)
     expect(JSON.parse(named.stdout).findings).toEqual(JSON.parse(plain.stdout).findings)
-    expect((await records(out)).map(({ s, files }) => [s, files])).toEqual([["x", ["a.py"]]])
+    expect((await records(out)).map(({ s, files }) => [s, files])).toEqual([["run:x", ["a.py"]]])
+  })
+
+  test("--records-session <branch> is the session a local run on that branch has, always prefixed (D47)", async () => {
+    const root = await createRepo({ ".rulecast-config.yaml": localConfig([NO_TODO]), "a.py": "x = 1\n" })
+    await git(root, "checkout", "-q", "-b", "feat")
+    const local = await outDir()
+    const ci = await outDir()
+    await run(root, "--all-files", "--records", local)
+    await run(root, "--all-files", "--records", ci, "--records-session", "feat")
+    await run(root, "--all-files", "--records", ci, "--records-session", "run:feat")
+    expect((await records(local)).map(({ s }) => s)).toEqual(["run:feat"])
+    expect((await records(ci)).map(({ s }) => s).sort()).toEqual(["run:feat", "run:run:feat"])
   })
 
   test("nested configs: one segment, a record per project, each with its own project path", async () => {
