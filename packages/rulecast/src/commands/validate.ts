@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import path from "node:path"
+import { layerCounts } from "../core/compile/layer"
 
 import { compile, compileManifest, type Diagnostic, diagnosticText } from "../core/compile/project"
 import type { CompiledRule } from "../core/compile/rule"
@@ -114,7 +115,8 @@ export async function validateCommand(
       continue
     }
     const count = result.rules.length
-    io.stdout(`${shown}: ${count} ${count === 1 ? "rule" : "rules"} valid\n`)
+    const layers = count === 0 ? "" : ` (${layerCounts(result.rules, registry)})`
+    io.stdout(`${shown}: ${count} ${count === 1 ? "rule" : "rules"} valid${layers}\n`)
   }
   return failed ? 2 : 0
 }

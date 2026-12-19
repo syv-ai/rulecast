@@ -2,8 +2,9 @@ import path from "node:path"
 import { parseArgs } from "node:util"
 
 import { TEST_SCHEMA_VERSION } from "../adapters/cli/contract"
+import { type Layer, layerOf } from "../core/compile/layer"
 import { compile, diagnosticText } from "../core/compile/project"
-import { type DetectorRule, isDetectorRule } from "../core/compile/rule"
+import { type DetectorRule, proofRule } from "../core/compile/rule"
 import { CONFIG_FILE } from "../core/config/load"
 import type { RuleScope } from "../core/config/schema"
 import { createReferenceResolver } from "../core/delivery/resolve"
@@ -165,6 +166,9 @@ function againstNote(violations: number, violatingFiles: number, matchingFiles: 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 
 const touchRule = (id: string) => `${id} is a touch rule: it delivers context and has nothing to test\n`
+
+const structureRule = (id: string) =>
+  `${id} is enforced by structure: an API or type makes the mistake impossible, so there is nothing to run\n`
 
 /**
  * `--against` counts a rule's matches as violations, and a removed rule's matches are what a file
@@ -426,14 +430,17 @@ function againstAllText(reports: readonly RuleReport[], maxRate: number | null):
 /** One rule's result: an entry of `rules` in `test --format json` (agents/reference/output.md). */
 interface RuleReport {
   rule: string
-  /** The detector kind; null for a touch rule. */
+  /** The detector kind; null for a touch rule. An external rule's is the \`command\` its check runs as. */
   detector: string | null
+  /** The enforcer ladder's layer (core/compile/layer.ts). */
+  layer: Layer
   scope: RuleScope
   /**
    * `not-run`: a metered rule nobody named, or a `removed` rule under `--against`, which has no
-   * baseline to count a drop against. `touch`: a rule with no detector, named.
+   * baseline to count a drop against. `touch`: a rule with no detector, named. `structure`: a rule
+   * enforced by structure, named: nothing runs.
    */
-  status: "passed" | "failed" | "no-examples" | "not-run" | "touch"
+  status: "passed" | "failed" | "no-examples" | "not-run" | "touch" | "structure"
   /** Null under `--against`, and when there was nothing run. */
   examples: Pick<ExampleResult, "outcomes" | "precision" | "recall"> | null
   /** Null unless `--against` was given and the rule ran. */
@@ -476,9 +483,9 @@ function uncompiledText(uncompiled: readonly string[]): string {
   return `  ${uncompiled.length} ${what} not compile: ${uncompiled.join(", ")} (rulecast validate shows why)\n\n`
 }
 
-function againstReport(rule: DetectorRule, against: AgainstReport | null): RuleReport {
+function againstReport(rule: DetectorRule, layer: Layer, against: AgainstReport | null): RuleReport {
   const status = against === null ? "not-run" : against.exceeded ? "failed" : "passed"
-  return { rule: rule.id, detector: rule.detector.kind, scope: rule.scope, status, examples: null, against }
+  return { rule: rule.id, detector: rule.detector.kind, layer, scope: rule.scope, status, examples: null, against }
 }
 
 /** A rule's examples run `runs.length` times: the run to show, and the counts across all of them. */
@@ -503,10 +510,11 @@ function repeated(results: readonly ExampleResult[]): Repeated {
   }
 }
 
-function examplesReport(rule: DetectorRule, result: ExampleResult): RuleReport {
+function examplesReport(rule: DetectorRule, layer: Layer, result: ExampleResult): RuleReport {
   const report = (status: RuleReport["status"], examples: RuleReport["examples"]): RuleReport => ({
     rule: rule.id,
     detector: rule.detector.kind,
+    layer,
     scope: rule.scope,
     status,
     examples,
@@ -611,17 +619,29 @@ export async function testCommand(
     return result.passed ? 0 : 1
   }
 
-  const rules = project.rules.filter(isDetectorRule).filter((rule) => ruleId === null || rule.id === ruleId)
+  const layer = (rule: DetectorRule) => layerOf(rule, registry)
+  // --against and --history fire a rulecast detector over the project; a rule another tool or the
+  // code's structure enforces has none to fire, and "0 violations" would read as a measurement.
+  const namedLayer = named === undefined ? null : layerOf(named, registry)
+  if ((namedLayer === "external" || namedLayer === "structure") && (against.length > 0 || history !== null)) {
+    throw new UsageError(`${ruleId} is enforced by ${namedLayer}: --against and --history measure rulecast detectors`)
+  }
+  // Every rule's examples run through its proof: its own detector, or an external rule's tool.
+  const rules = project.rules
+    .map(proofRule)
+    .filter((rule): rule is DetectorRule => rule !== null && (ruleId === null || rule.id === ruleId))
   if (named !== undefined && rules.length === 0) {
-    const touch: RuleReport = {
+    const structure = namedLayer === "structure"
+    const unrun: RuleReport = {
       rule: named.id,
       detector: null,
+      layer: namedLayer!,
       scope: named.scope,
-      status: "touch",
+      status: structure ? "structure" : "touch",
       examples: null,
       against: null,
     }
-    return print([touch], () => touchRule(named.id))
+    return print([unrun], () => (structure ? structureRule(named.id) : touchRule(named.id)))
   }
   const stateDir = ensureProjectState(cacheHome(io.env), root)
   const resolver = createReferenceResolver(root)
@@ -632,7 +652,14 @@ export async function testCommand(
 
   if (history !== null) {
     const rule = rules[0]!
-    const base = { rule: rule.id, detector: rule.detector.kind, scope: rule.scope, examples: null, against: null }
+    const base = {
+      rule: rule.id,
+      detector: rule.detector.kind,
+      layer: layer(rule),
+      scope: rule.scope,
+      examples: null,
+      against: null,
+    }
     if (rule.scope === "removed") {
       return print(
         [{ ...base, status: "not-run", history: null }],
@@ -656,13 +683,14 @@ export async function testCommand(
     const under = againstPrefixes(root, against, io)
     const candidates = (await allFiles(root)).filter(under)
     const reports: RuleReport[] = []
-    for (const rule of rules) {
+    // An external rule's proof is its tool, which judges examples, not the project's stock.
+    for (const rule of rules.filter((candidate) => candidate.enforcedBy === null)) {
       // A removed rule's matches are what a file keeps: a count of them is no violation count.
       const measured =
         notAsked(rule) || rule.scope === "removed"
           ? null
           : await measureAgainst(root, rule, candidates, against, maxRate, detection, timeoutMs)
-      reports.push(againstReport(rule, measured))
+      reports.push(againstReport(rule, layer(rule), measured))
     }
     if (ruleId !== null && rules[0]!.scope === "removed") return print(reports, () => `${removedRule(ruleId)}\n`)
     if (ruleId !== null) return print(reports, () => againstText(rules[0]!, reports[0]!.against!))
@@ -682,7 +710,7 @@ export async function testCommand(
   }
   return print(
     results.map(({ rule, result, runs: counted }) => ({
-      ...examplesReport(rule, result),
+      ...examplesReport(rule, layer(rule), result),
       ...(counted === null ? {} : { runs: counted }),
       ...(counted !== null && counted.passed < counted.total ? { status: "failed" as const } : {}),
     })),

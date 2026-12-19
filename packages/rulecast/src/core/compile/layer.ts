@@ -21,3 +21,15 @@ export function layerOf(rule: CompiledRule, registry: DetectorRegistry): Layer {
   if (rule.detector === null) return "guidance"
   return registry.get(rule.detector.kind)?.metered === true ? "judgment" : "detector"
 }
+
+/** How many rules sit on each layer, in ladder order, zeros left out: "1 external, 2 detector". */
+export function layerCounts(rules: readonly CompiledRule[], registry: DetectorRegistry): string {
+  const counts = new Map<Layer, number>()
+  for (const rule of rules) {
+    const layer = layerOf(rule, registry)
+    counts.set(layer, (counts.get(layer) ?? 0) + 1)
+  }
+  return LAYERS.filter((layer) => counts.has(layer))
+    .map((layer) => `${counts.get(layer)} ${layer}`)
+    .join(", ")
+}

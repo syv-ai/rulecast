@@ -520,7 +520,15 @@ describe("rulecast test --format json", () => {
     ])
     const touch = await runTest(root, "ctx", "--format", "json")
     expect(json(touch.stdout).rules).toEqual([
-      { rule: "ctx", detector: null, scope: "instance", status: "touch", examples: null, against: null },
+      {
+        rule: "ctx",
+        detector: null,
+        layer: "guidance",
+        scope: "instance",
+        status: "touch",
+        examples: null,
+        against: null,
+      },
     ])
   })
 

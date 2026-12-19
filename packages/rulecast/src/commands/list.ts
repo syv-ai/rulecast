@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util"
 import { stringify } from "yaml"
+import { type Layer, layerOf } from "../core/compile/layer"
 
 import { compile, diagnosticText } from "../core/compile/project"
 import { allRuleContext, type CompiledRule } from "../core/compile/rule"
@@ -25,6 +26,10 @@ export interface ListedRule {
   stages: string[]
   /** The detector kind; null for a touch rule. */
   detector: string | null
+  /** The enforcer ladder's layer (core/compile/layer.ts). */
+  layer: Layer
+  /** An external rule's command, or a structure rule's sentence; null otherwise. */
+  enforcedBy: { external: string[] } | { structure: string } | null
   /** The detector's config as compiled (a regex's pattern, an llm rule's question); null for a touch rule. */
   config: unknown
   severity: string
@@ -41,7 +46,12 @@ export interface ListedRule {
   sections?: { ref: string; content: string | null }[]
 }
 
-function listed(rule: CompiledRule, files: readonly string[] | null): ListedRule {
+function enforcedByOf(rule: CompiledRule): ListedRule["enforcedBy"] {
+  if (rule.enforcedBy === null) return null
+  return rule.enforcedBy.kind === "external" ? { external: rule.enforcedBy.run } : { structure: rule.enforcedBy.note }
+}
+
+function listed(rule: CompiledRule, files: readonly string[] | null, registry: DetectorRegistry): ListedRule {
   return {
     id: rule.id,
     name: rule.name,
@@ -49,6 +59,8 @@ function listed(rule: CompiledRule, files: readonly string[] | null): ListedRule
     enabled: rule.enabled,
     stages: [...rule.stages],
     detector: rule.detector?.kind ?? null,
+    layer: layerOf(rule, registry),
+    enforcedBy: enforcedByOf(rule),
     config: rule.detector?.config ?? null,
     severity: rule.severity,
     files: rule.patterns.files,
@@ -115,7 +127,7 @@ export async function listCommand(
   if (ruleId !== null && compiled.length === 0) throw new UsageError(`no rule "${ruleId}" (see rulecast validate)`)
 
   const files = await projectFiles(root)
-  const rules = compiled.map((rule) => listed(rule, files))
+  const rules = compiled.map((rule) => listed(rule, files, registry))
   if (ruleId !== null) {
     const rule = compiled[0]!
     const resolver = createReferenceResolver(root)
@@ -180,9 +192,21 @@ export async function listCommand(
 /** One rule as `rulecast list` prints it, ending in a blank line. */
 function ruleLines(rule: ListedRule): string[] {
   const out: string[] = []
-  const what = rule.detector === null ? "touch" : `${rule.detector} · ${rule.stages.join(", ")} · ${rule.severity}`
+  const what =
+    rule.enforcedBy !== null
+      ? rule.layer
+      : rule.detector === null
+        ? "touch"
+        : `${rule.detector} · ${rule.stages.join(", ")} · ${rule.severity}`
   out.push(`${rule.id}${rule.enabled ? "" : "  (disabled)"}  ${what}  [${rule.source}]`)
   out.push(`  ${rule.name}`)
+  if (rule.enforcedBy !== null) {
+    out.push(
+      "external" in rule.enforcedBy
+        ? `  enforced by: ${rule.enforcedBy.external.join(" ")}`
+        : `  enforced by structure: ${rule.enforcedBy.structure}`,
+    )
+  }
   const scope = `files ${rule.files === "" ? "(all)" : rule.files}${rule.exclude === "^$" ? "" : `, exclude ${rule.exclude}`}`
   out.push(`  ${scope}${matchingText(rule.matchingFiles)}`)
   // YAML, as rules are written: JSON doubled every backslash in a pattern.
@@ -249,7 +273,7 @@ async function listCatalog(
     const kind = rule.detector === null ? undefined : registry.get(rule.detector.kind)
     const group = groupOf(rule.id)
     return {
-      ...listed(rule, files),
+      ...listed(rule, files, registry),
       // Compiled from the catalog's checkout, a rule's own source says "local".
       source: catalog.label,
       description: rule.description,

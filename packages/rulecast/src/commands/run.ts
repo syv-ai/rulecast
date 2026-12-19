@@ -356,8 +356,11 @@ export async function checkRun(
   // a run that checked nothing. Checked before the rule id, which no rule could match.
   const fatal = project.diagnostics.find((diagnostic) => diagnostic.fatal === true)
   if (fatal !== undefined) throw new Error(`${diagnosticText(fatal)} (run ${fatal.hint ?? "rulecast validate"})`)
-  if (ruleId !== null && !project.rules.some((rule) => rule.id === ruleId)) {
-    throw new UsageError(`no rule "${ruleId}" (see rulecast validate)`)
+  const named = ruleId === null ? undefined : project.rules.find((rule) => rule.id === ruleId)
+  if (ruleId !== null && named === undefined) throw new UsageError(`no rule "${ruleId}" (see rulecast validate)`)
+  // Nothing would run, and a loop would read the clean exit as the rule holding.
+  if (named?.enforcedBy) {
+    throw new UsageError(`${ruleId} is enforced by ${named.enforcedBy.kind}: rulecast audit proves it`)
   }
   selected ??= await selectFiles(root, io.cwd, run)
   const baselineWarnings: string[] = []
