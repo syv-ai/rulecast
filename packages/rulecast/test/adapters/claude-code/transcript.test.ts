@@ -11,6 +11,7 @@ import {
   projectTranscriptDir,
   projectTranscriptDirs,
   readSession,
+  workspaceMemories,
 } from "../../../src/adapters/claude-code/transcript"
 import { createRepo } from "../../helpers/git"
 import { createProject } from "../../helpers/project"
@@ -188,4 +189,24 @@ test("the agent's actions: its text, and each tool call by name and primary inpu
     { kind: "agent", text: "Bash pytest -q", at: "2026-12-19T10:08:00.000Z" },
   ])
   expect(classifyRecord("not a record")).toEqual([])
+})
+
+test("memories: each launch dir's memory files, the root's and those above it, never the MEMORY.md index", async () => {
+  const top = await createRepo({ "README.md": "# repo\n" })
+  const real = await realpath(top)
+  const backend = path.join(real, "backend")
+  await mkdir(backend)
+  const configDir = await mkdtemp(path.join(tmpdir(), "rulecast-claude-"))
+  for (const [dir, name] of [
+    [real, "feedback_pathlib.md"],
+    [real, "MEMORY.md"],
+    [backend, "feedback_clock.md"],
+  ] as const) {
+    const memory = path.join(await projectTranscriptDir(dir, configDir), "memory")
+    await mkdir(memory, { recursive: true })
+    await writeFile(path.join(memory, name), "---\nname: x\n---\nA fact.\n")
+  }
+  const memories = await workspaceMemories(backend, { CLAUDE_CONFIG_DIR: configDir })
+  expect(memories.map(({ name }) => name)).toEqual(["feedback_clock.md", "feedback_pathlib.md"])
+  expect(await workspaceMemories(await createProject({}), { CLAUDE_CONFIG_DIR: configDir })).toEqual([])
 })

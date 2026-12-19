@@ -609,6 +609,17 @@ export interface Adapter {
    * null: the agent keeps no transcript rulecast can read.
    */
   readTranscript: ((path: string, fromLine: number, toLine: number) => AsyncIterable<TranscriptEntry>) | null
+  /**
+   * The workspace's memories: what the agent keeps between sessions about this project, one fact a
+   * file, written from the developer's corrections. null: the agent keeps none rulecast can read.
+   */
+  listMemories: ((root: string, env: Readonly<Record<string, string | undefined>>) => Promise<MemoryFile[]>) | null
+}
+
+/** One memory: a Markdown file the agent wrote. */
+export interface MemoryFile {
+  name: string
+  path: string
 }
 
 /**

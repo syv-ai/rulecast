@@ -70,7 +70,7 @@ async function conventionFiles(root: string, conventions: string): Promise<strin
     .sort()
 }
 
-interface Citation {
+export interface Citation {
   spec: ReferenceSpec
   by: string
   /** A candidate's: it covers a section only as a candidate. */
@@ -81,7 +81,7 @@ interface Citation {
  * Each citation of a project file, with who makes it. Rule-repo citations name no project section,
  * and a disabled rule enforces nothing, so it covers nothing.
  */
-function citations(project: CompiledProject): Citation[] {
+export function citations(project: CompiledProject): Citation[] {
   const out: Citation[] = []
   for (const rule of project.rules) {
     if (!rule.enabled) continue

@@ -5,7 +5,7 @@ import { type Adapter, type AdapterInput, type Delivery, type Event, emptyDelive
 import { HOOK_COMMAND, HOOK_SCRIPT, HOOK_SCRIPT_FILE, personalHookCommand, personalHookDir } from "./hook-script"
 import { parseClaudeCode } from "./parse"
 import { mergeHooks, removeHooks } from "./settings"
-import { readTranscript, workspaceSessions } from "./transcript"
+import { readTranscript, workspaceMemories, workspaceSessions } from "./transcript"
 
 /**
  * Claude Code replaces longer additionalContext (Stop's included) with a pointer to a file
@@ -314,5 +314,6 @@ export const claudeCodeAdapter: Omit<Adapter, "parse"> & {
     supportsWriteGuard: true,
   },
   listSessions: workspaceSessions,
-  readTranscript: readTranscript,
+  readTranscript,
+  listMemories: workspaceMemories,
 }

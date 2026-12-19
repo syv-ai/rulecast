@@ -106,4 +106,5 @@ export const codexAdapter: Adapter = {
   },
   listSessions: workspaceSessions,
   readTranscript,
+  listMemories: null,
 }

@@ -42,6 +42,10 @@ export function adapterContract(adapter: Adapter, fixture: AdapterFixture): Cont
           adapter.readTranscript === null || typeof adapter.readTranscript === "function",
           "readTranscript must be null or a function",
         )
+        assert.ok(
+          adapter.listMemories === null || typeof adapter.listMemories === "function",
+          "listMemories must be null or a function",
+        )
       },
     },
     {

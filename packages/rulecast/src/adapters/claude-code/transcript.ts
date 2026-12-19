@@ -7,7 +7,7 @@ import { createInterface } from "node:readline"
 import { isNotFound } from "../../core/errors"
 import { repositoryTop } from "../../core/git"
 import type { TranscriptAgent, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
-import type { SessionFile, TranscriptEntry } from "../../core/types"
+import type { MemoryFile, SessionFile, TranscriptEntry } from "../../core/types"
 
 export type { TranscriptAgent, TranscriptEdit, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
 
@@ -75,6 +75,34 @@ export async function workspaceSessions(
     path: file,
     ...(session === env.CLAUDE_CODE_SESSION_ID ? { running: true as const } : {}),
   }))
+}
+
+/** The index Claude Code keeps beside the memories: pointers to them, not a memory. */
+const MEMORY_INDEX = "MEMORY.md"
+
+/**
+ * The workspace's memories (Adapter.listMemories): Claude Code keeps them per launch directory, in
+ * `<project transcript dir>/memory/`, one fact a file, so the root's and each directory's above it.
+ */
+export async function workspaceMemories(
+  root: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<MemoryFile[]> {
+  const out: MemoryFile[] = []
+  for (const dir of await projectTranscriptDirs(root, claudeConfigDir(env))) {
+    const memory = path.join(dir, "memory")
+    let names: string[]
+    try {
+      names = await readdir(memory)
+    } catch (error) {
+      if (isNotFound(error)) continue
+      throw error
+    }
+    for (const name of names.filter((candidate) => candidate.endsWith(".md") && candidate !== MEMORY_INDEX).sort()) {
+      out.push({ name, path: path.join(memory, name) })
+    }
+  }
+  return out
 }
 
 async function sessionsIn(dir: string): Promise<{ session: string; file: string; modified: number }[]> {
