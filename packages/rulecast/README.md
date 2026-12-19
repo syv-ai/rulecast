@@ -56,7 +56,7 @@ https://syv-ai.github.io/rulecast/agents/SETUP.md
 and follow it.
 ```
 
-The agent reads your repo, docs and agent memories, then shows you one page: the rules that fit (from your linters, your git hooks, generated code) and the few questions only you can answer. Nothing is written until you approve.
+The agent reads your repo, docs and agent memories, then shows you one page: the rules that fit (generated code, vendored code, the conventions your docs state) and the few questions only you can answer. Nothing is written until you approve.
 
 Agent hooks run in Claude Code, Pi and Codex. For an existing rulecast config:
 
@@ -95,15 +95,13 @@ repos:
 - `message` is what the agent reads. Named capture groups become template variables.
 - `context` is the doc section delivered with the finding.
 
-More in [Writing rules](https://github.com/syv-ai/rulecast/blob/main/guides/writing-rules.md): refusing a write, linters with their docs, turning a rule off.
+More in [Writing rules](https://github.com/syv-ai/rulecast/blob/main/guides/writing-rules.md): refusing a write, recording the checks you already run, turning a rule off. `rulecast audit` lists every rule with what enforces it and whether its examples prove it.
 
 ## Detectors
 
 | Detector | Catches | Default stages |
 |---|---|---|
-| `linter` | Errors from ruff, oxlint, eslint or gitleaks under the project's own config, each with its doc section | `edit, verify`; `verify` for eslint |
 | `command` | Whatever a tool or script reports (SARIF, JSON, checkstyle, `file:line:` lines…): type checkers, dead-code finders, scanners [by config](https://github.com/syv-ai/rulecast/blob/main/agents/reference/tool-recipes.md) | `edit, verify`; `verify` with `scope: project` |
-| `hook` | A hook your `.pre-commit-config.yaml` or `lefthook.yml` already declares | `verify` |
 | `ast-grep` | Structure, not text: a call shape, a swallowed exception | `edit, verify` |
 | `regex` | A pattern in the file's text | `edit, verify` |
 | `path` | The file's path alone: "never edit `src/client/`" | `edit, verify` |
@@ -115,7 +113,7 @@ More in [Writing rules](https://github.com/syv-ai/rulecast/blob/main/guides/writ
 
 | Command | Does |
 |---|---|
-| `rulecast init` | Set rulecast up: config, settings, your existing git hooks as rules, agent hooks |
+| `rulecast init` | Set rulecast up: config, settings, catalog rules, agent hooks |
 | `rulecast install` / `uninstall` | Add (or upgrade) the agent hooks and fetch missing rule repos, or remove the hooks |
 | `rulecast run` | Check staged files (the default), changed files, or everything |
 | `rulecast fix` | Apply regex and ast-grep rules' fixes; `--dry-run` prints the diff |

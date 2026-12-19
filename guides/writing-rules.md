@@ -58,24 +58,27 @@ Use it for generated code, vendored directories and files that must not change. 
 - A refusal only rests on the text the agent is writing, and happens once per file per session, so it never traps the agent.
 - A write through Bash can't be refused before it runs. rulecast catches it right after: the agent is told how to revert it and its stop is held once, and you are told which file changed. In unattended mode it is held at every stop until the change is reverted, up to `unattended.max_blocks`.
 
-## The linters you already run
+## Checks you already run
 
-A `linter` rule without `rules` delivers what the project's own linter config makes an error, and only the errors the agent's edit caused. To have a warning delivered, make it an error in the linter's config.
-
-Each finding says where its lint rule is explained: a doc section you map with `context_by_rule`, or else the linter's own page.
+Your linter, type checker and git hooks already explain their own findings, so rulecast doesn't run them in the agent's turn. When one of them enforces a convention, record that with `enforced_by: external`. The rule names the command as your project runs it, and its examples prove that the check catches the break:
 
 ```yaml
-- id: linter/eslint
-  name: ESLint errors
-  types_or: [javascript, jsx, ts, tsx]
-  detect:
-    linter: { tool: eslint }
-  message: "{{message}} ({{ruleId}})"
-  context_by_rule:
-    eqeqeq: "@docs/conventions.md#comparisons"
+- id: no-bare-except
+  name: No bare except
+  files: \.py$
+  enforced_by:
+    external:
+      run: [ruff, check, --select, E722, --output-format, json]
+      output: json
+      rules: [E722]
+  context:
+    - "@docs/conventions.md#errors"
+  examples:
+    bad: [{ path: app/users.py, code: "try:\n    fetch()\nexcept:\n    pass\n" }]
+    good: [{ path: app/users.py, code: "try:\n    fetch()\nexcept FetchError:\n    pass\n" }]
 ```
 
-Setup offers one rule per linter it finds, and proposes the mappings after setup, one at a time. The mapping lives in `.rulecast-config.yaml`, so your docs stay free of rulecast syntax. See [Per lint rule](../agents/reference/rule-format.md#per-lint-rule).
+`rulecast audit` lists every rule with what enforces it, from an API change that makes the mistake impossible down to a doc section delivered on touch, and whether its examples prove it. It also lists the sections of your conventions doc that nothing covers. See [enforced_by](../agents/reference/rule-format.md#enforced_by).
 
 ## Locking in a migration
 
@@ -104,7 +107,7 @@ The uses that are already there are [backlog](adopting-rules.md), so the rule ca
 
   ```python
   except Exception:
-      # rulecast-ignore: python/no-silent-except best-effort cache cleanup
+      # rulecast-ignore: backend/no-silent-except best-effort cache cleanup
       pass
   ```
 

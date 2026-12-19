@@ -240,6 +240,7 @@ A detector that fails on an example is not a `2`: that example fails, with the d
     {
       "rule": "backend/no-print",
       "detector": "regex",
+      "layer": "detector",
       "scope": "instance",
       "status": "failed",
       "examples": {
@@ -269,9 +270,9 @@ A detector that fails on an example is not a `2`: that example fails, with the d
 |---|---|
 | `schemaVersion` | The version of this document. It is versioned on its own, apart from `run`'s, under the same [policy](#version-policy). |
 | `passed` | `true` exactly when the exit code is 0. |
-| `rules` | One entry per rule tested: every detector rule, or the one named. |
-| `rules[].rule`, `detector`, `scope` | The rule's id, its detector kind (`null` for a touch rule) and its `scope`. |
-| `rules[].status` | `passed`; `failed` (an example failed, or the rule is over `--max-rate`); `no-examples`; `not-run` (an `llm` rule, which runs only when named, because it costs money; or, under `--against` or `--history`, a `scope: removed` rule, whose matches are what a file keeps and which has no baseline there to count a drop against); `touch` (a named touch rule: nothing to test). |
+| `rules` | One entry per rule tested: every detector rule and external rule, or the one named. |
+| `rules[].rule`, `detector`, `layer`, `scope` | The rule's id, its detector kind (`null` for a touch or structure rule; `command` for an external rule, whose check runs as one), its layer of the enforcer ladder and its `scope`. |
+| `rules[].status` | `passed`; `failed` (an example failed, or the rule is over `--max-rate`); `no-examples`; `not-run` (an `llm` rule, which runs only when named, because it costs money; or, under `--against` or `--history`, a `scope: removed` rule, whose matches are what a file keeps and which has no baseline there to count a drop against); `touch` (a named touch rule: nothing to test); `structure` (a named structure rule: nothing to run). `--against` and `--history` on an external or structure rule are a usage error: they measure rulecast detectors. |
 | `rules[].examples` | Without `--against`, when examples ran: `outcomes`, and `precision` and `recall` over the `good` and `bad` examples. Otherwise `null`. |
 | `rules[].against` | With `--against`, when the rule ran ([below](#against-the-rule-on-real-files)). Otherwise `null`. |
 | `rules[].history` | Only with `--history`: what the rule found in recent commits ([below](#history-the-rule-on-recent-commits)), or `null` when it was not run (such as a `scope: removed` rule). |
@@ -347,8 +348,34 @@ A detector that fails on an example is not a `2`: that example fails, with the d
 | `findings` | Every new finding, newest commit first, with the commit's subject and the rule's message. `label` is the developer's mark, when the label file has one. |
 | `labels` | From `.rulecast/history/<rule id, / as __>.json`, or `null` when there is no such file. `--label` writes the findings there with `"label": null`, keeping any mark already in it. The developer, or an agent with them, sets each to `"real"` or `"false"`. `precision` is `real / (real + false)` over this run's findings, or `null` when none is marked. |
 
+## rulecast audit
+
+`rulecast audit` lists every rule by its layer of the enforcer ladder ([rule-format.md](rule-format.md#enforced_by)) and whether its examples prove its enforcer, and the sections of the config's `conventions` doc that nothing covers.
+
+```sh
+rulecast audit --format json   # --ci runs every external check for real; --strict; --yes runs llm rules
+```
+
+| Code | Meaning | stdout |
+|---|---|---|
+| `0` | Every proof holds. | the report |
+| `1` | A proof is broken, or a rule did not compile (a citation of a missing section is one). With `--strict`, also a rule that is `unproven` or a section nothing covers. | the report |
+| `2` | rulecast could not run: a usage error, no config or one that does not load. | empty; the message is on stderr |
+
+`--format json` prints one document:
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion` | `1`, versioned apart from the other documents. |
+| `rules[]` | One per compiled rule: `id`, `layer` (`structure`, `external`, `detector`, `judgment`, `guidance`), `proof`, `recorded`, `failures` and `provenance` (whether the rule has one). |
+| `proof` | `proven`: at least one `bad` and one `good` example, and every example passed through the enforcer. `unproven`: a `bad` or a `good` example is missing. `broken`: an example failed; `failures` says which and why. `skipped`: an `llm` rule, run only with `--yes`. `n/a`: a structure or touch rule, which has nothing to run. |
+| `recorded` | An external rule's proof is a passing result of an earlier run with the same check, examples and project scripts, kept in rulecast's cache. `--ci` never reuses one. Only passing results are kept, so a broken or missing tool runs again every time. |
+| `uncompiled` | The diagnostics of rules and rule repos that did not compile. |
+| `coverage` | `state`: `own` (this config names `conventions`), `inherited` (a config above does, named in `declaredBy`, and audits them against its own rules) or `none`. `sections[]`: each heading of the conventions file, or of each markdown file in the conventions folder but `declined.md`, with `file`, `slug`, `title` and `coveredBy`: the ids of rules whose `context` cites it, a section inside it or one around it, and `not_checked` for an entry. Empty when nothing covers it. |
+| `passed` | Exit 0 exactly when `true`. |
+
 ## rulecast list
 
-`rulecast list --format json` prints an array with one entry per configured rule, catalog rules included: its `id`, `name`, `source` (`local` or the rule repo's label), `enabled`, `stages`, `detector` and `config` (`null` for a touch rule), `severity`, `files`, `exclude`, `matchingFiles` (`null` outside a git repository), `context`, and `contextByRule` when the rule has one. With a rule id it holds that rule alone, with `matching`, `message` and `sections` (each `{ "ref", "content" }`, `content` `null` when the section is not found) added. `--catalog` adds `description`, `pack`, `installed`, `cost` and, with a rule id, `examples`.
+`rulecast list --format json` prints an array with one entry per configured rule, catalog rules included: its `id`, `name`, `source` (`local` or the rule repo's label), `enabled`, `stages`, `detector` and `config` (`null` for a touch, external or structure rule), `layer`, `enforcedBy` (`{ "external": [run…] }`, `{ "structure": "…" }` or `null`), `severity`, `files`, `exclude`, `matchingFiles` (`null` outside a git repository), `context`, and `contextByRule` when the rule has one. With a rule id it holds that rule alone, with `matching`, `message` and `sections` (each `{ "ref", "content" }`, `content` `null` when the section is not found) added. `--catalog` adds `description`, `pack`, `installed`, `cost` and, with a rule id, `examples`.
 
 The `not_checked` entries are not in it, because they are not rules and the array holds only rules. The terminal output lists them after the rules, with each malformed entry's warning, and a script reads them from `.rulecast-config.yaml` itself.

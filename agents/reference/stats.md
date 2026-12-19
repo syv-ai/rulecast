@@ -126,7 +126,7 @@ Per rule, every count is of findings, and a finding is counted once per session 
 | `fired` | Findings first reported in the trend's weeks, counted as in the table above. |
 | `enoughFindings` | `fired` is at least 10. Below that the trend says little. |
 | `weeks[].week` | The week's Monday, as `YYYY-MM-DD`. |
-| `weeks[].runs` | Edit checks and stops that week that ran the rule on at least one file. It is the same count as the top-level `runs`, so rules that run only at a stop (hook rules) have a denominator too. |
+| `weeks[].runs` | Edit checks and stops that week that ran the rule on at least one file. It is the same count as the top-level `runs`, so rules that run only at a stop (a `command` rule with `scope: project`) have a denominator too. |
 | `weeks[].sessions` | Sessions with such a check that week. |
 | `weeks[].fired` | Findings of the rule first reported that week. |
 | `weeks[].firedPer100Runs` | `fired * 100 / runs`, to one decimal. `null` when the rule ran fewer than 20 times that week: below that, one finding moves the rate by more than 5. |

@@ -1,6 +1,6 @@
 # Tool recipes
 
-A tested `detect` block for each tool below, for a [`command`](detectors.md#command) or [`hook`](detectors.md#hook) rule. Each one was run on a small project with a seeded problem and reported it (`packages/rulecast/test/detectors/command/live.test.ts`, 2026-10-14). Copy the block into a rule with your own `id`, `files`, `message` and `context`:
+A tested `detect` block for each tool below, for a [`command`](detectors.md#command) rule or the check of an [`enforced_by: external`](rule-format.md#enforced_by) rule. Each one was run on a small project with a seeded problem and reported it (`packages/rulecast/test/detectors/command/live.test.ts`, 2026-10-14). Copy the block into a rule with your own `id`, `files`, `message` and `context`:
 
 ```yaml
 - id: types/no-type-errors
@@ -19,7 +19,7 @@ Add `rules: [<rule id>, ...]` to any of them to keep only those findings: one ru
 
 `scope: project` means the tool reads the whole project, so the rule runs at verify only unless you add `stages: [edit, verify]`. The speed notes say which tools are fast enough for edits. How each kind of rule runs on staged content is in [detectors.md](detectors.md#in-staged-and---to-ref-runs).
 
-If the project already runs a tool as a pre-commit, lefthook or hk hook, a [`hook`](#a-hook-the-project-already-runs) rule is less to keep in step: the hook's own arguments and environment apply.
+If the project already runs the tool as a pre-commit, lefthook or hk hook, or in CI, see [A check the project already runs](#a-check-the-project-already-runs).
 
 ## Python
 
@@ -176,22 +176,21 @@ command:
 
 The same trick works for any tool that writes its report to a file: run it under `sh -c` and `cat` the file.
 
-## A hook the project already runs
+## A check the project already runs
 
-A pre-commit hook, run by prek or pre-commit with the hook's own `entry`, `args` and environment:
-
-```yaml
-hook:
-  pre-commit: mypy
-  output: { lines: gcc }
-```
-
-A lefthook job, its command run with the rule's files in place of `{staged_files}`:
+When the project already runs the tool in its git hooks or CI, record it as an [`enforced_by: external`](rule-format.md#enforced_by) rule instead of a `command` rule: the agent meets the tool's own output there, and the rule's examples prove the check catches the break. Its `run` is the command as the project runs it, and it takes the same `output`, `rules` and `exit_codes` as the blocks above:
 
 ```yaml
-hook:
-  lefthook: pre-commit/lint
-  output: { lines: gcc }
+- id: types/no-type-errors
+  name: The code type-checks
+  files: \.py$
+  enforced_by:
+    external:
+      run: [pre-commit, run, mypy, --files, "{{files}}"]
+  context: ["@AGENTS.md#types"]
+  examples:
+    bad: [{ path: app/a.py, code: "x: int = 'one'\n" }]
+    good: [{ path: app/a.py, code: "x: int = 1\n" }]
 ```
 
-A formatter hook (ruff-format, prettier, black) works too: each file it would change is a finding. At an agent's stop the formatted file stays as the hook left it; from the CLI it is put back.
+Examples are written under a scratch directory, `.rulecast-examples-<random>/`, inside the project. A tool that skips dot-directories or files git ignores (eslint, biome with its VCS setting, a pre-commit `exclude`) exits 0 on a bad example there: `rulecast test` then fails the rule, which is the proof doing its job. Give the tool the flag that stops it skipping them, or record the check another way.

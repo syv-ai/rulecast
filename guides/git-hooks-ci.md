@@ -146,12 +146,15 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
+      - run: npx rulecast audit --ci
       - run: npx rulecast run --from-ref origin/${{ github.base_ref }} --format sarif > rulecast.sarif
       - uses: github/codeql-action/upload-sarif@v4
         if: always() # rulecast exits 1 on findings and 3 when a rule could not run, which is when the upload matters
         with:
           sarif_file: rulecast.sarif
 ```
+
+`rulecast audit --ci` proves every rule against its examples, running each external check for real, and fails the job when a proof breaks: a rule whose check no longer catches what it is meant to. Add `--strict` to fail also on a rule without examples, or a section of the conventions doc no rule covers.
 
 The example has rulecast as a devDependency. Without one, put the install command from [Install](../README.md#install) in place of `setup-node` and `npm ci` (or after them, if the job needs Node), which puts `rulecast` on the job's PATH, and run `rulecast` where the example runs `npx rulecast`.
 

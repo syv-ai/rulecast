@@ -10,8 +10,8 @@ repos:
   - repo: https://github.com/syv-ai/rulecast
     rev: v0.21.0
     rules:
-      - id: python/no-silent-except
-        context: ["@AGENTS.md#errors"]
+      - id: loop-safety/no-skipped-tests-python
+        context: ["@AGENTS.md#tests"]
   - repo: local
     rules:
       - id: api/no-client-in-components
@@ -95,12 +95,14 @@ A repository can hold any number of `.rulecast-config.yaml` files: one at the to
 | `refuse_write` | no, default `false` | Refuse an edit-tool write when this rule fires on what the agent is writing; catch a shell write right after it (below). `unattended`: only in [unattended mode](#unattended-mode). After adding the first such rule, run `rulecast install` where sessions start: the hook that refuses writes is registered only where a config needs it |
 | `enabled` | no, default `true` | `false` switches the rule off without deleting it; works as an override on a catalog rule (below) |
 | `expect` | no | `quiet`: the rule guards code that holds today and is meant never to fire. `rulecast doctor` reads the findings log and lists each rule that ran and never fired, with how many times, on how many files and since when. For a rule marked `quiet` that line is `ok`, and a finding of it is said as `info`. A rule whose `files` matches no file is a warning, since a pattern left stale by a rename looks exactly like that; marked `quiet`, it is `info` while the findings log shows it never ran on a file the pattern takes now, and the line says since when it never matched. One that ran on such files before stays a warning. Runs on files the pattern doesn't take, as before `files` was narrowed, don't count. Once such runs rotate out of the log into the weekly summary, which keeps no list of the files a rule ran on, they count again, and the line is a warning. Needs `detect` |
-| `detect` | unless `stages: [touch]` | One detector, `{ <kind>: <config> }`: see [detectors.md](detectors.md) |
+| `detect` | unless `stages: [touch]` or `enforced_by` | One detector, `{ <kind>: <config> }`: see [detectors.md](detectors.md) |
+| `enforced_by` | no | What enforces the convention when no rulecast detector does: `external` (a check another tool runs) or `structure` (an API or type that makes the mistake impossible). Replaces `detect` (below) |
 | `fix` | no; inside `detect.regex` or `detect.ast-grep` | The replacement `rulecast fix` writes over each match (below). No other detector takes one |
 | `message` | with `detect` | Template with `{{file}}`, `{{line}}`, `{{column}}`, `{{text}}`, `{{rule}}` and the detector's captures; a removed rule also has `{{removed}}` and `{{baseline}}` (below) |
 | `context` | for touch rules | References delivered with the rule (below) |
-| `context_by_rule` | no; `linter`, `command` and `hook` rules | References delivered only with the findings of one lint rule, keyed by its id exactly as `{{ruleId}}` shows it (below) |
-| `examples` | no | Code the rule must flag and must not, run by `rulecast test` (below) |
+| `context_by_rule` | no; `command` rules | References delivered only with the findings of one lint rule, keyed by its id exactly as `{{ruleId}}` shows it (below) |
+| `examples` | no | Code the rule must flag and must not, run by `rulecast test` and `rulecast audit` (below) |
+| `provenance` | no | The correction the rule came from, and why no higher layer of the ladder holds it (below) |
 | `minimum_rulecast_version` | no | `X.Y.Z`, for rules published in rule repos. Read before the rest of the rule, so an older rulecast says to upgrade rather than rejecting a key it does not know |
 
 A rule applies to a file when the top-level `files` and `exclude`, the rule's `files` and `exclude`, and its type keys all match.
@@ -179,7 +181,7 @@ What it needs:
   counts against the merge base, and a staged run against `HEAD`. `rulecast run --files` and
   `--all-files` have no baseline, and a removed rule reports nothing there.
 - **A detector that reads the content it is handed and reports each match in it:** `regex` or
-  `ast-grep`. Not `path`, whose match is the whole file, and not a linter, command or `llm`.
+  `ast-grep`. Not `path`, whose match is the whole file, and not `command` or `llm`.
 - **`edit` among its stages,** which is the default for both. A session's baseline is taken when the
   agent opens a file, by the edit-stage rules. It cannot be combined with `refuse_write` or `fix`:
   the matches are what the rule keeps.
@@ -204,7 +206,7 @@ removed rule: its matches are what a file keeps, not violations.
 
   ```python
   except Exception:
-      # rulecast-ignore: python/no-silent-except best-effort cache cleanup
+      # rulecast-ignore: backend/no-silent-except best-effort cache cleanup
       pass
   ```
 
@@ -247,7 +249,7 @@ severity, and the developer is told which file the agent changed.
 The hook that refuses a write runs before every edit, so `rulecast install` registers it only where a config a session reaches has a `refuse_write` rule. After adding the first one, run `rulecast install` where sessions start; `rulecast add` and `rulecast doctor` say when it is missing.
 
 `refuse_write` needs a detector that can judge content it is handed: `regex`, `path` or `ast-grep`, and `edit` among the rule's stages.
-`linter`, `command` and `llm` hand a path to another program, which would read the file as it still
+`command` and `llm` hand a path to another program, which would read the file as it still
 is, so `rulecast validate` rejects them.
 
 `refuse_write: unattended` refuses only in [unattended mode](#unattended-mode), and is an ordinary
@@ -335,6 +337,72 @@ unattended:
   escalate: [python/no-print]
 ```
 
+### enforced_by
+
+Every rule sits on one layer of the enforcer ladder, from the most certain to the least:
+`structure`, `external`, `detector` (a rulecast detector), `judgment` (an `llm` rule) and
+`guidance` (a touch rule). `rulecast list`, `validate` and `audit` show each rule's layer. A rule
+whose convention a rulecast detector does not enforce says what does:
+
+```yaml
+- id: no-bare-except
+  name: No bare except
+  files: \.py$
+  enforced_by:
+    external:
+      run: [ruff, check, --select, E722, --output-format, json]
+      output: json
+      rules: [E722]
+  context:
+    - "@docs/conventions.md#errors"
+  examples:
+    bad:
+      - path: app/users.py
+        code: |
+          try:
+              fetch()
+          except:
+              log.error("failed")
+    good:
+      - path: app/users.py
+        code: |
+          try:
+              fetch()
+          except FetchError:
+              log.error("failed")
+  provenance:
+    correction: Catch the error you expect, never everything
+    not_higher: no type can forbid a bare except; ruff already checks it in pre-commit
+
+- id: services/domain-errors
+  name: Services raise domain errors
+  enforced_by:
+    structure: HTTPException is not importable outside app/api (import-linter contract api-boundary)
+  context:
+    - "@docs/conventions.md#errors"
+```
+
+- **`external`**: another tool's check. `run` is the command as the project runs it, such as
+  `[pre-commit, run, ruff, --files, "{{files}}"]`, so the rule's examples prove that the check
+  the project really runs catches the break. Its other keys are the `command` detector's: `cwd`,
+  `output` (default `exit`: a non-zero exit is the finding), `rules` (with an output that reports
+  rule ids, only those count, which pins the proof to one lint rule) and `exit_codes`
+  ([detectors.md](detectors.md#command)). rulecast never runs it in the agent's turn or in
+  `rulecast run`: the tool's own output explains itself, and the project's git hooks and CI run it.
+  `rulecast test` and `rulecast audit` run its examples.
+- **`structure`**: one sentence on what makes the mistake impossible. Nothing runs, so it takes no
+  `examples`. While the old form is still in the code, add a pattern rule that locks it out (see
+  "something is being replaced" in [DRAFT-RULES.md](../DRAFT-RULES.md)).
+- Both need `context`, the section that states the convention. Neither takes `detect`, `message`,
+  `stages`, `scope`, `refuse_write`, `expect` or `context_by_rule`, and an external rule takes no
+  `baseline` examples: its check judges a file, not an edit.
+
+### provenance
+
+Where a rule came from: `correction`, the correction it was made from, as one sentence about the
+code; `from`, where (a session, a pull request, a commit); and `not_higher`, why no higher layer of
+the ladder holds the convention. Optional on every rule. add-rule writes it.
+
 ### Examples
 
 `examples` holds `good` code the rule must leave alone, `bad` code it must flag, and `baseline`
@@ -399,8 +467,8 @@ examples:
 - **Some rules have no baseline example to give.** A `path` rule's file is the break or it is not.
   An `llm` rule only reports lines the edit changed, so an untouched old violation is never
   reported, as in a session; its baseline is never measured either, so an `llm` `container` rule
-  classifies as `instance`. A `hook` rule's finding about the whole file (line 1) is new after any
-  edit to the file.
+  classifies as `instance`. An `enforced_by: external` rule takes none: its check judges a file, not
+  an edit.
   Baseline examples count towards neither precision nor recall.
 - A `path` rule has no `good` example to give: every file it matches is a violation by definition.
 - An `llm` rule's examples are only run when you name the rule — `rulecast test` on its own skips
@@ -517,21 +585,23 @@ context:
 
 ### Per lint rule
 
-A rule whose detector reports rule ids (`linter`, `command`, `hook`) can cite a section for each lint rule:
+A `command` rule whose tool reports rule ids can cite a section for each of them:
 
 ```yaml
-- id: linter/eslint
-  name: ESLint errors
-  types_or: [javascript, jsx, ts, tsx]
+- id: semgrep/backend
+  name: Backend semgrep rules
+  files: ^backend/.*\.py$
   detect:
-    linter: { tool: eslint }
+    command:
+      run: [semgrep, --config, .semgrep.yml, --sarif, "{{files}}"]
+      output: sarif
   message: "{{message}} ({{ruleId}})"
   context_by_rule:
-    eqeqeq: "@docs/conventions.md#comparisons"
-    "@typescript-eslint/no-floating-promises": ["@docs/async.md#awaiting", "@docs/async.md#errors"]
+    no-raw-sql: "@docs/conventions.md#queries"
+    no-print: ["@docs/conventions.md#logging", "@docs/conventions.md#errors"]
 ```
 
-- **Keys** are the tool's rule ids exactly as `{{ruleId}}` shows them. For Ruff that is the code (`B006`), not the name (`mutable-argument-default`): a name is a `validate` error, because it could never match. A key that never fires does nothing; `rulecast list` shows each mapping.
+- **Keys** are the tool's rule ids exactly as `{{ruleId}}` shows them. A key that never fires does nothing; `rulecast list` shows each mapping.
 - **Values** are one reference or a list, in the `context` syntax, `mode` included. Each is checked like `context`: a missing file or anchor disables the rule, named as `context_by_rule.<id>: …`.
 - A mapped section is delivered only when a finding of that lint rule is, after the rule's own `context`. The first finding of that lint rule in a block says `see <ref>`. A finding of a lint rule with no mapping says `upstream docs: <url>` instead, when the tool gives one.
 - The mapping lives in `.rulecast-config.yaml`, so the project's docs stay free of rulecast syntax.
