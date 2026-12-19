@@ -28,6 +28,7 @@ import { combineDeliveries } from "../core/delivery/combine"
 import { createReferenceResolver, resolveRuleContext } from "../core/delivery/resolve"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { delivers } from "../core/detection/select"
+import { UsageError } from "../core/errors"
 import { FINDING_ID_VERSION } from "../core/finding-id"
 import {
   allFiles,
@@ -57,7 +58,6 @@ import type { ContentSource, Delivery } from "../core/types"
 import { commitMsgRun } from "./commit-msg"
 import type { CliIo } from "./main"
 import { hasProject, toProjectPath } from "./project"
-import { UsageError } from "./usage"
 
 export interface RunArgs {
   /** Positionals before --files: RULE_ID for run; the repository and RULE_ID for try-repo. */

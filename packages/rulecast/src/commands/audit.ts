@@ -9,12 +9,12 @@ import { CONFIG_FILE } from "../core/config/load"
 import { createReferenceResolver } from "../core/delivery/resolve"
 import { detectionFor } from "../core/detection/context"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { UsageError } from "../core/errors"
 import { cacheHome, ensureProjectState } from "../core/home"
 import { configRootsBelow, dedupe } from "../core/projects"
 import { fetchingRepos } from "../core/repos/provider"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
 
 const PROOF_TEXT: Record<AuditReport["rules"][number]["proof"], string> = {
   proven: "proven",

@@ -11,12 +11,12 @@ import { CONFIG_FILE } from "../core/config/load"
 import { createReferenceResolver } from "../core/delivery/resolve"
 import { detectionFor } from "../core/detection/context"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { UsageError } from "../core/errors"
 import { cacheHome } from "../core/home"
 import { meteredCalls, type ReplayResult, replay } from "../core/replay"
 import { fetchingRepos } from "../core/repos/provider"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
 
 const ADAPTERS = ["claude-code", "codex", "pi"]
 const DEFAULT_SESSIONS = 20

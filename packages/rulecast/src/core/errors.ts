@@ -22,6 +22,9 @@ import {
  */
 export class DeadlineError extends Error {}
 
+/** A command was called wrongly; main prints the usage text after the message. */
+export class UsageError extends Error {}
+
 export function isNotFound(error: unknown): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT"
 }

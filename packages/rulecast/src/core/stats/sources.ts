@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto"
-import { realpathSync } from "node:fs"
+import { realpathSync, statSync } from "node:fs"
 import { readdir } from "node:fs/promises"
 import path from "node:path"
 
-import { isNotFound } from "../errors"
+import { isNotFound, UsageError } from "../errors"
 import { type FindingsRecord, readFindingsLog, readRecordsFile, segmentOf } from "./log"
 
 /**
@@ -95,6 +95,20 @@ export function directorySource(dir: string): EvidenceSource {
       return read
     },
   }
+}
+
+/**
+ * The directories `--from` names, resolved against `cwd`, as evidence sources. One that does not
+ * exist is a usage error: a CI artifact never downloaded must not read as no evidence.
+ */
+export function fromSources(dirs: readonly string[], cwd: string): EvidenceSource[] {
+  return dirs.map((dir) => {
+    const resolved = path.resolve(cwd, dir)
+    if (statSync(resolved, { throwIfNoEntry: false })?.isDirectory() !== true) {
+      throw new UsageError(`--from ${dir}: no such directory`)
+    }
+    return directorySource(resolved)
+  })
 }
 
 /** JSON with every object's keys sorted, so a record's identity does not hang on key order. */

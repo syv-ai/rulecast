@@ -8,13 +8,13 @@ import { conventionsFor } from "../core/config/conventions"
 import { CONFIG_FILE } from "../core/config/load"
 import { createReferenceResolver } from "../core/delivery/resolve"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { UsageError } from "../core/errors"
 import { allFiles } from "../core/git"
 import { cacheHome } from "../core/home"
 import { catalogEntry, groupOf, loadCatalog, PACKS } from "../core/repos/catalog"
 import { fetchingRepos } from "../core/repos/provider"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
 
 /** What `rulecast list --format json` publishes for one rule. */
 export interface ListedRule {

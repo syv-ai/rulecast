@@ -4,12 +4,11 @@ import { parseArgs } from "node:util"
 
 import { type RevUpdate, setRevs } from "../core/config/edit"
 import { CONFIG_FILE } from "../core/config/load"
-import { errorMessage } from "../core/errors"
+import { errorMessage, UsageError } from "../core/errors"
 import { latestTag, remoteTags, type Tag } from "../core/repos/tags"
 import { loadProjectConfig } from "./install"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
 
 /** Moves each URL repo's rev to its latest version tag, like pre-commit autoupdate. */
 export async function autoupdateCommand(root: string, args: string[], io: CliIo): Promise<number> {

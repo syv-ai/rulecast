@@ -12,6 +12,7 @@ import { type DetectionContext, detectionFor } from "../core/detection/context"
 import { readSourceFile } from "../core/detection/per-rule"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { runDetection } from "../core/detection/run"
+import { UsageError } from "../core/errors"
 import { type ExampleOutcome, type ExampleResult, runExamples, skippedResult } from "../core/examples"
 import { allFiles } from "../core/git"
 import { cacheHome, ensureProjectState } from "../core/home"
@@ -30,7 +31,6 @@ import {
   historyText,
   measureHistory,
 } from "./test-history"
-import { UsageError } from "./usage"
 
 interface TestArgs {
   ruleId: string | null

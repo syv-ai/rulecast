@@ -9,7 +9,7 @@ import { CONFIG_FILE, parseConfig } from "../core/config/load"
 import { type Config, defaultConfig } from "../core/config/schema"
 import { readSourceFile } from "../core/detection/per-rule"
 import type { DetectorRegistry } from "../core/detection/registry"
-import { errorMessage } from "../core/errors"
+import { errorMessage, UsageError } from "../core/errors"
 import { allFiles, isTracked, repositoryTop } from "../core/git"
 import { cacheHome } from "../core/home"
 import { type Catalog, catalogEntry, groupOf, loadCatalog, PACKS } from "../core/repos/catalog"
@@ -47,7 +47,6 @@ import {
   settingsDir,
 } from "./install"
 import type { CliIo } from "./main"
-import { UsageError } from "./usage"
 import { validationReport } from "./validate"
 
 const NO_HOOKS = "No agent hooks: rulecast will not run in your agent until you run rulecast install --agent <name>."

@@ -21,6 +21,7 @@ import { CONFIG_FILE } from "../core/config/load"
 import { AGENT_DIR, agentDir, COMMITTED_FILES } from "../core/delivery/persist"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { delivers } from "../core/detection/select"
+import { UsageError } from "../core/errors"
 import { FINDING_ID_VERSION } from "../core/finding-id"
 import { allFiles, git } from "../core/git"
 import { cacheHome, ensureProjectState } from "../core/home"
@@ -28,7 +29,6 @@ import { type PipelineResult, runPipeline } from "../core/pipeline"
 import { fetchingRepos } from "../core/repos/provider"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
 

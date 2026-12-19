@@ -9,7 +9,7 @@ import { detectionFor } from "../core/detection/context"
 import { readSourceFile } from "../core/detection/per-rule"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { delivers, selectDetectorRules } from "../core/detection/select"
-import { errorMessage } from "../core/errors"
+import { errorMessage, UsageError } from "../core/errors"
 import { runExamples } from "../core/examples"
 import { unifiedDiff } from "../core/fix/diff"
 import { type FixSite, fixPasses, MAX_PASSES } from "../core/fix/passes"
@@ -28,7 +28,6 @@ import {
   routeRun,
   type SelectedFiles,
 } from "./run"
-import { UsageError } from "./usage"
 
 interface FixArgs {
   run: RunArgs

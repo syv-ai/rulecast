@@ -7,10 +7,10 @@ import type { CompiledRule } from "../core/compile/rule"
 import { CONFIG_FILE, type Loaded, MANIFEST_FILE, readYamlFile } from "../core/config/load"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { delivers } from "../core/detection/select"
+import { UsageError } from "../core/errors"
 import { cacheHome } from "../core/home"
 import { fetchingRepos } from "../core/repos/provider"
 import type { CliIo } from "./main"
-import { UsageError } from "./usage"
 
 type Validated = { rules: CompiledRule[]; diagnostics: Diagnostic[] }
 

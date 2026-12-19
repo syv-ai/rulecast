@@ -6,13 +6,13 @@ import path from "node:path"
 import { compile } from "../core/compile/project"
 import { readConfigData, readManifest } from "../core/config/load"
 import type { DetectorRegistry } from "../core/detection/registry"
+import { UsageError } from "../core/errors"
 import { fetchCheckout } from "../core/repos/fetch"
 import { repoLabel } from "../core/repos/layout"
 import { fixedRepo } from "../core/repos/provider"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
 import { executeRun, parseRunArgs } from "./run"
-import { UsageError } from "./usage"
 
 const isDirectory = (file: string) => existsSync(file) && statSync(file).isDirectory()
 

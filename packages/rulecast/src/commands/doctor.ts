@@ -26,7 +26,7 @@ import { readSourceFile } from "../core/detection/per-rule"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { runDetection } from "../core/detection/run"
 import { delivers } from "../core/detection/select"
-import { errorMessage } from "../core/errors"
+import { errorMessage, UsageError } from "../core/errors"
 import { typedByPath } from "../core/files"
 import { FINDING_ID_VERSION } from "../core/finding-id"
 import { allFiles, isShallow, mergeBase } from "../core/git"
@@ -56,7 +56,6 @@ import {
 } from "./install"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
 
 /** `info` is said and not counted: it changes no exit code. */
 type Level = "ok" | "warning" | "error" | "skipped" | "info"

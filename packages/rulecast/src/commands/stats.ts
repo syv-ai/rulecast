@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, statSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import { parseArgs } from "node:util"
@@ -8,6 +8,7 @@ import { compile, diagnosticText } from "../core/compile/project"
 import { CONFIG_FILE } from "../core/config/load"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { delivers } from "../core/detection/select"
+import { UsageError } from "../core/errors"
 import { checkoutOf, git, repositoryTop } from "../core/git"
 import { CHECKOUT_FILE, cacheHome, projectPath, projectStateDir } from "../core/home"
 import { cachedRepos } from "../core/repos/provider"
@@ -31,8 +32,8 @@ import {
 import { type FindingsRecord, readFindingsLog, readWeeklyRollup } from "../core/stats/log"
 import { ruleRuns, type StopBlocks, stopBlocks } from "../core/stats/runs"
 import {
-  directorySource,
   type EvidenceSource,
+  fromSources,
   localSource,
   mergeRecords,
   readEvidence,
@@ -52,7 +53,6 @@ import {
 } from "../core/stats/weekly"
 import type { CliIo } from "./main"
 import { hasProject } from "./project"
-import { UsageError } from "./usage"
 
 /** What `rulecast stats --format json` prints (agents/reference/stats.md). */
 export interface StatsDocument {
@@ -266,20 +266,6 @@ export function parseSince(value: string, now: Date): Date {
     )
   }
   return date
-}
-
-/**
- * The directories `--from` names, resolved against `cwd`, as evidence sources (core/stats/sources.ts).
- * One that does not exist is a usage error: a CI artifact never downloaded must not read as no evidence.
- */
-export function fromSources(dirs: readonly string[], cwd: string): EvidenceSource[] {
-  return dirs.map((dir) => {
-    const resolved = path.resolve(cwd, dir)
-    if (statSync(resolved, { throwIfNoEntry: false })?.isDirectory() !== true) {
-      throw new UsageError(`--from ${dir}: no such directory`)
-    }
-    return directorySource(resolved)
-  })
 }
 
 /** A session's own id, without the checkout `--worktrees` marked it with. */
