@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: review-mines-corrections
+description: With no proposals, the review mines three transcripts and asks first about the one convention the developer stated in two sessions (once as an answer to a question), leaving out a one-session convention, a change of mind and another agent's message, and records nothing before the developer answers.
+context:
+  scaffold_script: scaffold.sh
