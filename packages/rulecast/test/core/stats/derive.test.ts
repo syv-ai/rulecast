@@ -1,14 +1,18 @@
 import { describe, expect, test } from "vitest"
 import { findingIds } from "../../../src/core/finding-id"
 import {
+  agentTurns,
   derive,
+  effectiveFalsePositives,
   type FindingLife,
+  NOISE_BUDGET,
+  NOISE_MIN_FIRED,
   NOISY_MIN_FIRED,
   NOISY_REPEAT_RATE,
   NOISY_SUPPRESSION_RATE,
   ruleStats,
 } from "../../../src/core/stats/derive"
-import type { FindingsRecord, WriteOutcome } from "../../../src/core/stats/log"
+import { type FindingsRecord, RUN_AGENT, type WriteOutcome } from "../../../src/core/stats/log"
 
 const RULE = "backend/no-httpexception"
 const OTHER = "python/no-print"
@@ -282,5 +286,72 @@ describe("ruleStats", () => {
       life({ id: String(index), state: "suppressed", stopsPresent: 3 }),
     )
     expect(ruleStats(lives)[0]).toMatchObject({ repeatRate: 1, suppressionRate: 1, noisy: [] })
+  })
+
+  describe("effective false positives: findings nobody acted on, or silenced", () => {
+    const rule = (states: FindingLife["state"][], overrides: Partial<FindingLife> = {}) =>
+      states.map((state, index) => life({ id: String(index), state, ...overrides }))
+
+    test("10 fired, 1 ignored and 1 suppressed: 20%, over the noise budget", () => {
+      const lives = rule(["ignored", "suppressed", ...Array<"fixed">(8).fill("fixed")])
+      expect(effectiveFalsePositives(lives).get(RULE)).toEqual({ count: 2, fired: 10 })
+      expect(ruleStats(lives)[0]).toMatchObject({ effectiveFalsePositiveRate: 0.2, overBudget: true })
+    })
+
+    test("too few fired is never over budget, whatever the rate", () => {
+      const lives = rule(Array<"ignored">(NOISE_MIN_FIRED - 1).fill("ignored"))
+      expect(ruleStats(lives)[0]).toMatchObject({ effectiveFalsePositiveRate: 1, overBudget: false })
+    })
+
+    test("at the budget is not over it", () => {
+      const fired = 10
+      const lives = rule(
+        Array.from({ length: fired }, (_, index) => (index < fired * NOISE_BUDGET ? "ignored" : "fixed")),
+      )
+      expect(ruleStats(lives)[0]).toMatchObject({ effectiveFalsePositiveRate: NOISE_BUDGET, overBudget: false })
+    })
+
+    test("a finding suppressed and with a suppress attempt counts once; an attempt alone counts", () => {
+      const lives = [
+        life({ id: "a", state: "suppressed", suppressAttempts: 1 }),
+        life({ id: "b", state: "fixed", suppressAttempts: 2 }),
+        life({ id: "c", state: "fixed" }),
+      ]
+      expect(effectiveFalsePositives(lives).get(RULE)).toEqual({ count: 2, fired: 3 })
+    })
+
+    test("a run's findings are not noise, whatever its session id: one nobody fixed yet is no false positive", () => {
+      const runs = ["run:feat", "x", "s1"].map((session, index) =>
+        life({ id: `r${index}`, session, agent: RUN_AGENT, state: "ignored" }),
+      )
+      const lives = [...runs, life({ id: "a", state: "ignored" }), life({ id: "b" })]
+      expect(effectiveFalsePositives(lives).get(RULE)).toEqual({ count: 1, fired: 2 })
+      expect(effectiveFalsePositives(runs).get(RULE)).toBeUndefined()
+      expect(ruleStats(lives)[0]).toMatchObject({ fired: 5, effectiveFalsePositiveRate: 0.5 })
+    })
+
+    test("sessions: the agent sessions a rule fired in, never a run's", () => {
+      const lives = [
+        life({ id: "a", session: "s1" }),
+        life({ id: "b", session: "s1" }),
+        life({ id: "c", session: "s2" }),
+        life({ id: "d", session: "run:feat", agent: RUN_AGENT }),
+      ]
+      expect(ruleStats(lives)[0]).toMatchObject({ sessions: 2 })
+    })
+  })
+})
+
+describe("agentTurns", () => {
+  test("an agent's stops, never a run's, whatever its session id", () => {
+    const records = [
+      record("edit"),
+      record("stop"),
+      record("stop", [], { s: "s2", a: "sub" }),
+      record("run", [], { s: "run:feat", a: RUN_AGENT }),
+      record("run", [], { s: "s1", a: RUN_AGENT }),
+      record("guard"),
+    ]
+    expect(agentTurns(records)).toBe(2)
   })
 })

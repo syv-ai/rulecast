@@ -6,6 +6,12 @@ import { type FindingsRecord, isCheckpoint, RUN_AGENT } from "./log"
  */
 export const isRun = (x: { a: string } | { agent: string }): boolean => ("a" in x ? x.a : x.agent) === RUN_AGENT
 
+/** An agent's turn ends at its stop, which the findings log records whatever it found; a run is no turn. */
+export const isAgentTurn = (record: FindingsRecord): boolean => record.ev === "stop" && !isRun(record)
+
+/** The agents' turns in `records`: the denominator of every per-turn rate. */
+export const agentTurns = (records: readonly FindingsRecord[]): number => records.filter(isAgentTurn).length
+
 /**
  * One finding's life in one session, from the event that first reported it to the one that
  * settled it. Replayed from the findings log (log.ts) when `rulecast stats` runs, so the hooks only
@@ -159,6 +165,31 @@ export const NOISY_REPEAT_RATE = 0.3
 /** A rule the agent keeps silencing: it may be wrong, or too broad. */
 export const NOISY_SUPPRESSION_RATE = 0.2
 
+/**
+ * The noise budget (Tricorder, an SRE-style error budget): a rule whose effective false positives
+ * are more than this share of what it fired is over it, once it has fired NOISE_MIN_FIRED times.
+ */
+export const NOISE_BUDGET = 0.1
+export const NOISE_MIN_FIRED = 5
+
+/**
+ * Per rule, its effective false positives (Tricorder): the agents' findings nobody acted on (still
+ * there at a stop when the log ends) or wanted silenced (suppressed, or under an ignore that silenced
+ * nothing), each once, `count`, out of the agents' findings, `fired`. A run's findings are left out
+ * of both: one a CI run reports and nobody has fixed yet is not noise.
+ */
+export function effectiveFalsePositives(lives: readonly FindingLife[]): Map<string, { count: number; fired: number }> {
+  const byRule = new Map<string, { count: number; fired: number }>()
+  for (const life of lives) {
+    if (isRun(life)) continue
+    const entry = byRule.get(life.rule) ?? { count: 0, fired: 0 }
+    byRule.set(life.rule, entry)
+    entry.fired++
+    if (life.state === "ignored" || life.state === "suppressed" || life.suppressAttempts > 0) entry.count++
+  }
+  return byRule
+}
+
 export interface RuleStats {
   rule: string
   fired: number
@@ -180,6 +211,12 @@ export interface RuleStats {
   /** Findings suppressed or with an attempt to suppress them, over `fired`: the agent wanted each one silenced. */
   suppressionRate: number
   noisy: ("repeats" | "suppressed")[]
+  /** `effectiveFalsePositives` over the agents' findings; 0 with none. */
+  effectiveFalsePositiveRate: number
+  /** Over NOISE_BUDGET, with at least NOISE_MIN_FIRED of the agents' findings. */
+  overBudget: boolean
+  /** The agent sessions it fired in; never a run's. */
+  sessions: number
 }
 
 function median(values: readonly number[]): number | null {
@@ -200,6 +237,7 @@ export function ruleStats(lives: readonly FindingLife[]): RuleStats[] {
     if (group === undefined) byRule.set(life.rule, [life])
     else group.push(life)
   }
+  const noise = effectiveFalsePositives(lives)
   const stats = [...byRule].map(([rule, group]): RuleStats => {
     const count = (predicate: (life: FindingLife) => boolean) => group.filter(predicate).length
     const fired = group.length
@@ -215,6 +253,8 @@ export function ruleStats(lives: readonly FindingLife[]): RuleStats[] {
     const noisy: RuleStats["noisy"] = []
     if (fired >= NOISY_MIN_FIRED && repeatRate >= NOISY_REPEAT_RATE) noisy.push("repeats")
     if (fired >= NOISY_MIN_FIRED && suppressionRate >= NOISY_SUPPRESSION_RATE) noisy.push("suppressed")
+    const efp = noise.get(rule) ?? { count: 0, fired: 0 }
+    const effectiveFalsePositiveRate = rate(efp.count, efp.fired)
     return {
       rule,
       fired,
@@ -231,6 +271,10 @@ export function ruleStats(lives: readonly FindingLife[]): RuleStats[] {
       repeatRate,
       suppressionRate,
       noisy,
+      effectiveFalsePositiveRate,
+      // On the exact ratio: the shown rate is rounded.
+      overBudget: efp.fired >= NOISE_MIN_FIRED && efp.count / efp.fired > NOISE_BUDGET,
+      sessions: new Set(group.filter((life) => !isRun(life)).map((life) => life.session)).size,
     }
   })
   return stats.sort((a, b) => b.fired - a.fired || (a.rule < b.rule ? -1 : a.rule > b.rule ? 1 : 0))

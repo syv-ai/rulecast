@@ -11,7 +11,15 @@ import { delivers } from "../core/detection/select"
 import { checkoutOf, git, repositoryTop } from "../core/git"
 import { CHECKOUT_FILE, cacheHome, projectPath, projectStateDir } from "../core/home"
 import { cachedRepos } from "../core/repos/provider"
-import { derive, type FindingLife, type RuleStats, ruleStats } from "../core/stats/derive"
+import {
+  derive,
+  type FindingLife,
+  isAgentTurn,
+  NOISE_BUDGET,
+  NOISE_MIN_FIRED,
+  type RuleStats,
+  ruleStats,
+} from "../core/stats/derive"
 import {
   type InjectedRecord,
   type InjectedStats,
@@ -306,6 +314,8 @@ async function mergeFrom(
   }
 }
 
+const percent = (rate: number) => `${Math.round(rate * 100)}%`
+
 const COLUMNS: [header: string, value: (rule: RuleStats) => string][] = [
   ["fired", (rule) => String(rule.fired)],
   ["blocked", (rule) => String(rule.blocked)],
@@ -317,9 +327,8 @@ const COLUMNS: [header: string, value: (rule: RuleStats) => string][] = [
   ["open", (rule) => String(rule.open)],
   ["repeated", (rule) => String(rule.repeated)],
   ["turns to fix", (rule) => (rule.medianTurnsToFix === null ? "-" : String(rule.medianTurnsToFix))],
+  ["efp", (rule) => percent(rule.effectiveFalsePositiveRate)],
 ]
-
-const percent = (rate: number) => `${Math.round(rate * 100)}%`
 
 /** Weeks shown in the text output; the JSON has them all. */
 const SHOWN_WEEKS = 8
@@ -435,10 +444,16 @@ function terminal(document: StatsDocument): string {
   out.push(since === null ? `${sessions} in the log` : `${sessions} since ${since}`, "")
   if (document.rules.length > 0) {
     const width = Math.max(4, ...document.rules.map((rule) => rule.rule.length))
-    out.push(["rule".padEnd(width), ...COLUMNS.map(([header]) => header)].join("  "))
+    // Each column as wide as its header or its widest value, right-aligned.
+    const widths = COLUMNS.map(([header, value]) =>
+      Math.max(header.length, ...document.rules.map((rule) => value(rule).length)),
+    )
+    out.push(["rule".padEnd(width), ...COLUMNS.map(([header], index) => header.padStart(widths[index]!))].join("  "))
     for (const rule of document.rules) {
       out.push(
-        [rule.rule.padEnd(width), ...COLUMNS.map(([header, value]) => value(rule).padStart(header.length))].join("  "),
+        [rule.rule.padEnd(width), ...COLUMNS.map(([, value], index) => value(rule).padStart(widths[index]!))].join(
+          "  ",
+        ),
       )
     }
     out.push("")
@@ -454,6 +469,14 @@ function terminal(document: StatsDocument): string {
       )
       out.push(`  ${rule.rule}: ${reasons.join(", ")}`)
     }
+    out.push("")
+  }
+  const over = document.rules.filter((rule) => rule.overBudget)
+  if (over.length > 0) {
+    out.push(
+      `over noise budget (effective false positives: agent findings left in place or silenced, above ${percent(NOISE_BUDGET)} once a rule fired ${NOISE_MIN_FIRED} times):`,
+    )
+    for (const rule of over) out.push(`  ${rule.rule}: efp ${percent(rule.effectiveFalsePositiveRate)}`)
     out.push("")
   }
   if (document.stopBlocks !== undefined && document.stopBlocks.length > 0) {
@@ -616,9 +639,8 @@ export async function statsCommand(
   const injectedRecords = loaded
     .flatMap((one) => one.injected)
     .filter((record) => from === undefined || record.at >= from)
-  // An agent's turn ends at its stop, which the findings log records whatever it found.
   const turns = new Map<string, number>()
-  for (const record of windowed) if (record.ev === "stop") turns.set(record.s, (turns.get(record.s) ?? 0) + 1)
+  for (const record of windowed) if (isAgentTurn(record)) turns.set(record.s, (turns.get(record.s) ?? 0) + 1)
   const citedBy = new Map<string, string[]>()
   for (const rule of project.rules) {
     for (const spec of [...rule.context, ...[...rule.contextByRule.values()].flat()]) {

@@ -124,6 +124,9 @@ describe("rulecast stats", () => {
           repeatRate: 0,
           suppressionRate: 0,
           noisy: [],
+          effectiveFalsePositiveRate: 0,
+          overBudget: false,
+          sessions: 1,
         },
         {
           rule: "old/renamed-rule",
@@ -141,6 +144,9 @@ describe("rulecast stats", () => {
           repeatRate: 0,
           suppressionRate: 0,
           noisy: [],
+          effectiveFalsePositiveRate: 1,
+          overBudget: false,
+          sessions: 1,
         },
       ],
       neverFired: ["frontend/no-generated-edits"],
@@ -198,9 +204,9 @@ describe("rulecast stats", () => {
       [
         "2 sessions since 2026-10-01T10:00:00.000Z",
         "",
-        "rule                      fired  blocked  refused  fixed  ignored  suppressed  prevented  open  repeated  turns to fix",
-        "backend/no-httpexception      1        1        0      1        0           0          0     0         0             1",
-        "old/renamed-rule              1        0        0      0        1           0          0     0         0             -",
+        "rule                      fired  blocked  refused  fixed  ignored  suppressed  prevented  open  repeated  turns to fix   efp",
+        "backend/no-httpexception      1        1        0      1        0           0          0     0         0             1    0%",
+        "old/renamed-rule              1        0        0      0        1           0          0     0         0             -  100%",
         "",
         "blocks at stops, by the files a rule checked there:",
         "  backend/no-httpexception  1 file: 1 of 3  ·  2-5 files: -  ·  6+ files: -",
@@ -214,6 +220,19 @@ describe("rulecast stats", () => {
         "",
       ].join("\n"),
     )
+  })
+
+  test("a rule over the noise budget is flagged, with its effective false positives", async () => {
+    // Five sessions each stop with the finding still there: five of five left in place.
+    const left = ["s1", "s2", "s3", "s4", "s5"].map((s, index) =>
+      record(`2026-10-0${index + 1}T10:00:00.000Z`, "stop", [[`a${index}`, RULE, "delivered"]], s),
+    )
+    const root = await projectWithLog(left)
+    const text = (await runCli(root, ["stats"])).stdout
+    expect(text).toContain("over noise budget (effective false positives")
+    expect(text).toContain(`  ${RULE}: efp 100%`)
+    const document = JSON.parse((await runCli(root, ["stats", "--format", "json"])).stdout)
+    expect(document.rules[0]).toMatchObject({ effectiveFalsePositiveRate: 1, overBudget: true, sessions: 5 })
   })
 
   test("a rule that ran and found nothing is told apart from one that never ran", async () => {
