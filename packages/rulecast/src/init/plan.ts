@@ -1,8 +1,8 @@
-import { realpathSync } from "node:fs"
 import path from "node:path"
 
 import { CONFIG_FILE } from "../core/config/load"
 import { errorMessage } from "../core/errors"
+import { realPath } from "../core/files"
 import { planHooks, resolveInstallTarget } from "../core/hook-plan"
 import { plural } from "../core/text"
 import type { Adapter, InstallScope } from "../core/types"
@@ -113,7 +113,7 @@ async function planAgent(choice: AgentChoice, context: PlanContext): Promise<Pla
     context.env,
   )
   const personalDir = target.root
-  const up = path.relative(realOr(context.dir), realOr(personalDir)).split(path.sep).join("/")
+  const up = path.relative(realPath(context.dir), realPath(personalDir)).split(path.sep).join("/")
   const at = (base: string, file: string) => (base === "" ? file : `${base}/${file}`)
   // Never both scopes for one session, and never by removing hooks from a file nobody named.
   const conflict = await context.conflict?.(choice.adapter, choice.scope)
@@ -207,16 +207,6 @@ export async function planInit(selections: InitSelections, context: PlanContext)
     changes.push(...(await planAgent(choice, context)))
   }
   return changes
-}
-
-function realOr(dir: string): string {
-  try {
-    return realpathSync(dir)
-  } catch {
-    const absolute = path.resolve(dir)
-    const parent = path.dirname(absolute)
-    return parent === absolute ? absolute : path.join(realOr(parent), path.basename(absolute))
-  }
 }
 
 /** The Review step: one line per file. */

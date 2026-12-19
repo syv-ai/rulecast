@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, readFileSync, statSync } from "node:fs"
 import { mkdir, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import path from "node:path"
 
+import { realPath } from "../files"
 import { checkoutOf } from "../git"
 import { configRootsAbove, configRootsBelow } from "../projects"
 
@@ -12,19 +13,6 @@ import { configRootsAbove, configRootsBelow } from "../projects"
  * lead's worktree. Its hooks arrive with the session's cwd, so rulecast compares that tree and never
  * sees what the command changed elsewhere (#71). The agent is told once per checkout: switch into it.
  */
-
-/** The real path of `dir`, which need not exist: its nearest existing ancestor's, with the rest after it. */
-const realPath = (dir: string): string => {
-  const rest: string[] = []
-  for (let current = path.resolve(dir); ; current = path.dirname(current)) {
-    try {
-      return path.join(realpathSync(current), ...rest)
-    } catch {
-      if (path.dirname(current) === current) return path.resolve(dir)
-      rest.unshift(path.basename(current))
-    }
-  }
-}
 
 /** Right before a quoted word: it is the target of `cd`, `pushd` or `-C`, so it is a path even with spaces. */
 const TARGET_BEFORE = /(?:(?:^|[\s;&|(])(?:cd|pushd)\s+(?:--\s+)?|\b(?:git|make)\s+-C\s+)$/
