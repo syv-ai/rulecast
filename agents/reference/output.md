@@ -380,3 +380,89 @@ rulecast audit --format json   # --ci runs every external check for real; --stri
 `rulecast list --format json` prints an array with one entry per configured rule, catalog rules included: its `id`, `name`, `source` (`local` or the rule repo's label), `enabled`, `stages`, `detector` and `config` (`null` for a touch, external or structure rule), `layer`, `enforcedBy` (`{ "external": [run…] }`, `{ "structure": "…" }` or `null`), `severity`, `files`, `exclude`, `matchingFiles` (`null` outside a git repository), `context`, and `contextByRule` when the rule has one. With a rule id it holds that rule alone, with `matching`, `message` and `sections` (each `{ "ref", "content" }`, `content` `null` when the section is not found) added. `--catalog` adds `description`, `pack`, `installed`, `cost` and, with a rule id, `examples`.
 
 The `not_checked` entries are not in it, because they are not rules and the array holds only rules. The terminal output lists them after the rules, with each malformed entry's warning, and a script reads them from `.rulecast-config.yaml` itself.
+
+## Records: `rulecast run --records`
+
+`rulecast run … --records DIR` also writes what the run found as findings records, the same records agent hooks append to the local findings log ([stats.md](stats.md#the-findings-log)), so `rulecast stats --from` and `rulecast review --from` count a CI job's or a cloud run's findings with the agents'. Without `--records`, `run` writes no record.
+
+```sh
+rulecast run --from-ref origin/main --records rulecast-records --records-session "$GITHUB_HEAD_REF"
+```
+
+- **One file per invocation:** `DIR/findings-<segment>.jsonl`, where `<segment>` is the first 16 hex digits of the SHA-256 of its content. The file is never changed once written, and the same records written twice are one file. `DIR` is created when missing. It is written whatever the exit code but `2`.
+- **One record per project the run reached**, with `ev: "run"`, `a: "cli"` and `p`, the project's root relative to the repository top (`.` at the top, and outside a repository). It holds the files each rule ran on and completed, the new findings (`blocked` where the run fails on them, else `delivered`) and the matches a `rulecast-ignore` dropped. Never a message, matched text or capture.
+- **The session (`s`)** is what `--records-session ID` names; without it, `run:<branch>` for the branch `HEAD` is on, else `run:<commit sha>`. Runs of one session are replayed in order like an agent's stops, so a finding a later run no longer reports is fixed. A CI job checks out a detached commit, so pass the PR's branch to tie its runs together. `--records-session` needs `--records`; `--records` does not go with `--commit-msg`. `--session` is a different flag: it names the agent session a run checks against.
+
+The records' format is internal and versioned by `v`; the `stats` and `review` JSON are the contract.
+
+## rulecast review
+
+`rulecast review` turns the evidence since the last review into proposals; [The harness loop](../../guides/harness-loop.md) explains them for people. It reviews the nearest config and every config below the directory, each as its own project. It reads the local findings log and each `--from DIR` (segments `run --records` wrote, or a copied `findings.jsonl` and `findings.1.jsonl`), counts each record once however often it is collected, and keeps only records of the project's own `p`. What has been reviewed is kept in each project's `.rulecast/review.jsonl` (below). It never edits a config.
+
+```sh
+rulecast review --from ci-records --format json > report.json
+rulecast review --adopt <id> --from ci-records       # before making the change; same --from as the report
+rulecast review --decline <id> --from ci-records
+rulecast review --record-correction '{"s":"…","turnAt":"2026-12-18T10:04:00Z","sentence":"…","outcome":"rule","rule":"backend/no-print","layer":"detector"}' [--project packages/api]
+rulecast review --done report.json
+```
+
+| Code | Meaning | stdout |
+|---|---|---|
+| `0` | The report, or the decision recorded. Proposals do not fail it: it is a report, not a gate. | the report, or one line |
+| `2` | rulecast could not run: a usage error (a proposal id that is not among the current proposals, an invalid correction, a `--done` file that is not a report, a `--from` directory that does not exist) or a config that does not load. | empty; the message is on stderr |
+
+`--format json` prints one document:
+
+```json
+{
+  "schemaVersion": 1,
+  "transcripts": [
+    { "harness": "claude-code", "session": "0f9c…", "path": "/home/dev/.claude/projects/…/0f9c….jsonl", "lines": 412, "fromLine": 230 }
+  ],
+  "transcriptMarks": { "transcript:claude-code:0f9c…": 412 },
+  "projects": [
+    {
+      "root": ".",
+      "sources": [
+        { "label": "local", "records": 118, "skipped": 0 },
+        { "label": "/home/dev/app/ci-records", "records": 6, "skipped": 0 }
+      ],
+      "evidence": { "records": 41, "corrections": 1, "agentTurns": 25 },
+      "proposals": [
+        {
+          "id": "3f2a9c1e7b4d",
+          "kind": "demote",
+          "rule": "backend/no-print",
+          "subject": null,
+          "from": "warning",
+          "to": "off",
+          "why": "58% of its findings were left or silenced, over the 10% noise budget",
+          "evidence": { "fired": 12, "fixed": 2, "effectiveFalsePositiveRate": 0.58 },
+          "expected": { "metric": "effectiveFalsePositiveRate", "direction": "down" }
+        }
+      ],
+      "adopted": [],
+      "marks": { "segment:48711524c090a183": true, "session:.:0f9c…": { "at": "2026-12-18T10:04:12.000Z", "ids": ["9d1c0b2a33e4f501"] } }
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion` | `1`, versioned apart from the other documents. |
+| `transcripts[]` | The agent transcripts of this workspace (Claude Code, Codex, Pi) with lines no review has seen: `harness`, `session`, `path`, `lines` (whole lines now) and `fromLine`, the 0-based line to read from. Listed once for the whole run. rulecast lists them and counts lines; it never reads what they say. The `/rulecast:review` skill mines them. |
+| `transcriptMarks` | The cursors that mark those lines reviewed, `transcript:<harness>:<session>` → `lines`. Kept in the topmost config's log in the repository. |
+| `projects[]` | One per config: `root`, the project's root relative to the repository top, as on records. |
+| `sources[]` | Per source read: `label` (`local`, or the directory's real path), the project's `records` in it and the `skipped` lines that were not a record. A directory named twice is listed once. |
+| `evidence` | What this review shows for the first time: `records` and `corrections` past the review log's marks, and the `agentTurns` (agent stops; a `run` is none) among those records. |
+| `proposals[]` | Computed on demand from the evidence and `rulecast audit`, never stored. `id` is the same on every checkout and machine (a hash of the project, kind, rule, subject, `from` and `to`). `kind`: `repair` (a broken or unproven proof, a rule that did not compile, a section nothing covers, a missing conventions doc; `subject` names what has no rule), `demote` (over the noise budget: `error` → `warning`, `warning` → `off`), `promote` (`warning` → `error` when its findings get fixed, near-zero are left or silenced and the project has none; `candidate` → `warning` once audit proves it), `graduate` (to the next layer up: `judgment` → `detector`, `detector` → `structure`). `evidence` holds the numbers behind `why`. `expected` is the metric adopting it should move and which way, `null` for a repair. In that order, then by rule and subject. A declined id is not proposed again. |
+| `adopted[]` | Each adopted proposal and whether it held: `proposal`, `kind`, `rule`, `subject`, `at`, `metric`, `expected`, `before` (over the 30 days of evidence before the adoption), `now` (since), `turns` (agent turns since) and `held`: `true` when `now` moved from `before` the expected way, `false` when it did not (equal included), `null` until 20 agent turns have passed. A repair holds once it is no longer proposed. |
+| `marks` | The cursors that mark everything this project's report showed as reviewed; what `--done` appends to its log. |
+
+### The review log
+
+`.rulecast/review.jsonl` in each project is an append-only event log, to be committed. Each line is one event: `reviewed` (the marks a `--done` appended), `adopted`, `declined` or `correction`. The state is a fold over its events, so lines in any order give the same state, and `rulecast review` writes `.rulecast/.gitattributes` with `review.jsonl merge=union` beside it: two branches' reviews merge by keeping both sides' lines. Partitions are marked as their data allows: a segment and a correction all at once, a local agent session up to a time, a transcript up to a line. Records that arrive after a review, such as an older CI job's segment collected later, are still unreviewed. A line that does not read as an event is skipped, and `review` says how many on stderr.
+
+`--record-correction` takes a JSON object with exactly these keys: `s` (the session the correction was made in), `turnAt` (when that turn happened, an ISO time in UTC ending in `Z`), `sentence` (the convention, as one sentence about the code), `outcome` and, by outcome, `rule` and `layer`: `rule` needs both, `existing` needs `rule` and takes a `layer` or `null`, and `declined` has both `null`. `stats` counts corrections by `turnAt`.

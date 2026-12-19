@@ -89,7 +89,7 @@ A repository can hold any number of `.rulecast-config.yaml` files: one at the to
 | `types_or` | no | The file has at least one of these |
 | `exclude_types` | no | The file has none of these |
 | `stages` | no | Subset of `touch`, `edit`, `verify` (below) |
-| `severity` | no, default `error` | `error` blocks the agent's stop and fails `rulecast run`; `warning` is delivered and never blocks |
+| `severity` | no, default `error` | `error` blocks the agent's stop and fails `rulecast run`; `warning` is delivered and never blocks; `candidate` delivers nothing and is only backtested ([below](#candidate-rules)) |
 | `escalate` | no, default `false` | `true`: `error` in [unattended mode](#unattended-mode), whatever `severity` says. The same as listing the id in `unattended.escalate`. A catalog rule's `escalate: true` is turned off with `escalate: false` on its entry |
 | `scope` | no, default `instance` | Whether the convention belongs to the matched token or to the node around it, or, with `removed`, whether a file lost matches (below) |
 | `refuse_write` | no, default `false` | Refuse an edit-tool write when this rule fires on what the agent is writing; catch a shell write right after it (below). `unattended`: only in [unattended mode](#unattended-mode). After adding the first such rule, run `rulecast install` where sessions start: the hook that refuses writes is registered only where a config needs it |
@@ -211,6 +211,16 @@ removed rule: its matches are what a file keeps, not violations.
   ```
 
   The id is the one the finding shows. **The reason is required**: an ignore without one suppresses nothing and is reported. Ignores are counted under `rulecast run --all-files --summary` and listed by `--format json`. An agent adds one only when the developer agrees the finding is wrong. An ignore added during an agent session, or a change to `.rulecast-config.yaml`, is reported to the developer when the agent stops, so an agent cannot quietly edit its way past a rule.
+
+### Candidate rules
+
+`severity: candidate` is the first step of the ladder `candidate`, `warning`, `error` (progressive delivery: a dark launch, then advisory, then blocking). A candidate is compiled and kept with its stages, detector and examples, so promoting it is one word, but it delivers nothing: no edit, stop, guard, touch, `run`, commit-msg, CI or baseline path selects it, and `rulecast run <id>` is a usage error. What it would have done is still measured:
+
+- `rulecast test <id>` runs its examples, and `rulecast audit` proves it;
+- `rulecast test <id> --history` backtests it over recent commits, with the count the rule would report as a `warning`;
+- `rulecast review` proposes promoting it to `warning` once audit proves it.
+
+`rulecast stats` leaves candidates out of the rules that never fired or never ran, since they never run in a session. A candidate needs a detector (`detect`): a touch, external or structure rule has nothing to backtest. It cannot escalate or refuse a write, since it delivers nothing: `escalate: true`, `refuse_write` or a listing in `unattended.escalate` on a candidate fails to compile. A catalog rule that sets `escalate: true`, turned into a candidate by an override on its entry, needs `escalate: false` on that entry as well.
 
 ### Refusing a write
 

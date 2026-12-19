@@ -72,6 +72,8 @@ not before them. See [agent setup and limitations](https://github.com/syv-ai/rul
 
 Most rules come later, one at a time: when the agent makes a mistake that shouldn't happen again, run `/rulecast:add-rule`.
 
+Now and then, run `/rulecast:review`. It looks at what the hooks, CI and your corrections recorded since the last review, and proposes changes: quiet a noisy rule, make one block, turn a correction into a rule. You decide each one. [The harness loop](https://github.com/syv-ai/rulecast/blob/main/guides/harness-loop.md) explains how.
+
 ## A rule
 
 Rules live in `.rulecast-config.yaml`:
