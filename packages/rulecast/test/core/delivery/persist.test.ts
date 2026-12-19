@@ -1,10 +1,9 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { appendFile } from "node:fs/promises"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
 
-import { AGENT_DIR_ATTRIBUTES, AGENT_DIR_IGNORE, agentDir, writeOverflow } from "../../../src/core/delivery/persist"
+import { AGENT_DIR_IGNORE, agentDir, writeOverflow } from "../../../src/core/delivery/persist"
 import { type Delivery, emptyDelivery } from "../../../src/core/types"
 import { createRepo, git } from "../../helpers/git"
 
@@ -92,13 +91,12 @@ describe("agentDir", () => {
   ]
   const read = (root: string, name: string) => readFileSync(path.join(root, ".rulecast", name), "utf8")
 
-  test("a fresh directory gets the ignore file and the union merge for the review log", () => {
+  test("a hook's first overflow write leaves the ignore file and no attributes: the review log brings its own", () => {
     const root = stateDir()
-    agentDir(root)
+    writeOverflow(path.join(agentDir(root), "deliveries"), "s1", delivery(1), at(1))
     expect(read(root, ".gitignore")).toBe(AGENT_DIR_IGNORE)
     expect(AGENT_DIR_IGNORE).toContain("*\n!baseline.json\n!review.jsonl\n!.gitattributes\n")
-    expect(read(root, ".gitattributes")).toBe(AGENT_DIR_ATTRIBUTES)
-    expect(AGENT_DIR_ATTRIBUTES).toContain("review.jsonl merge=union\n")
+    expect(existsSync(path.join(root, ".rulecast/.gitattributes"))).toBe(false)
   })
 
   test.each(OLD_IGNORES)("an ignore file an earlier rulecast wrote is brought up to date: %j", (old) => {
@@ -109,15 +107,13 @@ describe("agentDir", () => {
     expect(read(root, ".gitignore")).toBe(AGENT_DIR_IGNORE)
   })
 
-  test("an ignore or attributes file the project edited is left alone", () => {
+  test("an ignore file the project edited is left alone", () => {
     const root = stateDir()
     mkdirSync(path.join(root, ".rulecast"))
     const ignore = `${OLD_IGNORES[1]}!notes.md\n`
     writeFileSync(path.join(root, ".rulecast/.gitignore"), ignore)
-    writeFileSync(path.join(root, ".rulecast/.gitattributes"), "*.json text\n")
     agentDir(root)
     expect(read(root, ".gitignore")).toBe(ignore)
-    expect(read(root, ".gitattributes")).toBe("*.json text\n")
   })
 
   test("git ignores neither the review log nor the attributes file, and ignores the rest", async () => {
@@ -127,23 +123,5 @@ describe("agentDir", () => {
       await expect(git(root, "check-ignore", "-q", file), file).rejects.toThrow()
     }
     await git(root, "check-ignore", "-q", ".rulecast/deliveries/s1.md")
-  })
-
-  test("two branches that each append to the review log merge without a conflict, keeping both lines", async () => {
-    const root = await createRepo({ "README.md": "x\n" })
-    const log = path.join(agentDir(root), "review.jsonl")
-    writeFileSync(log, '{"ev":"first"}\n')
-    await git(root, "add", ".rulecast")
-    await git(root, "commit", "-q", "-m", "review")
-    await git(root, "checkout", "-q", "-b", "other")
-    await appendFile(log, '{"ev":"other"}\n')
-    await git(root, "commit", "-q", "-am", "other review")
-    await git(root, "checkout", "-q", "main")
-    await appendFile(log, '{"ev":"main"}\n')
-    await git(root, "commit", "-q", "-am", "main review")
-
-    await git(root, "merge", "-q", "--no-edit", "other")
-    const lines = readFileSync(log, "utf8").trim().split("\n")
-    expect(lines.sort()).toEqual(['{"ev":"first"}', '{"ev":"main"}', '{"ev":"other"}'])
   })
 })

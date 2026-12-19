@@ -17,33 +17,28 @@ import { renderAgentText } from "./render-agent"
 export const AGENT_DIR = ".rulecast"
 
 /** How a file rulecast wrote begins. */
-const HEADER = "# Written by rulecast"
+export const WRITTEN_BY = "# Written by rulecast"
 
 /**
  * What earlier versions of rulecast wrote, before the committed baseline and before the review log:
  * the texts it migrates, so an edited copy is left alone.
  */
 const OLD_AGENT_DIR_IGNORES = new Set([
-  `${HEADER}: files its hooks point an agent at.\n*\n`,
-  `${HEADER}: files its hooks point an agent at, and the committed baseline.\n*\n!baseline.json\n`,
+  `${WRITTEN_BY}: files its hooks point an agent at.\n*\n`,
+  `${WRITTEN_BY}: files its hooks point an agent at, and the committed baseline.\n*\n!baseline.json\n`,
 ])
 
 /** The files under `.rulecast/` that are committed; everything else there is ignored. */
 export const COMMITTED_FILES = ["baseline.json", "review.jsonl", ".gitattributes"] as const
 
 /** Ignores everything but the committed files. */
-export const AGENT_DIR_IGNORE = `${HEADER}: files its hooks point an agent at, and the committed files.\n*\n${COMMITTED_FILES.map((file) => `!${file}\n`).join("")}`
+export const AGENT_DIR_IGNORE = `${WRITTEN_BY}: files its hooks point an agent at, and the committed files.\n*\n${COMMITTED_FILES.map((file) => `!${file}\n`).join("")}`
 
 /**
- * The review log is append-only, so git's built-in union driver merges two branches' appends by
- * keeping both sides' lines: the file is a grow-only set (G-Set), and no review conflicts.
- */
-export const AGENT_DIR_ATTRIBUTES = `${HEADER}: two branches' review events merge by keeping both.\nreview.jsonl merge=union\n`
-
-/**
- * `<root>/.rulecast`, created with its self-ignoring `.gitignore` and its `.gitattributes` on first
- * use. An ignore file an earlier rulecast wrote is brought up to date when it is exactly what
- * rulecast wrote; one the project edited, or an attributes file it wrote, is left alone.
+ * `<root>/.rulecast`, created with its self-ignoring `.gitignore` on first use. An ignore file an
+ * earlier rulecast wrote is brought up to date when it is exactly what rulecast wrote; one the
+ * project edited is left alone. The review log writes its own `.gitattributes` (core/review/log.ts),
+ * so a project that never reviews has nothing new to commit.
  */
 export function agentDir(root: string): string {
   const dir = path.join(root, AGENT_DIR)
@@ -52,8 +47,6 @@ export function agentDir(root: string): string {
   if (!existsSync(ignore) || OLD_AGENT_DIR_IGNORES.has(readFileSync(ignore, "utf8"))) {
     writeFileSync(ignore, AGENT_DIR_IGNORE)
   }
-  const attributes = path.join(dir, ".gitattributes")
-  if (!existsSync(attributes)) writeFileSync(attributes, AGENT_DIR_ATTRIBUTES)
   return dir
 }
 
