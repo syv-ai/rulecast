@@ -20,6 +20,8 @@ export interface TranscriptRef {
   path: string
   /** Whole lines: one still being written is counted once it ends. */
   lines: number
+  /** The session running the review: its lines past the report are the review itself, never evidence. */
+  running?: true
 }
 
 const NEWLINE = 0x0a
@@ -46,9 +48,9 @@ export async function listTranscripts(
 ): Promise<TranscriptRef[]> {
   const refs: TranscriptRef[] = []
   for (const adapter of adapters) {
-    for (const { session, path } of (await adapter.listSessions?.(root, env)) ?? []) {
+    for (const { session, path, running } of (await adapter.listSessions?.(root, env)) ?? []) {
       const lines = await countLines(path)
-      if (lines !== null) refs.push({ harness: adapter.name, session, path, lines })
+      if (lines !== null) refs.push({ harness: adapter.name, session, path, lines, ...(running ? { running } : {}) })
     }
   }
   const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)

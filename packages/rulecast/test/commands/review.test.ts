@@ -10,7 +10,7 @@ import { FINDINGS_LOG, type FindingsRecord, writeSegment } from "../../src/core/
 import { runCli } from "../helpers/cli"
 import { localConfig } from "../helpers/config"
 import { createRepo, git } from "../helpers/git"
-import { stateDirFor, TEST_HOME } from "../helpers/home"
+import { stateDirFor, TEST_HOME, testEnv } from "../helpers/home"
 
 /**
  * `rulecast review`: proposals from the evidence past the review log's watermark, and the decisions
@@ -352,6 +352,26 @@ describe("rulecast review", () => {
 
     await appendFile(transcript, `${JSON.stringify({ type: "user" })}\n`)
     expect((await report(root)).transcripts).toEqual([expect.objectContaining({ fromLine: 2, lines: 3 })])
+  })
+
+  test("the session running the review is listed as running; --done marks it to its end, so the review is never mined", async () => {
+    const root = await repo()
+    const launched = (await realpath(root)).replace(/[^A-Za-z0-9]/g, "-")
+    const transcript = path.join(TEST_HOME, ".claude", "projects", launched, "self.jsonl")
+    await mkdir(path.dirname(transcript), { recursive: true })
+    await writeFile(transcript, `${JSON.stringify({ type: "user" })}\n`)
+    const inSession = { ...testEnv, CLAUDE_CODE_SESSION_ID: "self" }
+
+    const document = JSON.parse((await runCli(root, ["review", "--format", "json"], "", inSession)).stdout)
+    expect(document.transcripts).toEqual([expect.objectContaining({ session: "self", lines: 1, running: true })])
+
+    // The review's own turns: subagents' reports quoting what they mined.
+    await appendFile(transcript, `${JSON.stringify({ type: "user" })}\n`.repeat(3))
+    expect((await runCli(root, ["review", "--done", await saved(document)], "", inSession)).code).toBe(0)
+    expect(await reviewLog(root)).toEqual([
+      expect.objectContaining({ ev: "reviewed", keys: { "transcript:claude-code:self": 4 } }),
+    ])
+    expect((await report(root)).transcripts).toEqual([])
   })
 
   test("a promotion is blocked by one instance in the project, a baselined one included", async () => {

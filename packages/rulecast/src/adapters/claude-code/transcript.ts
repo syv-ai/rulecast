@@ -70,7 +70,11 @@ export async function workspaceSessions(
   env: Readonly<Record<string, string | undefined>>,
 ): Promise<SessionFile[]> {
   const sessions = await listSessions(await projectTranscriptDirs(root, claudeConfigDir(env)), Number.MAX_SAFE_INTEGER)
-  return sessions.map(({ session, file }) => ({ session, path: file }))
+  return sessions.map(({ session, file }) => ({
+    session,
+    path: file,
+    ...(session === env.CLAUDE_CODE_SESSION_ID ? { running: true as const } : {}),
+  }))
 }
 
 async function sessionsIn(dir: string): Promise<{ session: string; file: string; modified: number }[]> {

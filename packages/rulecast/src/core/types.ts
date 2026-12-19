@@ -617,6 +617,8 @@ export interface Adapter {
 export interface SessionFile {
   session: string
   path: string
+  /** The session this process runs in, as the agent's environment names it. */
+  running?: true
 }
 
 export function emptyDelivery(): Delivery {

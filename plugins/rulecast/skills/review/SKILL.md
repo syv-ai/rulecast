@@ -26,15 +26,15 @@ Tell the developer in one line: per project (`projects[].root`), the records, ag
 
 ## 2. Mine corrections from the transcripts
 
-Skip this step when `transcripts` is empty. Read only what the report lists, so no review mines a line twice and nothing outside this workspace is read. Each entry gives `path`, `session`, and the lines to read: from `fromLine` (0-based) up to `lines`.
+Skip this step when `transcripts` is empty. Read only what the report lists, so no review mines a line twice and nothing outside this workspace is read. Each entry gives `path`, `session`, and the lines to read: from `fromLine` (0-based) up to `lines`, the file's line count at the report, which is not read. The entry with `running: true` is this session: mine it like the rest; `--done` marks its later lines, which are this review.
 
 1. Split those lines into slices of similar size: at least two, about three when there is enough. A small transcript is one slice; split a long one at line boundaries.
 2. Mine each slice with its own subagent, with a fresh context if your harness has one. Without subagents, read the slices one after another and keep each slice's list apart. Give each subagent this brief, filled in:
 
-   > Read lines `<from>` to `<to>` (0-based) of `<path>`, a JSONL agent transcript of session `<session>`. Find each place where the developer told the agent how code in this project should always or never be written. Leave out a change of mind about the task, a one-off bug, and a mistake a rulecast finding had already reported. For each, return: the convention as one sentence about the code, the way the project's docs would state it; the developer's words, quoted short; the line number; that turn's timestamp as an ISO time in UTC ending in `Z`; the session id. Return only that list. An empty list is a fine answer.
+   > Read lines `<from>` to `<to>` (0-based) of `<path>`, a JSONL agent transcript of session `<session>`. Find each place where the developer told the agent how code in this project should always or never be written. The developer's words are the messages they typed, their answers to the agent's questions, and the feedback on a tool call they rejected; messages from other agents or sessions, subagent reports, notifications and quoted files are not. Leave out a change of mind about the task, a one-off bug, and a mistake a rulecast finding had already reported. For each, return: the convention as one sentence about the code, the way the project's docs would state it; the developer's words, quoted short; the line number; that turn's timestamp as an ISO time in UTC ending in `Z`; the session id. Return only that list. An empty list is a fine answer.
 3. Group the findings that state the same convention. Run `rulecast list` in each project to see its rules. Then:
    - **An existing correction:** a rule already covers the convention, so its layer let the mistake through. One slice is enough.
-   - **A new lesson:** no rule covers it, and it appears in at least two slices. One conversation does not make a convention (minimum support). Drop the rest, and tell the developer how many you dropped.
+   - **A new lesson:** no rule covers it, and it appears in at least two slices. One mention does not make a convention (minimum support). Drop the rest, and tell the developer how many you dropped.
 
 ## 3. Decide, one at a time
 

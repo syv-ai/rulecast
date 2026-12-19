@@ -213,6 +213,16 @@ async function reviewProject(
   }
 }
 
+/** Listed from every project's root, so a session started in a nested one is found; once each, by harness then session. */
+async function workspaceTranscripts(topmost: string, roots: readonly string[], io: CliIo): Promise<TranscriptRef[]> {
+  const listed = new Map<string, TranscriptRef>()
+  for (const dir of dedupe([topmost, ...roots])) {
+    for (const ref of await listTranscripts(dir, io.env, ADAPTERS)) listed.set(`${ref.harness}:${ref.session}`, ref)
+  }
+  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+  return [...listed.values()].sort((a, b) => order(a.harness, b.harness) || order(a.session, b.session))
+}
+
 /** Every project's review, and the workspace's transcripts past the topmost log's cursors. */
 async function review(
   root: string,
@@ -225,16 +235,9 @@ async function review(
   const projects: ProjectReview[] = []
   for (const dir of roots) projects.push(await reviewProject(dir, sources, registry, io))
 
-  // Listed from every project's root, so a session started in a nested one is found; once each.
   const topmost = topmostConfig(root)
-  const listed = new Map<string, TranscriptRef>()
-  for (const dir of dedupe([topmost, ...roots])) {
-    for (const ref of await listTranscripts(dir, io.env, ADAPTERS)) listed.set(`${ref.harness}:${ref.session}`, ref)
-  }
   const { state } = await readReviewLog(topmost)
-  const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
-  const refs = [...listed.values()].sort((a, b) => order(a.harness, b.harness) || order(a.session, b.session))
-  const transcripts = unreviewed(state, { records: [], sources: [] }, refs)
+  const transcripts = unreviewed(state, { records: [], sources: [] }, await workspaceTranscripts(topmost, roots, io))
   return {
     projects,
     document: {
@@ -267,7 +270,11 @@ const event = (at = new Date()): { v: typeof REVIEW_LOG_VERSION; at: string } =>
   at: at.toISOString(),
 })
 
-/** `--done <report.json>`: one `reviewed` event per log, holding exactly the marks the report showed. */
+/**
+ * `--done <report.json>`: one `reviewed` event per log, holding exactly the marks the report showed,
+ * except the session running the review, marked to its end: its lines since the report are the review
+ * itself, whose mined findings would otherwise come back as evidence (echo suppression).
+ */
 async function done(root: string, file: string, io: CliIo): Promise<number> {
   let data: unknown
   try {
@@ -279,7 +286,17 @@ async function done(root: string, file: string, io: CliIo): Promise<number> {
   if (!parsed.success) throw new UsageError(`--done ${file}: not a rulecast review report (${parsed.message})`)
   // Every project is found before anything is written, so a report from elsewhere writes nothing.
   const writes = parsed.data.projects.map(({ root: p, marks }) => ({ dir: projectAt(root, p, "--done"), marks }))
-  writes.push({ dir: topmostConfig(root), marks: parsed.data.transcriptMarks })
+  const topmost = topmostConfig(root)
+  const transcriptMarks = { ...parsed.data.transcriptMarks }
+  const listed = await workspaceTranscripts(
+    topmost,
+    writes.map(({ dir }) => dir),
+    io,
+  )
+  for (const ref of listed.filter(({ running }) => running)) {
+    transcriptMarks[`transcript:${ref.harness}:${ref.session}`] = ref.lines
+  }
+  writes.push({ dir: topmost, marks: transcriptMarks })
   // By real path: the topmost config is often one of the projects, and its log gets one event.
   const byLog = new Map<string, Record<string, Cursor>>()
   for (const { dir, marks } of writes) byLog.set(realpathSync(dir), { ...byLog.get(realpathSync(dir)), ...marks })
