@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises"
+import { copyFile, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { describe, expect, test } from "vitest"
@@ -8,7 +8,14 @@ import { stringify } from "yaml"
 import { STATS_SCHEMA_VERSION } from "../../src/adapters/cli/contract"
 import { parseSince } from "../../src/commands/stats"
 import { CHECKOUT_FILE } from "../../src/core/home"
-import { FINDINGS_LOG, FINDINGS_LOG_ROTATED, FINDINGS_WEEKLY, type FindingsRecord } from "../../src/core/stats/log"
+import {
+  FINDINGS_LOG,
+  FINDINGS_LOG_ROTATED,
+  FINDINGS_WEEKLY,
+  type FindingsRecord,
+  RUN_AGENT,
+  writeSegment,
+} from "../../src/core/stats/log"
 import type { WeekRow } from "../../src/core/stats/weekly"
 
 import { runCli } from "../helpers/cli"
@@ -610,5 +617,54 @@ describe("rulecast stats --worktrees (#71)", () => {
     const result = await runCli(root, ["stats", "--worktrees", "nope-*"])
     expect(result.code).toBe(2)
     expect(result.stderr).toContain("no checkout of this repository matches nope-*")
+  })
+})
+
+describe("rulecast stats --from", () => {
+  const copyOfCache = async (root: string) => {
+    const dir = await mkdtemp(path.join(tmpdir(), "rulecast-from-"))
+    await copyFile(path.join(stateDirFor(root), FINDINGS_LOG), path.join(dir, FINDINGS_LOG))
+    return dir
+  }
+
+  test("a copy of the local cache, named once or twice, adds nothing", async () => {
+    const root = await projectWithLog(RECORDS)
+    const copy = await copyOfCache(root)
+    const plain = await runCli(root, ["stats", "--format", "json"])
+    const from = await runCli(root, ["stats", "--from", copy, "--from", `${copy}/`, "--format", "json"])
+    expect(from).toMatchObject({ code: 0, stderr: "" })
+    expect(from.stdout).toBe(plain.stdout)
+    expect((await runCli(root, ["stats", "--from", copy])).stdout).toBe((await runCli(root, ["stats"])).stdout)
+  })
+
+  test("a CI run's segment is merged in; another project's records in it are dropped", async () => {
+    const root = await projectWithLog(RECORDS.slice(0, 4))
+    const dir = await mkdtemp(path.join(tmpdir(), "rulecast-from-"))
+    const run = (at: string, p: string, found: [string, string][]): FindingsRecord => ({
+      ...record(
+        at,
+        "run",
+        found.map(([id, rule]) => [id, rule, "delivered"]),
+      ),
+      s: "run:feat",
+      a: RUN_AGENT,
+      p,
+    })
+    await writeSegment(dir, [
+      run("2026-10-02T10:00:00.000Z", ".", [["c1", RULE]]),
+      run("2026-10-02T10:00:00.000Z", "packages/api", [["d1", RULE]]),
+    ])
+    await writeSegment(dir, [run("2026-10-02T11:00:00.000Z", ".", [])])
+    const document = JSON.parse((await runCli(root, ["stats", "--from", dir, "--format", "json"])).stdout)
+    expect(document.sessions).toBe(2)
+    const rule = document.rules.find((entry: { rule: string }) => entry.rule === RULE)
+    expect([rule.fired, rule.fixed]).toEqual([2, 2])
+  })
+
+  test("a directory that does not exist is a usage error naming it", async () => {
+    const root = await projectWithLog(RECORDS)
+    const result = await runCli(root, ["stats", "--from", "no-such-dir"])
+    expect(result.code).toBe(2)
+    expect(result.stderr).toContain("--from no-such-dir: no such directory")
   })
 })

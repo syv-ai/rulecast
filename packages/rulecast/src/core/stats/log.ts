@@ -201,6 +201,11 @@ export async function writeSegment(dir: string, records: readonly FindingsRecord
   return file
 }
 
+const SEGMENT_FILE = /^findings-([0-9a-f]{16})\.jsonl$/
+
+/** The segment id a file name holds (`writeSegment`), or null for any other file. */
+export const segmentOf = (name: string): string | null => SEGMENT_FILE.exec(name)?.[1] ?? null
+
 /** What the reader accepts: a parseable line of this version can still be cut short or hand-edited. */
 const recordSchema = z.object({
   v: z.literal(FINDINGS_LOG_VERSION),

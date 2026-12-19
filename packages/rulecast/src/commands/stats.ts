@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs"
+import { existsSync, realpathSync, statSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import path from "node:path"
 import { parseArgs } from "node:util"
@@ -9,7 +9,7 @@ import { CONFIG_FILE } from "../core/config/load"
 import type { DetectorRegistry } from "../core/detection/registry"
 import { delivers } from "../core/detection/select"
 import { checkoutOf, git, repositoryTop } from "../core/git"
-import { CHECKOUT_FILE, cacheHome, projectStateDir } from "../core/home"
+import { CHECKOUT_FILE, cacheHome, projectPath, projectStateDir } from "../core/home"
 import { cachedRepos } from "../core/repos/provider"
 import { derive, type FindingLife, type RuleStats, ruleStats } from "../core/stats/derive"
 import {
@@ -22,6 +22,15 @@ import {
 } from "../core/stats/injected"
 import { type FindingsRecord, readFindingsLog, readWeeklyRollup } from "../core/stats/log"
 import { ruleRuns, type StopBlocks, stopBlocks } from "../core/stats/runs"
+import {
+  directorySource,
+  type EvidenceSource,
+  localSource,
+  mergeRecords,
+  readEvidence,
+  type SourcedRecord,
+  sessionPartition,
+} from "../core/stats/sources"
 import {
   RECUR_MIN_SESSIONS,
   TREND_MIN_FIRED,
@@ -251,6 +260,52 @@ export function parseSince(value: string, now: Date): Date {
   return date
 }
 
+/**
+ * The directories `--from` names, resolved against `cwd`, as evidence sources (core/stats/sources.ts).
+ * One that does not exist is a usage error: a CI artifact never downloaded must not read as no evidence.
+ */
+export function fromSources(dirs: readonly string[], cwd: string): EvidenceSource[] {
+  return dirs.map((dir) => {
+    const resolved = path.resolve(cwd, dir)
+    if (statSync(resolved, { throwIfNoEntry: false })?.isDirectory() !== true) {
+      throw new UsageError(`--from ${dir}: no such directory`)
+    }
+    return directorySource(resolved)
+  })
+}
+
+/** A session's own id, without the checkout `--worktrees` marked it with. */
+const untagged = (session: string) => session.split("\u0000")[0]!
+
+/**
+ * The local logs' records with the `--from` records merged in (`mergeRecords`, the G-Set), so a
+ * record collected twice counts once: by its own identity, without the checkout tag `--worktrees`
+ * gives a local session. `--from` records are not tagged; they show under the project. `fresh`: the
+ * merged-in records the local logs lack, which no weekly summary counts.
+ */
+async function mergeFrom(
+  loaded: readonly Loaded[],
+  sources: readonly EvidenceSource[],
+  project: string,
+): Promise<{ records: FindingsRecord[]; fresh: FindingsRecord[]; skipped: number }> {
+  const evidence = await readEvidence(sources, { project })
+  const local = new Map<SourcedRecord, FindingsRecord>()
+  const lists = loaded.map((one) =>
+    one.records.map((tagged) => {
+      const record = { ...tagged, s: untagged(tagged.s) }
+      const item = { record, partition: sessionPartition(record, project) }
+      local.set(item, tagged)
+      return item
+    }),
+  )
+  const merged = mergeRecords([...lists, evidence.records])
+  return {
+    records: merged.map((item) => local.get(item) ?? item.record),
+    fresh: merged.filter((item) => !local.has(item)).map((item) => item.record),
+    skipped: evidence.sources.reduce((sum, source) => sum + source.skipped, 0),
+  }
+}
+
 const COLUMNS: [header: string, value: (rule: RuleStats) => string][] = [
   ["fired", (rule) => String(rule.fired)],
   ["blocked", (rule) => String(rule.blocked)],
@@ -454,6 +509,7 @@ export async function statsCommand(
       since: { type: "string" },
       format: { type: "string", default: "terminal" },
       worktrees: { type: "string", multiple: true },
+      from: { type: "string", multiple: true },
     },
   })
   if (positionals.length > 0) throw new UsageError(`unexpected arguments: ${positionals.join(" ")}`)
@@ -462,14 +518,16 @@ export async function statsCommand(
   }
   const since = values.since === undefined ? null : parseSince(values.since, new Date())
   if (!hasProject(root)) throw new Error(`no ${CONFIG_FILE} in ${io.cwd} or its parents`)
+  const extra = fromSources(values.from ?? [], io.cwd)
   const home = cacheHome(io.env)
   const globs = values.worktrees ?? null
   const checkouts = globs === null ? null : await checkoutProjects(root, home, globs)
   if (checkouts !== null && checkouts.length === 0) {
     throw new UsageError(`no checkout of this repository matches ${globs!.join(", ")} (git worktree list names them)`)
   }
+  const stateDir = projectStateDir(home, root)
   const loaded: (Loaded & { checkout: NonNullable<typeof checkouts>[number] | null })[] = []
-  if (checkouts === null) loaded.push({ ...(await loadLog(projectStateDir(home, root), null)), checkout: null })
+  if (checkouts === null) loaded.push({ ...(await loadLog(stateDir, null)), checkout: null })
   else {
     for (const checkout of checkouts) {
       const log =
@@ -479,15 +537,27 @@ export async function statsCommand(
       loaded.push({ ...log, checkout })
     }
   }
-  const records = loaded.flatMap((one) => one.records)
-  // A session's own id, without the checkout `--worktrees` marked it with.
-  const untagged = (session: string) => session.split("\u0000")[0]!
+  // Without --from, the local logs as they are; a --from naming a local log's own directory reads nothing twice.
+  const localKeys = new Set(
+    (checkouts === null ? [stateDir] : checkouts.flatMap((checkout) => checkout.stateDir ?? [])).map(
+      (dir) => localSource(dir).key,
+    ),
+  )
+  const merged =
+    extra.length === 0
+      ? null
+      : await mergeFrom(
+          loaded,
+          extra.filter((source) => !localKeys.has(source.key)),
+          projectPath(stateDir, root),
+        )
+  const records = merged?.records ?? loaded.flatMap((one) => one.records)
   const sessionOf = (record: FindingsRecord) => untagged(record.s)
   // The log's weekly rows, counted over every checkout at once: lives are told apart by the tagged
   // ids, sessions are counted on the real ones, so one session in three checkouts is one session.
   // The summaries' rows hold counts, not session ids, so they are added as they are: in the weeks a
   // summary covers, a session that ran in two checkouts counts twice.
-  const uncounted = loaded.flatMap((one) => one.uncounted)
+  const uncounted = [...loaded.flatMap((one) => one.uncounted), ...(merged?.fresh ?? [])]
   // With their checkout tags, which `withCheckouts` reads, and without, which the rows count.
   const uncountedLives = derive(uncounted)
   const live = weekRows(
@@ -495,7 +565,7 @@ export async function statsCommand(
     uncountedLives.map((life) => ({ ...life, session: untagged(life.session) })),
   )
   const rows = [...loaded.flatMap((one) => one.rolledUp), ...live]
-  const skipped = loaded.reduce((sum, one) => sum + one.skipped, 0)
+  const skipped = loaded.reduce((sum, one) => sum + one.skipped, merged?.skipped ?? 0)
   const rotated = loaded.some((one) => one.rotated)
   const rolledUpTo = loaded.reduce<string | null>(
     (latest, one) =>
