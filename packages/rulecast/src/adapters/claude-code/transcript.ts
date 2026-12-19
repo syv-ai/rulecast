@@ -7,7 +7,7 @@ import { createInterface } from "node:readline"
 import { isNotFound } from "../../core/errors"
 import { repositoryTop } from "../../core/git"
 import type { TranscriptAgent, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
-import type { SessionFile } from "../../core/types"
+import type { SessionFile, TranscriptEntry } from "../../core/types"
 
 export type { TranscriptAgent, TranscriptEdit, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
 
@@ -245,6 +245,36 @@ export function classifyRecord(value: unknown): Classified[] {
   if (record.type === "user") return userRecord(record, at)
   if (record.type === "assistant") return agentRecord(record, at)
   return []
+}
+
+/**
+ * Adapter.readTranscript: lines `fromLine` up to `toLine` (0-based, `toLine` not read), streamed, so
+ * a line past the report, one still being written included, is never read. Another session's message
+ * is neither the developer's words nor the agent's, so it is left out.
+ */
+export async function* readTranscript(file: string, fromLine: number, toLine: number): AsyncGenerator<TranscriptEntry> {
+  if (toLine <= fromLine) return
+  const lines = createInterface({ input: createReadStream(file, "utf8"), crlfDelay: Number.POSITIVE_INFINITY })
+  let line = -1
+  try {
+    for await (const text of lines) {
+      line++
+      if (line < fromLine) continue
+      if (line >= toLine) break
+      let record: unknown
+      try {
+        record = JSON.parse(text)
+      } catch {
+        continue
+      }
+      for (const { kind, text: said, at } of classifyRecord(record)) {
+        if (kind === "agent") yield { line, at, by: "agent", text: said }
+        else if (kind !== "agent-message") yield { line, at, by: "developer", via: kind, text: said }
+      }
+    }
+  } finally {
+    lines.close()
+  }
 }
 
 /** Where replay starts a turn: a prompt the developer typed, or another session's message. */

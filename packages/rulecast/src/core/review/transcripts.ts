@@ -1,8 +1,6 @@
-import { createReadStream } from "node:fs"
-
-import { isNotFound } from "../errors"
 import type { Env } from "../home"
 import type { Adapter } from "../types"
+import { countLines } from "./sources"
 
 /**
  * The transcripts `rulecast review` lists for the skill to mine, through each adapter's
@@ -22,22 +20,6 @@ export interface TranscriptRef {
   lines: number
   /** The session running the review: its lines past the report are the review itself, never evidence. */
   running?: true
-}
-
-const NEWLINE = 0x0a
-
-/** Streamed: a long session's transcript can pass V8's largest string. Null when the file is gone. */
-async function countLines(file: string): Promise<number | null> {
-  let lines = 0
-  try {
-    for await (const chunk of createReadStream(file) as AsyncIterable<Buffer>) {
-      for (let at = chunk.indexOf(NEWLINE); at !== -1; at = chunk.indexOf(NEWLINE, at + 1)) lines++
-    }
-  } catch (error) {
-    if (isNotFound(error)) return null
-    throw error
-  }
-  return lines
 }
 
 /** By harness, then session. A session removed while it was being counted is left out. */

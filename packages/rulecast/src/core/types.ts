@@ -602,7 +602,24 @@ export interface Adapter {
    * null: the agent keeps no transcript rulecast can read.
    */
   listSessions: ((root: string, env: Readonly<Record<string, string | undefined>>) => Promise<SessionFile[]>) | null
+  /**
+   * What a session's transcript says, lines `fromLine` (0-based) up to `toLine` (not read), in line
+   * order: the developer's own words, and what the agent did. The harness's record format stays
+   * behind this port; what survives and how it is cut is the review's (core/review/sources.ts).
+   * null: the agent keeps no transcript rulecast can read.
+   */
+  readTranscript: ((path: string, fromLine: number, toLine: number) => AsyncIterable<TranscriptEntry>) | null
 }
+
+/**
+ * One thing a transcript says. The developer's words are what they typed (`prompt`), their answer to
+ * the agent's question (`answer`) and their feedback on a tool call they rejected (`rejection`);
+ * another agent's or session's message, a subagent's report, a notification or a summary is not.
+ * The agent's are its text and its tool calls, by name and primary input.
+ */
+export type TranscriptEntry =
+  | { line: number; at: string | null; by: "developer"; via: "prompt" | "answer" | "rejection"; text: string }
+  | { line: number; at: string | null; by: "agent"; text: string }
 
 /** One session's transcript: an append-only JSONL file. */
 export interface SessionFile {

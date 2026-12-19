@@ -111,4 +111,5 @@ export const piAdapter: Omit<Adapter, "parse"> & { parse(input: unknown): Promis
   },
   install: piInstall,
   listSessions: workspaceSessions,
+  readTranscript: null,
 }

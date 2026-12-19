@@ -105,4 +105,5 @@ export const codexAdapter: Adapter = {
     supportsWriteGuard: true,
   },
   listSessions: workspaceSessions,
+  readTranscript: null,
 }

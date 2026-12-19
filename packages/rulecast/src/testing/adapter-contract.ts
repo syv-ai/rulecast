@@ -38,6 +38,10 @@ export function adapterContract(adapter: Adapter, fixture: AdapterFixture): Cont
           adapter.listSessions === null || typeof adapter.listSessions === "function",
           "listSessions must be null or a function",
         )
+        assert.ok(
+          adapter.readTranscript === null || typeof adapter.readTranscript === "function",
+          "readTranscript must be null or a function",
+        )
       },
     },
     {
