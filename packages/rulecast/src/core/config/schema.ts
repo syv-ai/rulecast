@@ -71,6 +71,40 @@ const baselineExampleSchema = z
   })
   .strict()
 
+/**
+ * A check another tool runs, written as the project runs it. Its `output`, `rules` and `exit_codes`
+ * are the `command` detector's and are checked by its schema when the rule compiles, so the
+ * detector stays their one owner.
+ */
+const externalSchema = z
+  .object({
+    run: z.array(z.string().min(1)).min(1),
+    cwd: z.string().min(1).optional(),
+    output: z.unknown().optional(),
+    rules: z.array(z.string().min(1)).min(1).optional(),
+    exit_codes: z.unknown().optional(),
+  })
+  .strict()
+
+/**
+ * What enforces a convention when rulecast's own detectors do not (the enforcer ladder,
+ * core/compile/layer.ts). `external`: another tool's check. `structure`: an API or type that makes
+ * the mistake impossible, said in one sentence.
+ */
+const enforcedBySchema = z.union([
+  z.object({ external: externalSchema }).strict(),
+  z.object({ structure: z.string().trim().min(1) }).strict(),
+])
+
+/** Where a rule came from: the correction that made it, and why no higher layer of the ladder holds it. */
+const provenanceSchema = z
+  .object({
+    correction: z.string().trim().min(1),
+    from: z.string().trim().min(1).optional(),
+    not_higher: z.string().trim().min(1).optional(),
+  })
+  .strict()
+
 /** Every rule key except id. No defaults: compileRule applies them after overrides are merged. */
 const ruleKeys = {
   alias: idSchema.optional(),
@@ -106,6 +140,8 @@ const ruleKeys = {
     .record(z.string(), z.unknown())
     .refine((value) => Object.keys(value).length === 1, "must name exactly one detector")
     .optional(),
+  enforced_by: enforcedBySchema.optional(),
+  provenance: provenanceSchema.optional(),
   message: z.string().optional(),
   context: z.array(referenceInputSchema).optional(),
   /**

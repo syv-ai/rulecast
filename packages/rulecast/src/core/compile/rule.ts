@@ -74,6 +74,31 @@ export interface CompiledRule {
    * `validate` and `test` report differently from a rule that declared an empty set.
    */
   examples: RuleExamples | null
+  /**
+   * `enforced_by`: what enforces the convention when no rulecast detector does. Such a rule has no
+   * detector and no stages, so no hook, stats or run path ever selects it; `proofRule` is the only
+   * way its examples run. null for a detector or touch rule.
+   */
+  enforcedBy: EnforcedBy | null
+  provenance: Provenance | null
+}
+
+/**
+ * `external`: another tool's check, `run` as the project wires it, with `proof` the `command`
+ * detector its examples are run through. `structure`: an API or type that makes the mistake
+ * impossible, so there is nothing to run.
+ */
+export type EnforcedBy =
+  | { kind: "external"; run: string[]; proof: CompiledDetector }
+  | { kind: "structure"; note: string }
+
+export interface Provenance {
+  /** The correction the rule came from, as one sentence about the code. */
+  correction: string
+  /** Where: a session, a pull request, a commit. */
+  from: string | null
+  /** Why no higher layer of the ladder (core/compile/layer.ts) holds the convention. */
+  notHigher: string | null
 }
 
 /**
@@ -89,6 +114,56 @@ export type TouchRule = CompiledRule & { detector: null }
 /** Whether this rule runs a detector, as a type guard so the narrowing survives a filter. */
 export function isDetectorRule(rule: CompiledRule): rule is DetectorRule {
   return rule.detector !== null
+}
+
+/**
+ * The detector rule a rule's examples run through: the one owner of that, for `rulecast test` and
+ * `rulecast audit`. A detector rule is its own; an external rule's is its tool, run as a `command`
+ * at verify; a structure or touch rule has none.
+ */
+export function proofRule(rule: CompiledRule): DetectorRule | null {
+  if (isDetectorRule(rule)) return rule
+  if (rule.enforcedBy?.kind !== "external") return null
+  return { ...rule, detector: rule.enforcedBy.proof, message: rule.name, stages: ["verify"] }
+}
+
+/** Keys only a rule rulecast runs can use, refused on an `enforced_by` rule. */
+const DETECTOR_ONLY_KEYS = ["message", "stages", "scope", "refuse_write", "expect", "context_by_rule"] as const
+
+/**
+ * An `enforced_by` rule's enforcer, or why it cannot be one. The external check is parsed by the
+ * `command` detector's own schema, which owns what a run, an output and exit codes may be.
+ */
+async function compileEnforcedBy(
+  data: RuleEntry & { name: string },
+  context: RuleContext,
+): Promise<EnforcedBy | string> {
+  const enforced = data.enforced_by!
+  if (data.detect) return "enforced_by replaces detect: use one"
+  const runBy = "external" in enforced ? "its own tool" : "nothing"
+  for (const key of DETECTOR_ONLY_KEYS) {
+    if (data[key] !== undefined) return `${key} applies to rules rulecast runs; this one is run by ${runBy}`
+  }
+  if (!data.context?.length) return "enforced_by needs context: the section that states the convention it enforces"
+  if ("structure" in enforced) {
+    if (data.examples) return "a structure rule has nothing to run its examples through"
+    return { kind: "structure", note: enforced.structure }
+  }
+  if ((data.examples?.baseline ?? []).length > 0) {
+    return "baseline examples judge an edit; an external check judges a file"
+  }
+  const implementation = context.registry.get("command")
+  if (!implementation) return 'enforced_by: external needs the "command" detector'
+  const { run, cwd, output, rules, exit_codes } = enforced.external
+  const raw = { run, output: output ?? "exit", cwd, rules, exit_codes }
+  const defined = Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== undefined))
+  const parsed = await parseReportedAsync(implementation.schema, defined, "enforced_by.external")
+  if (!parsed.success) return parsed.message
+  return {
+    kind: "external",
+    run,
+    proof: { kind: "command", config: parsed.data, captures: implementation.captures(parsed.data) },
+  }
 }
 
 export interface RuleInput {
@@ -146,6 +221,12 @@ export async function compileRule(
   if (tooNew !== null) return tooNew
 
   const warnings: string[] = []
+  let enforcedBy: EnforcedBy | null = null
+  if (data.enforced_by) {
+    const compiled = await compileEnforcedBy(data, context)
+    if (typeof compiled === "string") return compiled
+    enforcedBy = compiled
+  }
   let detector: CompiledDetector | null = null
   let hasFix = false
   let defaultStages: Stage[] = ["touch"]
@@ -171,7 +252,8 @@ export async function compileRule(
     defaultStages = implementation.events(parsed.data)
     hasFix = implementation.fixable?.(parsed.data) === true
   }
-  const stages: Stage[] = data.stages ?? context.config.defaultStages ?? defaultStages
+  // An enforced_by rule is never selected for an event: its enforcer runs elsewhere.
+  const stages: Stage[] = enforcedBy !== null ? [] : (data.stages ?? context.config.defaultStages ?? defaultStages)
 
   if (stages.includes("commit-msg")) {
     // A commit message is no file in the project: rulecast run --commit-msg hands it to the
@@ -231,7 +313,7 @@ export async function compileRule(
     ])
     const unknown = templateVariables(data.message).find((name) => !known.has(name))
     if (unknown) return `unknown template variable "${unknown}"`
-  } else {
+  } else if (enforcedBy === null) {
     if (data.refuse_write) return "refuse_write needs detect: there is nothing to refuse a write for"
     if (data.scope) return "scope needs detect: there is nothing to classify"
     if (data.examples) return "examples need detect: there is nothing to run them against"
@@ -335,6 +417,15 @@ export async function compileRule(
     contextByRule,
     fixable: hasFix && bad.length > 0,
     examples: data.examples ?? null,
+    enforcedBy,
+    provenance:
+      data.provenance === undefined
+        ? null
+        : {
+            correction: data.provenance.correction,
+            from: data.provenance.from ?? null,
+            notHigher: data.provenance.not_higher ?? null,
+          },
   }
   return { rule, warnings }
 }
