@@ -215,14 +215,17 @@ export const COMMANDS: CommandHelp[] = [
     summary: "Every rule's enforcer, proven on its examples, and the written conventions no rule covers",
     flags: [
       ["--ci", "Run every external check for real; without it, a passing proof recorded earlier is reused"],
-      ["--strict", "Exit 1 on a rule without both a bad and a good example, or a convention section nothing covers"],
+      [
+        "--strict",
+        "Exit 1 on a rule without both a bad and a good example, or a convention section no delivering rule covers",
+      ],
       ["--yes", "Run llm rules' examples too, which costs one model call per example"],
       ["--format", "terminal or json"],
     ],
     notes: [
       "Exit codes:",
       "  0  every proof holds",
-      "  1  a proof is broken or a rule did not compile; with --strict, also unproven or uncovered",
+      "  1  a proof is broken or a rule did not compile; with --strict, also unproven, uncovered or candidate-only",
       "  2  rulecast could not run",
     ],
   },

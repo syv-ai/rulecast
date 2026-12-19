@@ -49,7 +49,7 @@ export interface AuditInput {
   metered: boolean
   /** --ci: run every external check for real and read no recorded proof. */
   fresh: boolean
-  /** --strict: unproven rules and uncovered sections fail too. */
+  /** --strict: gaps fail too: unproven rules, and sections no delivering rule covers. */
   strict: boolean
 }
 
@@ -109,8 +109,9 @@ export async function audit(input: AuditInput): Promise<AuditReport> {
   const covered = await coverage(project)
   // A conventions doc the config names but that is gone is a broken config, not zero sections to cover.
   const broken = rules.some((rule) => rule.proof === "broken") || uncompiled.length > 0 || covered.state === "missing"
+  // A strict mode turns warnings into failures: a section only a candidate covers is enforced by nothing yet (D46).
   const loose =
-    rules.some((rule) => rule.proof === "unproven") || covered.sections.some((section) => section.state === "uncovered")
+    rules.some((rule) => rule.proof === "unproven") || covered.sections.some((section) => section.state !== "covered")
   return {
     rules,
     uncompiled,

@@ -126,7 +126,8 @@ export async function auditProject(
 /**
  * `rulecast audit [--ci] [--strict] [--yes] [--format terminal|json]`: every rule's layer and proof,
  * and the conventions nothing covers. Exit 1 on a broken proof or a rule that did not compile, and
- * with --strict on an unproven rule or an uncovered section; 2 when it cannot run.
+ * with --strict on an unproven rule or a section no delivering rule covers;
+ * 2 when it cannot run.
  */
 export async function auditCommand(
   root: string,

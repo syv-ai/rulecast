@@ -135,10 +135,11 @@ describe("rulecast audit", () => {
     ).toEqual([{ file: "docs/conventions.md", slug: "prints", title: "Prints", coveredBy: [], state: "uncovered" }])
   })
 
-  test("a section only a candidate covers is shown as such, and does not fail --strict (D38)", async () => {
+  test("a section only a candidate covers is shown as such: a warning, a failure under --strict (D38, D46)", async () => {
     const root = await repo([external(), structure, { ...prints(), severity: "candidate" }])
+    expect((await auditJson(root)).code).toBe(0)
     const { code, report } = await auditJson(root, "--strict")
-    expect(code).toBe(0)
+    expect(code).toBe(1)
     expect(report.coverage.sections.find((section: { slug: string }) => section.slug === "prints")).toMatchObject({
       coveredBy: ["no-print"],
       state: "candidate",

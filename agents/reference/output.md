@@ -359,7 +359,7 @@ rulecast audit --format json   # --ci runs every external check for real; --stri
 | Code | Meaning | stdout |
 |---|---|---|
 | `0` | Every proof holds. | the report |
-| `1` | In any config: a proof is broken, a rule did not compile (a citation of a missing section is one), or the `conventions` doc it names does not exist. With `--strict`, also a rule that is `unproven` or a section nothing covers (one only a candidate covers does not fail it). | the report |
+| `1` | In any config: a proof is broken, a rule did not compile (a citation of a missing section is one), or the `conventions` doc it names does not exist. With `--strict`, also a rule that is `unproven` or a section whose `state` is not `covered` (nothing covers it, or only a candidate does). | the report |
 | `2` | rulecast could not run: a usage error, no config or one that does not load. | empty; the message is on stderr |
 
 `--format json` prints one document:
@@ -372,7 +372,7 @@ rulecast audit --format json   # --ci runs every external check for real; --stri
 | `proof` | `proven`: at least one `bad` and one `good` example, and every example passed through the enforcer. `unproven`: a `bad` or a `good` example is missing. `broken`: an example failed; `failures` says which and why. `skipped`: an `llm` rule, run only with `--yes`. `n/a`: a structure or touch rule, which has nothing to run. `off`: a disabled rule, not run. |
 | `recorded` | An external rule's proof is a passing result of an earlier run with the same check, examples and project scripts, kept in rulecast's cache. `--ci` never reuses one. Only passing results are kept, so a broken or missing tool runs again every time. |
 | `uncompiled` | The diagnostics of rules and rule repos that did not compile. |
-| `coverage` | `path`: what the config's `conventions` names, or `null`. `state`: `own` (this config names `conventions`), `missing` (it names one that does not exist), `inherited` (a config above does, named in `declaredBy`, and audits them against its own rules) or `none`. `sections[]`: each heading of the conventions file, or of each markdown file in the conventions folder but `declined.md`, with `file`, `slug`, `title`, `coveredBy`: the ids of enabled rules (candidates included) whose `context` cites it, a section inside it or one around it, and `not_checked` for an entry, and `state`: `covered` (a rule that delivers, or a `not_checked` entry, accounts for it), `candidate` (only a candidate does, which delivers nothing yet; its promotion is the action, so it is no repair and does not fail `--strict`) or `uncovered`. |
+| `coverage` | `path`: what the config's `conventions` names, or `null`. `state`: `own` (this config names `conventions`), `missing` (it names one that does not exist), `inherited` (a config above does, named in `declaredBy`, and audits them against its own rules) or `none`. `sections[]`: each heading of the conventions file, or of each markdown file in the conventions folder but `declined.md`, with `file`, `slug`, `title`, `coveredBy`: the ids of enabled rules (candidates included) whose `context` cites it, a section inside it or one around it, and `not_checked` for an entry, and `state`: `covered` (a rule that delivers, or a `not_checked` entry, accounts for it), `candidate` (only a candidate does, which delivers nothing yet; its promotion is the action, so it is no repair, but it fails `--strict`) or `uncovered`. |
 | `passed` | Per project, and at the top for the run: exit 0 exactly when the top one is `true`. |
 
 ## rulecast list
