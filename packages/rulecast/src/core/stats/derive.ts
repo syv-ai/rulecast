@@ -1,4 +1,10 @@
-import type { FindingsRecord } from "./log"
+import { type FindingsRecord, isCheckpoint, RUN_AGENT } from "./log"
+
+/**
+ * Whether a record, or a finding's life, is a `rulecast run`'s (a CI job, a git hook) rather than a
+ * coding agent's: by its agent, whatever its session id.
+ */
+export const isRun = (x: { a: string } | { agent: string }): boolean => ("a" in x ? x.a : x.agent) === RUN_AGENT
 
 /**
  * One finding's life in one session, from the event that first reported it to the one that
@@ -23,7 +29,7 @@ export interface FindingLife {
   state: "fixed" | "suppressed" | "prevented" | "ignored" | "open"
   /** Events that reported it. */
   deliveries: number
-  /** Stops it was still there at. */
+  /** Stops (for a run's finding: runs) it was still there at. */
   stopsPresent: number
   /** Stops it blocked. */
   blocks: number
@@ -31,7 +37,7 @@ export interface FindingLife {
   refusals: number
   /** Events at which it was under one of the ignores the agent added or changed, which silenced nothing (unattended). */
   suppressAttempts: number
-  /** For a fixed one: the agent's stops between its first report and the fix; 0 is the same turn. */
+  /** For a fixed one: the agent's stops (or runs) between its first report and the fix; 0 is the same turn. */
   turnsToFix: number | null
 }
 
@@ -49,7 +55,9 @@ const covers = (record: FindingsRecord, rule: string, file: string) =>
 
 /**
  * Replays the log, oldest first, and returns every life that began at or after `since`. Records
- * from before it are still replayed: a finding first seen then and fixed later is not counted.
+ * from before it are still replayed: a finding first seen then and fixed later is not counted. A
+ * run is replayed like a stop within its session (`isCheckpoint`): a finding gone at the session's
+ * next run is fixed, one run later.
  *
  * Two known imprecisions. An id hashes the finding's source line (D51), so any edit to that line,
  * fixing it or not, reads as one fixed finding and one new one. And a finding the context budget
@@ -87,7 +95,7 @@ export function derive(records: readonly FindingsRecord[], since: Date | null = 
       life.line = finding.l
       life.deliveries++
       if (tried.has(finding.id)) life.suppressAttempts++
-      if (record.ev === "stop") life.stopsPresent++
+      if (isCheckpoint(record.ev)) life.stopsPresent++
       if (outcome === "blocked") life.blocks++
       if (outcome === "refused") life.refusals++
     }
@@ -130,7 +138,7 @@ export function derive(records: readonly FindingsRecord[], since: Date | null = 
       session.set(finding.id, life)
     }
     // After the lives: a finding gone at this stop was fixed in the turn that is ending.
-    if (record.ev === "stop") stops.set(`${record.s}\u0000${record.a}`, stopsOf(record.a) + 1)
+    if (isCheckpoint(record.ev)) stops.set(`${record.s}\u0000${record.a}`, stopsOf(record.a) + 1)
   }
   for (const session of open.values()) {
     for (const life of session.values()) close(life, life.stopsPresent > 0 ? "ignored" : "open")

@@ -86,7 +86,7 @@ export const COMMANDS: CommandHelp[] = [
     name: "run",
     tier: "basic",
     synopsis:
-      "rulecast run [RULE_ID] [--all-files | --files F...] [--from-ref A [--to-ref B]] [--summary] [--format terminal|agent|json|sarif] [--session <id>] [--llm | --no-llm]",
+      "rulecast run [RULE_ID] [--all-files | --files F...] [--from-ref A [--to-ref B]] [--summary] [--format terminal|agent|json|sarif] [--session <id>] [--llm | --no-llm] [--records <dir> [--records-session <id>]]",
     summary: "Check staged files (the default), changed files, or everything",
     flags: [
       ["RULE_ID", "Run only this rule"],
@@ -101,6 +101,11 @@ export const COMMANDS: CommandHelp[] = [
       ["--no-llm", "Skip metered (llm) rules in any run"],
       ["--commit-msg FILE", "Judge the commit message in FILE with the stages: [commit-msg] rules, and nothing else"],
       ["--quiet", "Print nothing when the run is clean (the git hooks pass it); findings print as usual"],
+      ["--records <dir>", "Also write this run's findings records to <dir>, one new file per run (CI, cloud)"],
+      [
+        "--records-session <id>",
+        "The session the records belong to, as a CI job's PR branch. Default: run:<branch>, else run:<commit>",
+      ],
     ],
     notes: [
       "With --all-files or --files, findings listed in a committed .rulecast/baseline.json are",

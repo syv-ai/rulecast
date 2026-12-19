@@ -40,6 +40,8 @@ export async function tryRepoCommand(
   const [repo, ruleId, ...extra] = run.leading
   if (repo === undefined) throw new UsageError("try-repo needs a repository path or URL")
   if (run.quiet) throw new UsageError("--quiet does not apply to try-repo")
+  // Foreign rules: their records would be evidence about a harness the project does not have.
+  if (run.records !== null) throw new UsageError("--records does not apply to try-repo")
   if (extra.length > 0) throw new UsageError(`unexpected arguments: ${extra.join(" ")}`)
 
   const local = path.resolve(io.cwd, repo)

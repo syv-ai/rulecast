@@ -17,6 +17,7 @@ import type { DetectorRegistry } from "./detection/registry"
 import { delivers as ruleDelivers, type SelectOptions, selectTouchRules } from "./detection/select"
 import { headCommit } from "./git"
 import { guardWrite } from "./guard"
+import { projectPath } from "./home"
 import { type Detected, detectStage } from "./pipeline-detect"
 import { compileWarnings, type Warning } from "./pipeline-warnings"
 import { displayPath } from "./projects"
@@ -433,6 +434,7 @@ async function guardEvent(
                 session: sessionId,
                 agent: session.agent,
                 ev: "guard",
+                project: projectPath(stateDir, run.root),
                 at: new Date(),
                 findings: refusing.map((finding) => ({ ...finding, outcome: "refused" as const })),
                 ignored: [],
@@ -608,6 +610,7 @@ async function logFindings(run: Run, outcome: Outcome, agent: string, decision: 
       session: run.sessionId,
       agent,
       ev,
+      project: projectPath(run.stateDir, run.root),
       ...(via === undefined ? {} : { via }),
       at: new Date(),
       findings: detected.findings

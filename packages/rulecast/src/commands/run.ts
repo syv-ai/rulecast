@@ -6,6 +6,7 @@ import {
   CLI_FORMATS,
   type CliFormat,
   exitCodeFor,
+  failsRun,
   formatDelivery,
   quietly,
   type RuleMetadata,
@@ -32,13 +33,14 @@ import {
   allFiles,
   changedFilesBetween,
   changedFilesSince,
+  currentBranch,
   deletedFilesSince,
   headCommit,
   insideWorkTree,
   mergeBase,
   stagedFiles,
 } from "../core/git"
-import { cacheHome, ensureProjectState } from "../core/home"
+import { cacheHome, ensureProjectState, projectPath } from "../core/home"
 import { type PipelineResult, runPipeline } from "../core/pipeline"
 import {
   configRootsAbove,
@@ -50,6 +52,7 @@ import {
 } from "../core/projects"
 import { fetchingRepos } from "../core/repos/provider"
 import { recordedMode, sessionDir } from "../core/session/session"
+import { type FindingsRecord, findingsRecord, RUN_AGENT, writeSegment } from "../core/stats/log"
 import type { ContentSource, Delivery } from "../core/types"
 import { commitMsgRun } from "./commit-msg"
 import type { CliIo } from "./main"
@@ -77,6 +80,10 @@ export interface RunArgs {
   commitMsg: string | null
   /** --quiet: print nothing for a clean run, as the git hooks run it (`quietly`). */
   quiet: boolean
+  /** --records DIR: also write the run's findings records there, as one segment (`writeRunRecords`). */
+  records: string | null
+  /** --records-session ID: the session those records belong to; null: from git (`recordsSession`). */
+  recordsSession: string | null
 }
 
 /** Parses run's flags. Positionals after `--files` are files, like pre-commit's `--files F…`. */
@@ -98,6 +105,8 @@ export function parseRunArgs(args: string[]): RunArgs {
       ref: { type: "string" },
       "commit-msg": { type: "string" },
       quiet: { type: "boolean", default: false },
+      records: { type: "string" },
+      "records-session": { type: "string" },
     },
   })
   const format = values.format as CliFormat
@@ -132,6 +141,9 @@ export function parseRunArgs(args: string[]): RunArgs {
   if (fromRef !== null && (values.files || values["all-files"])) {
     throw new UsageError("--from-ref cannot be combined with --all-files or --files")
   }
+  if (values["records-session"] !== undefined && values.records === undefined) {
+    throw new UsageError("--records-session needs --records")
+  }
   return {
     leading,
     files: values.files ? files : null,
@@ -146,6 +158,8 @@ export function parseRunArgs(args: string[]): RunArgs {
     ref: values.ref ?? null,
     commitMsg: values["commit-msg"] ?? null,
     quiet: values.quiet,
+    records: values.records ?? null,
+    recordsSession: values["records-session"] ?? null,
   }
 }
 
@@ -566,7 +580,15 @@ export async function runCommand(root: string, args: string[], registry: Detecto
     if (other)
       throw new UsageError("--commit-msg judges a commit message: it takes no files, refs, rule id or --summary")
     // A commit-msg rule never runs a metered detector (compileRule), and a message is no session's work.
-    const flag = run.llm ? "--llm" : run.noLlm ? "--no-llm" : run.session !== null ? "--session" : null
+    const flag = run.llm
+      ? "--llm"
+      : run.noLlm
+        ? "--no-llm"
+        : run.session !== null
+          ? "--session"
+          : run.records !== null
+            ? "--records"
+            : null
     if (flag !== null) throw new UsageError(`${flag} does not apply to --commit-msg`)
     if (run.format === "sarif") throw new UsageError("--commit-msg has no SARIF output: use terminal, agent or json")
     return commitMsgRun(run.commitMsg, run.format, registry, io, run.quiet)
@@ -601,5 +623,51 @@ export async function runCommand(root: string, args: string[], registry: Detecto
   const code = exitCodeForChecks(checks)
   const deliveries = checks.map(({ check }) => check.result.delivery)
   if (text && !quietly(run.quiet, code, deliveries)) io.stdout(`${text}\n`)
+  if (run.records !== null) await writeRunRecords(path.resolve(io.cwd, run.records), checks, run, io)
   return code
+}
+
+/**
+ * The session a run's records belong to: what `--records-session` names (a CI job passes its PR
+ * branch), else `run:<branch>` for the branch HEAD is on, else `run:<commit>`. Within one session
+ * runs replay like an agent's stops (stats/derive.ts), so a finding gone at its next run is fixed.
+ */
+async function recordsSession(root: string, run: RunArgs): Promise<string> {
+  if (run.recordsSession !== null) return run.recordsSession
+  const branch = await currentBranch(root)
+  if (branch !== null) return `run:${branch}`
+  const commit = await headCommit(root)
+  return commit === null ? "run" : `run:${commit}`
+}
+
+/** One project's part of a run as a findings record: the new findings, blocked where the run fails on them. */
+async function runRecord({ project, check }: ProjectCheck, run: RunArgs, io: CliIo): Promise<FindingsRecord> {
+  const { result } = check
+  const failing = new Set(result.delivery.findings.filter(failsRun).map((finding) => finding.id))
+  const record = findingsRecord({
+    session: await recordsSession(project.root, run),
+    agent: RUN_AGENT,
+    ev: "run",
+    project: projectPath(ensureProjectState(cacheHome(io.env), project.root), project.root),
+    at: new Date(),
+    findings: (result.findings ?? [])
+      .filter((finding) => finding.status === "new")
+      .map((finding) => ({
+        ...finding,
+        outcome: failing.has(finding.id) ? ("blocked" as const) : ("delivered" as const),
+      })),
+    ignored: result.ignored ?? [],
+    ran: result.ran ?? new Map(),
+  })
+  // A run is a checkpoint of its session, recorded whatever it checked (log.ts `isCheckpoint`).
+  return record!
+}
+
+/**
+ * `--records DIR`: one segment (stats/log.ts `writeSegment`) per invocation, holding a record per
+ * project the run reached. Every runtime writes the same records (event sourcing): a CI job keeps the
+ * directory as an artifact, and `rulecast review --from` reads it.
+ */
+async function writeRunRecords(dir: string, checks: readonly ProjectCheck[], run: RunArgs, io: CliIo): Promise<void> {
+  await writeSegment(dir, await Promise.all(checks.map((check) => runRecord(check, run, io))))
 }

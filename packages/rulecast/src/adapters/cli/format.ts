@@ -369,9 +369,12 @@ export function formatDelivery(delivery: Delivery, format: CliFormat, options: F
  * `run`'s exit code (adapters/cli/contract.ts). An incomplete run is 3 even with error findings: a
  * 1 promises every rule ran, and a loop that trusts it would stop checking what never ran.
  */
+/** Whether a run fails on a finding: what its exit code and its records (`run --records`) both rest on. */
+export const failsRun = (finding: { severity: Severity }): boolean => finding.severity === "error"
+
 export function exitCodeFor(delivery: Delivery, complete: boolean): number {
   if (!complete) return EXIT.incomplete
-  return delivery.findings.some((finding) => finding.severity === "error") ? EXIT.violations : EXIT.clean
+  return delivery.findings.some(failsRun) ? EXIT.violations : EXIT.clean
 }
 
 /**

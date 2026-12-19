@@ -51,6 +51,7 @@ export function parseFixArgs(args: string[]): FixArgs {
   if (run.session !== null) throw new UsageError("--session does not apply to fix")
   if (run.summary) throw new UsageError("--summary does not apply to fix")
   if (run.quiet) throw new UsageError("--quiet does not apply to fix")
+  if (run.records !== null) throw new UsageError("--records does not apply to fix")
   if (run.ref !== null) throw new UsageError("--ref only applies to try-repo")
   if (run.leading.length > 1) throw new UsageError(`unexpected arguments: ${run.leading.slice(1).join(" ")}`)
   if (run.files === null && !run.allFiles && run.fromRef === null) {
