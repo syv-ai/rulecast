@@ -6,7 +6,7 @@ import { createInterface } from "node:readline"
 
 import { isNotFound } from "../../core/errors"
 import type { TranscriptAgent, TranscriptSession, TranscriptTurn } from "../../core/replay-types"
-import type { SessionFile } from "../../core/types"
+import type { SessionFile, TranscriptEntry } from "../../core/types"
 import { codexPatchPaths, reconstructCodexPatch } from "./patch"
 
 interface SessionEntry {
@@ -296,4 +296,71 @@ export async function readCodexSession(entry: SessionEntry, root: string): Promi
   }
   await visit(entry)
   return { session: entry.session, modified: entry.modified, agents }
+}
+
+/** The input that says what a tool call was about, in order of preference. */
+const PRIMARY_INPUTS = ["cmd", "command", "path", "file_path", "query", "url"]
+
+function callText(payload: RecordValue): string {
+  const name = String(payload.name ?? payload.type)
+  if (typeof payload.input === "string") return `${name} ${payload.input.split("\n", 2).join(" ")}`
+  if (typeof payload.arguments !== "string") return name
+  try {
+    const args = object(JSON.parse(payload.arguments))
+    const key = PRIMARY_INPUTS.find((candidate) => args[candidate] !== undefined)
+    if (key === undefined) return name
+    const value = args[key]
+    return `${name} ${Array.isArray(value) ? value.join(" ") : String(value)}`
+  } catch {
+    return name
+  }
+}
+
+/**
+ * Adapter.readTranscript: lines `fromLine` up to `toLine` (0-based, `toLine` not read). The developer's
+ * words are `user_message` events only: `response_item` messages with role `user` also carry injected
+ * AGENTS.md and `<environment_context>` text. The agent's are its assistant messages and its tool
+ * calls. Codex records no answer to a question or rejection feedback rulecast has seen, so none is
+ * recognised yet.
+ */
+export async function* readTranscript(file: string, fromLine: number, toLine: number): AsyncGenerator<TranscriptEntry> {
+  if (toLine <= fromLine) return
+  const stream = createReadStream(file, { encoding: "utf8" })
+  const lines = createInterface({ input: stream, crlfDelay: Infinity })
+  let line = -1
+  try {
+    for await (const text of lines) {
+      line++
+      if (line < fromLine) continue
+      if (line >= toLine) break
+      let record: RecordValue
+      try {
+        record = object(JSON.parse(text))
+      } catch {
+        continue
+      }
+      const at = typeof record.timestamp === "string" ? record.timestamp : null
+      const payload = object(record.payload)
+      if (record.type === "event_msg" && payload.type === "user_message" && typeof payload.message === "string") {
+        if (payload.message.trim() !== "")
+          yield { line, at, by: "developer", via: "prompt", text: payload.message.trim() }
+        continue
+      }
+      if (record.type !== "response_item") continue
+      if (payload.type === "message" && payload.role === "assistant" && Array.isArray(payload.content)) {
+        const said = payload.content
+          .map(object)
+          .filter((part) => part.type === "output_text" && typeof part.text === "string")
+          .map((part) => String(part.text))
+          .join("\n")
+          .trim()
+        if (said !== "") yield { line, at, by: "agent", text: said }
+      } else if (payload.type === "function_call" || payload.type === "custom_tool_call") {
+        yield { line, at, by: "agent", text: callText(payload) }
+      }
+    }
+  } finally {
+    lines.close()
+    stream.destroy()
+  }
 }

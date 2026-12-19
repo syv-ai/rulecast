@@ -3,7 +3,7 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { expect, test } from "vitest"
 
-import { listPiSessions, piSessionsDir, readPiSession } from "../../../src/adapters/pi/transcript"
+import { listPiSessions, piSessionsDir, readPiSession, readTranscript } from "../../../src/adapters/pi/transcript"
 import { createProject } from "../../helpers/project"
 
 const fixture = path.join(import.meta.dirname, "../../fixtures/pi-session.jsonl")
@@ -220,3 +220,41 @@ test.each(["write", "edit"])(
     ])
   },
 )
+
+test("readTranscript: only the active branch, so an abandoned branch is never context", async () => {
+  const root = await createProject({})
+  const file = path.join(root, "session.jsonl")
+  const message = (id: string, parentId: string | null, role: string, content: unknown) => ({
+    type: "message",
+    id,
+    parentId,
+    timestamp: id,
+    message: { role, content },
+  })
+  const records = [
+    { type: "session", version: 3, id: "s", cwd: root },
+    message("u1", null, "user", "Read the settings path."),
+    message("a1", "u1", "assistant", [{ type: "text", text: "Using os.path." }]),
+    message("u2", "a1", "user", [{ type: "text", text: "Abandoned: use strings." }]),
+    message("a2", "u2", "assistant", [
+      { type: "toolCall", id: "x", name: "edit", arguments: { path: "abandoned.py" } },
+    ]),
+    message("u3", "a1", "user", [{ type: "text", text: "Use pathlib, never os.path." }]),
+    message("a3", "u3", "assistant", [
+      { type: "toolCall", id: "y", name: "edit", arguments: { path: "app/settings.py" } },
+    ]),
+  ]
+  await writeFile(file, records.map((record) => `${JSON.stringify(record)}\n`).join(""))
+  const entries = []
+  for await (const entry of readTranscript(file, 0, records.length)) entries.push(entry)
+  expect(entries).toEqual([
+    { line: 1, at: "u1", by: "developer", via: "prompt", text: "Read the settings path." },
+    { line: 2, at: "a1", by: "agent", text: "Using os.path." },
+    { line: 5, at: "u3", by: "developer", via: "prompt", text: "Use pathlib, never os.path." },
+    { line: 6, at: "a3", by: "agent", text: "edit app/settings.py" },
+  ])
+  // Up to line 5 (not read), the active branch ends at a2: the branch the developer later left.
+  const before = []
+  for await (const entry of readTranscript(file, 3, 5)) before.push(entry.line)
+  expect(before).toEqual([3, 4])
+})

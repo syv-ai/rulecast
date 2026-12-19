@@ -6,7 +6,7 @@ import { createInterface } from "node:readline"
 
 import { isNotFound } from "../../core/errors"
 import type { TranscriptSession, TranscriptTurn } from "../../core/replay-types"
-import type { SessionFile } from "../../core/types"
+import type { SessionFile, TranscriptEntry } from "../../core/types"
 import { piToolPath } from "./paths"
 import { reconstructPiEdit } from "./proposal"
 
@@ -205,5 +205,82 @@ export async function readPiSession(
     session: entry.session,
     modified: entry.modified,
     agents: [{ agent: "main", turns: turns.filter((item) => item.edits.length > 0), unknown }],
+  }
+}
+
+function messageText(content: unknown): string {
+  if (typeof content === "string") return content.trim()
+  if (!Array.isArray(content)) return ""
+  return content
+    .map(object)
+    .filter((part) => part.type === "text" && typeof part.text === "string")
+    .map((part) => String(part.text))
+    .join("\n")
+    .trim()
+}
+
+/** The input that says what a tool call was about, in order of preference. */
+const PRIMARY_INPUTS = ["path", "command", "pattern", "url"]
+
+/**
+ * Adapter.readTranscript: lines `fromLine` up to `toLine` (0-based, `toLine` not read) that lie on the
+ * session's active branch. A Pi session is a tree (`parentId`); a branch the developer abandoned is
+ * not what the agent last did, so its entries would put the wrong context before a message. The
+ * branch is the path from the last entry before `toLine` back to the root. The developer's words are
+ * user messages; Pi records no answer to a question or rejection feedback rulecast has seen, so
+ * none is recognised yet.
+ */
+export async function* readTranscript(file: string, fromLine: number, toLine: number): AsyncGenerator<TranscriptEntry> {
+  if (toLine <= fromLine) return
+  const stream = createReadStream(file, { encoding: "utf8" })
+  const lines = createInterface({ input: stream, crlfDelay: Infinity })
+  const byId = new Map<string, { line: number; record: RecordValue }>()
+  let leaf: string | undefined
+  let line = -1
+  try {
+    for await (const text of lines) {
+      line++
+      if (line >= toLine) break
+      let record: RecordValue
+      try {
+        record = object(JSON.parse(text))
+      } catch {
+        continue
+      }
+      if (record.type === "session" || typeof record.id !== "string") continue
+      byId.set(record.id, { line, record })
+      leaf = record.id
+    }
+  } finally {
+    lines.close()
+    stream.destroy()
+  }
+  const branch: { line: number; record: RecordValue }[] = []
+  const seen = new Set<string>()
+  for (let at = leaf; at !== undefined && !seen.has(at); ) {
+    seen.add(at)
+    const node = byId.get(at)
+    if (node === undefined) break
+    branch.push(node)
+    at = typeof node.record.parentId === "string" ? node.record.parentId : undefined
+  }
+  for (const { line: at, record } of branch.reverse()) {
+    if (at < fromLine || record.type !== "message") continue
+    const time = typeof record.timestamp === "string" ? record.timestamp : null
+    const message = object(record.message)
+    if (message.role === "user") {
+      const said = messageText(message.content)
+      if (said !== "") yield { line: at, at: time, by: "developer", via: "prompt", text: said }
+    } else if (message.role === "assistant" && Array.isArray(message.content)) {
+      for (const part of message.content.map(object)) {
+        if (part.type === "text" && typeof part.text === "string" && part.text.trim() !== "") {
+          yield { line: at, at: time, by: "agent", text: part.text.trim() }
+        } else if (part.type === "toolCall" && typeof part.name === "string") {
+          const args = object(part.arguments)
+          const key = PRIMARY_INPUTS.find((candidate) => typeof args[candidate] === "string")
+          yield { line: at, at: time, by: "agent", text: key === undefined ? part.name : `${part.name} ${args[key]}` }
+        }
+      }
+    }
   }
 }

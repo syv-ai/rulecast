@@ -2,7 +2,12 @@ import { mkdir, readFile, realpath, utimes, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { expect, test } from "vitest"
 
-import { codexSessionsDir, listCodexSessions, readCodexSession } from "../../../src/adapters/codex/transcript"
+import {
+  codexSessionsDir,
+  listCodexSessions,
+  readCodexSession,
+  readTranscript,
+} from "../../../src/adapters/codex/transcript"
 import { createProject } from "../../helpers/project"
 
 const fixture = path.join(import.meta.dirname, "../../fixtures/codex-rollout.jsonl")
@@ -225,4 +230,72 @@ test("retains real root session sources", async () => {
   expect((await listCodexSessions(sessions, root, 20)).map((entry) => entry.session).sort()).toEqual(
     sources.map((_, index) => String(index)),
   )
+})
+
+test("readTranscript: the developer's words are user_message events, never injected user records", async () => {
+  const root = await createProject({})
+  const file = path.join(root, "rollout.jsonl")
+  const records = [
+    { timestamp: "t0", type: "session_meta", payload: { id: "s", cwd: root } },
+    {
+      timestamp: "t1",
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: "<environment_context>\n<cwd>/x</cwd>\n</environment_context>" }],
+      },
+    },
+    {
+      timestamp: "t2",
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "user",
+        content: [{ type: "input_text", text: "# AGENTS.md instructions\nAlways use tabs." }],
+      },
+    },
+    { timestamp: "t3", type: "event_msg", payload: { type: "user_message", message: "Add a CSV export." } },
+    {
+      timestamp: "t4",
+      type: "response_item",
+      payload: {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "Adding it with print debugging." }],
+      },
+    },
+    {
+      timestamp: "t5",
+      type: "response_item",
+      payload: {
+        type: "function_call",
+        name: "exec_command",
+        arguments: JSON.stringify({ cmd: "rg --files" }),
+        call_id: "c1",
+      },
+    },
+    {
+      timestamp: "t6",
+      type: "response_item",
+      payload: { type: "function_call_output", call_id: "c1", output: "a\nb" },
+    },
+    {
+      timestamp: "t7",
+      type: "event_msg",
+      payload: { type: "user_message", message: "Never print; log through app/log.py." },
+    },
+  ]
+  await writeFile(file, records.map((record) => `${JSON.stringify(record)}\n`).join(""))
+  const entries = []
+  for await (const entry of readTranscript(file, 0, records.length)) entries.push(entry)
+  expect(entries).toEqual([
+    { line: 3, at: "t3", by: "developer", via: "prompt", text: "Add a CSV export." },
+    { line: 4, at: "t4", by: "agent", text: "Adding it with print debugging." },
+    { line: 5, at: "t5", by: "agent", text: "exec_command rg --files" },
+    { line: 7, at: "t7", by: "developer", via: "prompt", text: "Never print; log through app/log.py." },
+  ])
+  const later = []
+  for await (const entry of readTranscript(file, 4, 7)) later.push(entry.line)
+  expect(later).toEqual([4, 5])
 })

@@ -12,7 +12,7 @@ import {
 } from "./hook-script"
 import { parseCodexGuard } from "./parse"
 import { mergeHooks, removeHooks } from "./settings"
-import { workspaceSessions } from "./transcript"
+import { readTranscript, workspaceSessions } from "./transcript"
 
 export const codexAdapter: Adapter = {
   name: "codex",
@@ -105,5 +105,5 @@ export const codexAdapter: Adapter = {
     supportsWriteGuard: true,
   },
   listSessions: workspaceSessions,
-  readTranscript: null,
+  readTranscript,
 }
