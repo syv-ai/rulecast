@@ -19,7 +19,7 @@ minimum_pre_commit_version: "3.2.0"
 default_install_hook_types: [pre-commit, pre-push, commit-msg]
 repos:
   - repo: https://github.com/syv-ai/rulecast-pre-commit
-    rev: v0.21.0
+    rev: v0.22.0
     hooks:
       - id: rulecast
       - id: rulecast-push
