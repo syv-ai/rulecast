@@ -1013,6 +1013,25 @@ describe("rulecast doctor", () => {
     const locked = (body: string) =>
       `#!/bin/sh\nuntil mkdir lock 2>/dev/null; do sleep 0.05; done\n${body}\nrmdir lock\n`
 
+    /**
+     * `locked`, logging each run to calls.log: when it started, took the lock, ended and with what
+     * status, or that a signal ended it. A failure prints the log, so a timing failure says why.
+     */
+    const traced = (body: string) =>
+      [
+        "#!/bin/sh",
+        'log() { echo "$1 $2 $(date +%s.%N)" >> calls.log; }',
+        "trap 'log \"$1\" signalled; exit 143' TERM INT",
+        'log "$1" start',
+        "until mkdir lock 2>/dev/null; do sleep 0.05; done",
+        'log "$1" locked',
+        body,
+        "status=$?",
+        "rmdir lock",
+        'log "$1" "ended $status"',
+        "",
+      ].join("\n")
+
     const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
     test("a tool past the deadline is ended with everything it started (#83)", async () => {
@@ -1083,13 +1102,15 @@ describe("rulecast doctor", () => {
       const root = await toolRepo(
         [toolRule("one", ["./job.sh", "one"]), toolRule("two", ["./job.sh", "two"])],
         { timeouts: { verify_ms: 1500 } },
-        { "job.sh": locked("sleep 1"), "a.py": "a = 1\n" },
+        { "job.sh": traced("sleep 1"), "a.py": "a = 1\n" },
       )
       const { stdout } = await runCli(root, ["doctor", "--time"])
       const timing = stdout.slice(stdout.indexOf("\ntiming\n"))
-      expect(timing).toMatch(/ok {7}one — \d+\.\d s of 1\.5 s on 1 file/)
-      expect(timing).toMatch(/ok {7}two — \d+\.\d s of 1\.5 s on 1 file/)
-      expect(timing).toMatch(
+      // This test failed once in CI with the two together in 1.0 s (#83): the trace says why if it does again.
+      const trace = `doctor printed:\n${stdout}\njob.sh runs (calls.log):\n${await readFile(path.join(root, "calls.log"), "utf8").catch(() => "none")}`
+      expect(timing, trace).toMatch(/ok {7}one — \d+\.\d s of 1\.5 s on 1 file/)
+      expect(timing, trace).toMatch(/ok {7}two — \d+\.\d s of 1\.5 s on 1 file/)
+      expect(timing, trace).toMatch(
         /warning {2}all 2 rules together — over timeouts\.verify_ms \(1\.5 s\) as a stop that changed every file runs them, on 1 file: (one, )?two would be cut off/,
       )
     }, 20_000)
