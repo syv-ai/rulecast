@@ -27,7 +27,7 @@
     "vitest": "pnpm --filter @syv-ai/rulecast exec vitest"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@changesets/cli": "^3.2.0",
     "@syv-ai/rulecast": "workspace:*",
     "lefthook": "2.3.3"
